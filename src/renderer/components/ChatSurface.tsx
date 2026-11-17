@@ -19,6 +19,7 @@ import type {
 } from "../../shared/ipc-types.js";
 import { AssistantTurn } from "./AssistantTurn.js";
 import { Composer } from "./Composer.js";
+import { UserTurnRow } from "./UserTurnRow.js";
 
 /** Maximum number of recently visited session panes kept mounted in DOM (LRU = 5) */
 const MAX_KEEPALIVE_PANES = 5;
@@ -29,6 +30,7 @@ interface ChatSurfaceProps {
   sidebarCollapsed: boolean;
   drawerOpen: boolean;
   sessionView: ActiveSessionView | null;
+  existingSessionFiles: Set<string>;
   activeProject: ProjectProfile | null;
   skills: SkillItem[];
   onExpandSidebar: () => void;
@@ -37,6 +39,9 @@ interface ChatSurfaceProps {
   onOpenBindModal: () => void;
   onOpenModelSettings: () => void;
   onSendPrompt: (text: string, streamingBehavior?: "steer" | "followUp") => Promise<void>;
+  onEditUserMessage: (entryId: string, text: string) => Promise<boolean>;
+  onSwitchRevision: (targetEntryId: string) => Promise<void>;
+  onDeleteUserTurn: (entryId: string) => Promise<string | undefined>;
   onAbort: () => Promise<void>;
   onCompact: () => Promise<void>;
   onChangeThinkingLevel: (level: QaThinkingLevel) => Promise<void>;
@@ -46,17 +51,25 @@ const SingleSessionPane: React.FC<{
   view: ActiveSessionView;
   isActive: boolean;
   activeProject: ProjectProfile | null;
+  skills: SkillItem[];
   onOpenBindModal: () => void;
   onQuickFillInput: (promptText: string) => void;
   onOpenReportInDrawer: (reportPath: string) => void;
+  onEditUserMessage: (entryId: string, text: string) => Promise<boolean>;
+  onSwitchRevision: (targetEntryId: string) => Promise<void>;
+  onDeleteUserTurn: (entryId: string) => Promise<string | undefined>;
   onScrollStateChange: (showScrollBtn: boolean, scrollToEnd: () => void) => void;
 }> = ({
   view,
   isActive,
   activeProject,
+  skills,
   onOpenBindModal,
   onQuickFillInput,
   onOpenReportInDrawer,
+  onEditUserMessage,
+  onSwitchRevision,
+  onDeleteUserTurn,
   onScrollStateChange,
 }) => {
   const paneRef = useRef<HTMLDivElement>(null);
@@ -91,6 +104,13 @@ const SingleSessionPane: React.FC<{
     const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
     onScrollStateChange(dist > 140, scrollToEnd);
   }, [isActive]);
+
+  // Identify if the very last turn was interrupted so its owning user row keeps actions visible
+  const tailMsg = view.messages[view.messages.length - 1];
+  const interruptedOwnerEntryId =
+    tailMsg && (tailMsg.isAborted || tailMsg.isError)
+      ? tailMsg.ownerUserEntryId
+      : undefined;
 
   return (
     <div
@@ -196,16 +216,45 @@ const SingleSessionPane: React.FC<{
 
         {view.messages.map((msg) =>
           msg.role === "user" ? (
-            <div key={msg.id} className="user-turn-row">
-              <div className="user-turn-bubble">{msg.text}</div>
-            </div>
+            <UserTurnRow
+              key={msg.id}
+              message={msg}
+              skills={skills}
+              isStreaming={view.isStreaming}
+              keepFooterVisible={
+                Boolean(msg.entryId) && msg.entryId === interruptedOwnerEntryId
+              }
+              onEditMessage={onEditUserMessage}
+              onSwitchRevision={onSwitchRevision}
+              onDeleteTurn={async (entryId) => {
+                await onDeleteUserTurn(entryId);
+              }}
+            />
           ) : (
             <AssistantTurn
               key={msg.id}
               thinkingText={msg.thinkingText}
               toolCards={msg.toolCards}
               text={msg.text}
+              sessionStreaming={view.isStreaming}
+              isAborted={msg.isAborted}
+              isError={msg.isError}
+              errorMessage={msg.errorMessage}
+              ownerUserEntryId={msg.ownerUserEntryId}
+              ownerUserText={msg.ownerUserText}
               onOpenReport={onOpenReportInDrawer}
+              onRetryTurn={async (ownerId, ownerText) => {
+                await onEditUserMessage(ownerId, ownerText);
+              }}
+              onRetractToComposer={async (ownerId) => {
+                const retracted = await onDeleteUserTurn(ownerId);
+                if (retracted) {
+                  onQuickFillInput(retracted);
+                }
+              }}
+              onDeleteTurn={async (ownerId) => {
+                await onDeleteUserTurn(ownerId);
+              }}
             />
           )
         )}
@@ -216,6 +265,7 @@ const SingleSessionPane: React.FC<{
             toolCards={view.liveToolCards}
             text={view.liveText}
             isStreaming
+            sessionStreaming
             onOpenReport={onOpenReportInDrawer}
           />
         )}
@@ -234,6 +284,7 @@ export const ChatSurface: React.FC<ChatSurfaceProps> = ({
   sidebarCollapsed,
   drawerOpen,
   sessionView,
+  existingSessionFiles,
   activeProject,
   skills,
   onExpandSidebar,
@@ -242,6 +293,9 @@ export const ChatSurface: React.FC<ChatSurfaceProps> = ({
   onOpenBindModal,
   onOpenModelSettings,
   onSendPrompt,
+  onEditUserMessage,
+  onSwitchRevision,
+  onDeleteUserTurn,
   onAbort,
   onCompact,
   onChangeThinkingLevel,
@@ -262,6 +316,19 @@ export const ChatSurface: React.FC<ChatSurfaceProps> = ({
       return next.slice(0, MAX_KEEPALIVE_PANES);
     });
   }, [sessionView]);
+
+  // Immediately evict deleted background sessions from the 5-slot LRU DOM cache
+  useEffect(() => {
+    if (existingSessionFiles.size === 0) return;
+    setLruViews((prev) => {
+      const filtered = prev.filter(
+        (v) =>
+          v.sessionFile === sessionView?.sessionFile ||
+          existingSessionFiles.has(v.sessionFile)
+      );
+      return filtered.length === prev.length ? prev : filtered;
+    });
+  }, [existingSessionFiles, sessionView?.sessionFile]);
 
   const statusEntries = sessionView ? Object.entries(sessionView.extensionStatuses) : [];
   const showWinControlsHere = !isMac && !drawerOpen;
@@ -335,7 +402,7 @@ export const ChatSurface: React.FC<ChatSurfaceProps> = ({
         </div>
       </header>
 
-      {/* .session-panes 叠放滚动条位置保活 (LRU 上限 5 个 DOM) */}
+      {/* .session-panes 叠放滚动条位置保活 (LRU 上限 5 个 DOM，删除会话自动回收) */}
       <div className="session-panes">
         {lruViews.map((v) => (
           <SingleSessionPane
@@ -343,12 +410,16 @@ export const ChatSurface: React.FC<ChatSurfaceProps> = ({
             view={v}
             isActive={v.sessionFile === sessionView?.sessionFile}
             activeProject={activeProject}
+            skills={skills}
             onOpenBindModal={onOpenBindModal}
             onQuickFillInput={(txt) => {
               setInput(txt);
               textareaRef.current?.focus();
             }}
             onOpenReportInDrawer={onOpenReportInDrawer}
+            onEditUserMessage={onEditUserMessage}
+            onSwitchRevision={onSwitchRevision}
+            onDeleteUserTurn={onDeleteUserTurn}
             onScrollStateChange={(visible, fn) => {
               setShowScrollFab(visible);
               scrollActiveFnRef.current = fn;

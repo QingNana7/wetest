@@ -42,24 +42,13 @@ const SingleCardRow: React.FC<{
   return (
     <div className={`activity-group-card ${card.status}`}>
       <div className="activity-group-header" onClick={() => setOpen((v) => !v)}>
-        <div style={{ display: "flex", alignItems: "center", gap: 7, minWidth: 0 }}>
-          {icon}
-          <span style={{ fontFamily: "var(--font-mono)", fontWeight: 600 }}>
-            {card.toolName}
-          </span>
-          <span
-            style={{
-              color: "var(--ds-text-muted)",
-              overflow: "hidden",
-              textOverflow: "ellipsis",
-              whiteSpace: "nowrap",
-            }}
-          >
-            {card.summary}
-          </span>
+        <div className="activity-header-left">
+          <span className="activity-header-icon">{icon}</span>
+          <span className="activity-header-title mono">{card.toolName}</span>
+          <span className="activity-header-preview">{card.summary}</span>
         </div>
 
-        <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
+        <div className="activity-header-right">
           {card.durationMs !== undefined && (
             <span style={{ fontSize: 11, color: "var(--ds-text-faint)" }}>
               {formatMs(card.durationMs)}
@@ -111,30 +100,25 @@ const ReadonlyBatchGroup: React.FC<{ cards: UiToolCard[] }> = ({ cards }) => {
         className="activity-group-header"
         onClick={() => setExpanded((v) => !v)}
       >
-        <span style={{ display: "flex", alignItems: "center", gap: 7, minWidth: 0 }}>
-          {anyRunning ? (
-            <Loader2 size={13} style={{ color: "var(--ds-accent)" }} />
-          ) : (
-            <FileSearch size={13} style={{ color: "var(--ds-status-pass)" }} />
-          )}
-          <span style={{ fontWeight: 500, color: "var(--ds-text-primary)" }}>
+        <span className="activity-header-left">
+          <span className="activity-header-icon">
+            {anyRunning ? (
+              <Loader2 size={13} style={{ color: "var(--ds-accent)" }} />
+            ) : (
+              <FileSearch size={13} style={{ color: "var(--ds-status-pass)" }} />
+            )}
+          </span>
+          <span className="activity-header-title">
             {anyRunning
               ? `正在只读探查项目 (${cards.length} 项)…`
               : `已只读探查 ${cards.length} 处项目文档/源码`}
           </span>
-          <span
-            style={{
-              color: "var(--ds-text-faint)",
-              overflow: "hidden",
-              textOverflow: "ellipsis",
-              whiteSpace: "nowrap",
-            }}
-          >
+          <span className="activity-header-preview">
             {cards.map((c) => `${c.toolName}(${c.summary})`).join(" · ")}
           </span>
         </span>
 
-        <span style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
+        <span className="activity-header-right">
           {totalMs > 0 && (
             <span style={{ fontSize: 11, color: "var(--ds-text-faint)" }}>
               {formatMs(totalMs)}
@@ -151,21 +135,23 @@ const ReadonlyBatchGroup: React.FC<{ cards: UiToolCard[] }> = ({ cards }) => {
             return (
               <div key={c.toolCallId} className="activity-sub-item">
                 <div
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    cursor: "pointer",
-                  }}
+                  className="activity-sub-item-head"
                   onClick={() => setOpenSubId(subOpen ? null : c.toolCallId)}
                 >
-                  <span>
+                  <span className="activity-sub-item-left">
                     <code style={{ fontFamily: "var(--font-mono)", fontWeight: 600 }}>
                       {c.toolName}
-                    </code>{" "}
+                    </code>
                     <span style={{ color: "var(--ds-text-muted)" }}>{c.summary}</span>
                   </span>
-                  <span style={{ fontSize: 11, color: "var(--ds-text-faint)" }}>
+                  <span
+                    style={{
+                      fontSize: 11,
+                      color: "var(--ds-text-faint)",
+                      flexShrink: 0,
+                      whiteSpace: "nowrap",
+                    }}
+                  >
                     {formatMs(c.durationMs)} {subOpen ? "▾" : "▸"}
                   </span>
                 </div>

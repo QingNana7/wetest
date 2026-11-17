@@ -35,11 +35,16 @@ import {
 } from "./guards/path-secret-guard.js";
 import { ModelCatalogService } from "./model-catalog-service.js";
 import { SessionMetaCache } from "./session-meta-cache.js";
+import {
+  activateUserSiblingBranch,
+  branchBeforeUserEntry,
+  deleteUserTurnEntries,
+} from "./session-tree-ops.js";
 import { resolveBundledSkillsDir } from "./subprocess-env.js";
 import {
   extractTextFromContent,
   formatToolArgsSummary,
-  projectTranscriptMessages,
+  projectSessionTranscript,
 } from "./transcript-projector.js";
 
 interface ManagedSessionRecord {
@@ -444,7 +449,11 @@ export class PiSessionHost {
           toolCallId: ev.toolCallId,
           toolName: ev.toolName,
           status: "running",
-          summary: formatToolArgsSummary(ev.toolName, argsObj),
+          summary: formatToolArgsSummary(
+            ev.toolName,
+            argsObj,
+            record.session.sessionManager.getCwd()
+          ),
           argsPreview: JSON.stringify(argsObj, null, 2),
           startedAt: new Date().toISOString(),
         },
@@ -471,8 +480,12 @@ export class PiSessionHost {
       record.liveText = "";
       record.liveToolCards = [];
       this.metaCache.invalidate(record.sessionFile);
-      const errMsg = (ev.message as { errorMessage?: string })?.errorMessage;
-      if (errMsg) record.lastError = errMsg;
+      const turnMsg = ev.message as { stopReason?: string; errorMessage?: string } | undefined;
+      if (turnMsg?.stopReason === "aborted") {
+        record.lastError = undefined;
+      } else if (turnMsg?.errorMessage) {
+        record.lastError = turnMsg.errorMessage;
+      }
     } else if (ev.type === "compaction_start") {
       record.isCompacting = true;
     } else if (ev.type === "compaction_end") {
@@ -506,13 +519,22 @@ export class PiSessionHost {
     const model = record.session.model;
     const activeModelLabel = model ? `${model.provider}/${model.id}` : "未配置模型（点击左下角设置）";
 
-    const msgs = projectTranscriptMessages(record.session.messages, ctx.sessionCwd, reportsDir);
+    const msgs = projectSessionTranscript(
+      record.session.sessionManager,
+      record.session.messages,
+      ctx.sessionCwd,
+      reportsDir
+    );
     const customTitle = this.configStore.getCustomSessionTitle(record.sessionFile);
     const firstUser = msgs.find((m) => m.role === "user")?.text;
     const title =
       customTitle ||
       record.session.sessionName ||
       (firstUser ? firstUser.slice(0, 38) : "新建测试会话");
+
+    const tailMsg = msgs[msgs.length - 1];
+    const tailHandlesOutcome = Boolean(tailMsg?.isAborted || tailMsg?.isError);
+    const rawLastError = record.lastError ?? record.session.state.errorMessage;
 
     return {
       sessionId: record.session.sessionId,
@@ -537,7 +559,7 @@ export class PiSessionHost {
       extensionStatuses: Object.fromEntries(record.extensionStatuses.entries()),
       activeModelLabel,
       thinkingLevel: record.session.thinkingLevel as QaThinkingLevel,
-      lastError: record.lastError ?? record.session.state.errorMessage,
+      lastError: tailHandlesOutcome ? undefined : rawLastError,
     };
   }
 
@@ -656,8 +678,66 @@ export class PiSessionHost {
     if (!this.activeSessionFile) return;
     const rec = this.records.get(this.activeSessionFile);
     if (!rec) return;
+    rec.lastError = undefined;
     await rec.session.abort();
     this.callbacks.onSessionViewUpdated(this.serializeSessionView(rec));
+  }
+
+  async editUserMessage(input: {
+    entryId: string;
+    text: string;
+  }): Promise<{ ok: boolean; error?: string }> {
+    const rec = await this.getActiveRecord();
+    const trimmed = input.text.trim();
+    if (!trimmed) return { ok: false, error: "编辑后的消息内容不能为空" };
+    try {
+      branchBeforeUserEntry(rec.session, input.entryId);
+      rec.lastError = undefined;
+      this.metaCache.invalidate(rec.sessionFile);
+      this.callbacks.onSessionViewUpdated(this.serializeSessionView(rec));
+      return await this.sendPrompt({ text: trimmed });
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  async switchMessageRevision(input: {
+    targetEntryId: string;
+  }): Promise<{ ok: boolean; view?: ActiveSessionView; error?: string }> {
+    const rec = await this.getActiveRecord();
+    try {
+      activateUserSiblingBranch(rec.session, input.targetEntryId);
+      rec.lastError = undefined;
+      this.metaCache.invalidate(rec.sessionFile);
+      const view = this.serializeSessionView(rec);
+      this.callbacks.onSessionViewUpdated(view);
+      return { ok: true, view };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  async deleteUserTurn(input: {
+    entryId: string;
+  }): Promise<{
+    ok: boolean;
+    retractedText?: string;
+    view?: ActiveSessionView;
+    error?: string;
+  }> {
+    const rec = await this.getActiveRecord();
+    try {
+      const { retractedText } = deleteUserTurnEntries(rec.session, input.entryId);
+      rec.lastError = undefined;
+      this.metaCache.invalidate(rec.sessionFile);
+      const list = await this.listSessionsForProject(rec.projectId);
+      this.callbacks.onSessionsListChanged(rec.projectId, list);
+      const view = this.serializeSessionView(rec);
+      this.callbacks.onSessionViewUpdated(view);
+      return { ok: true, retractedText, view };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
   }
 
   async compactActiveSession(

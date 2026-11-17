@@ -23,6 +23,7 @@ import type {
 interface WorkPanelRightProps {
   isMac: boolean;
   isWindowMaximized: boolean;
+  leftOccupiedWidth: number;
   open: boolean;
   maximized: boolean;
   activeTab: RightDrawerTab;
@@ -39,6 +40,7 @@ interface WorkPanelRightProps {
 export const WorkPanelRight: React.FC<WorkPanelRightProps> = ({
   isMac,
   isWindowMaximized,
+  leftOccupiedWidth,
   open,
   maximized,
   activeTab,
@@ -89,8 +91,8 @@ export const WorkPanelRight: React.FC<WorkPanelRightProps> = ({
     const startWidth = width;
 
     const onMove = (moveEv: MouseEvent) => {
-      // Respect center column's 450px floor dynamically
-      const maxAllowed = Math.max(360, window.innerWidth - 470);
+      // Subtract both left sidebar's actual occupied width and center column's 450px floor
+      const maxAllowed = Math.max(340, window.innerWidth - leftOccupiedWidth - 460);
       const delta = startX - moveEv.clientX;
       const clamped = Math.max(340, Math.min(maxAllowed, startWidth + delta));
       onResizeWidth(clamped);
@@ -119,7 +121,14 @@ export const WorkPanelRight: React.FC<WorkPanelRightProps> = ({
   return (
     <aside
       className={`work-panel-dock ${maximized ? "maximized" : ""}`}
-      style={maximized ? undefined : { width }}
+      style={
+        maximized
+          ? undefined
+          : {
+              width,
+              maxWidth: `calc(100vw - ${leftOccupiedWidth + 455}px)`,
+            }
+      }
     >
       {!maximized && (
         <div

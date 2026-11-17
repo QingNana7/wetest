@@ -63,10 +63,12 @@
   line-height: 1.45;
 }
 
-/* 用户右对齐自适应气泡 */
+/* 用户右对齐自适应气泡 + PI-Desktop 风格底部操作栏 (时间戳 / < 2/2 > 分支 / 复制 / 编辑 / 删除) */
 .user-turn-row {
   display: flex;
-  justify-content: flex-end;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
 }
 
 .user-turn-bubble {
@@ -81,6 +83,142 @@
   white-space: pre-wrap;
   word-break: break-word;
   line-height: 1.56;
+}
+
+.chat-command-chip {
+  font-family: var(--font-mono);
+  font-size: 12.2px;
+  font-weight: 600;
+  padding: 1.5px 6px;
+  margin-right: 4px;
+  border-radius: var(--radius-xs);
+  background: var(--ds-accent-soft);
+  color: var(--ds-accent);
+  border: 1px solid var(--ds-accent-border);
+}
+
+.user-turn-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  min-height: 24px;
+  padding-right: 2px;
+  opacity: 0;
+  transition: opacity var(--motion-duration-fast) ease;
+}
+
+.user-turn-row:hover .user-turn-footer,
+.user-turn-row:focus-within .user-turn-footer,
+.user-turn-footer.always-visible {
+  opacity: 1;
+}
+
+.user-turn-timestamp {
+  font-size: 11.5px;
+  color: var(--ds-text-faint);
+  font-variant-numeric: tabular-nums;
+  margin-right: 2px;
+  user-select: none;
+}
+
+.user-revision-pager {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 11.5px;
+  color: var(--ds-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.user-revision-label {
+  padding: 0 3px;
+  user-select: none;
+}
+
+.user-action-btn {
+  position: relative;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: var(--radius-xs);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ds-text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background var(--motion-duration-fast) ease, color var(--motion-duration-fast) ease;
+}
+.user-action-btn:hover:not(:disabled) {
+  background: var(--ds-bg-elevated);
+  border-color: var(--ds-border-subtle);
+  color: var(--ds-text-primary);
+}
+.user-action-btn.danger:hover:not(:disabled) {
+  background: var(--ds-status-fail-soft);
+  border-color: var(--ds-status-fail);
+  color: var(--ds-status-fail);
+}
+.user-action-btn:disabled {
+  opacity: 0.32;
+  cursor: not-allowed;
+}
+
+.user-action-btn[data-tooltip]:hover:not(:disabled)::after {
+  content: attr(data-tooltip);
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 3px 8px;
+  border-radius: var(--radius-xs);
+  background: var(--ds-bg-elevated);
+  border: 1px solid var(--ds-border-strong);
+  box-shadow: var(--ds-shadow-sm);
+  color: var(--ds-text-primary);
+  font-size: 11.5px;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 40;
+}
+
+.user-edit-card {
+  width: min(620px, 100%);
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--ds-bg-elevated);
+  border: 1px solid var(--ds-accent-border);
+  box-shadow: var(--ds-shadow-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.user-edit-textarea {
+  width: 100%;
+  min-height: 68px;
+  max-height: 220px;
+  resize: vertical;
+  background: var(--ds-bg-primary);
+  border: 1px solid var(--ds-border-default);
+  border-radius: var(--radius-xs);
+  padding: 8px 10px;
+  color: var(--ds-text-primary);
+  font-size: 13.4px;
+  line-height: 1.54;
+  outline: none;
+}
+.user-edit-textarea:focus {
+  border-color: var(--ds-accent);
+}
+
+.user-edit-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 /* 助手无外框流式回合 */
@@ -158,19 +296,65 @@
 
 .activity-group-header {
   width: 100%;
+  min-height: 32px;
   padding: 6px 10px;
   border: none;
   background: transparent;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 10px;
   font-size: 12px;
   color: var(--ds-text-secondary);
   cursor: pointer;
+  text-align: left;
 }
 .activity-group-header:hover {
   background: var(--ds-bg-hover);
+}
+
+.activity-header-left {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.activity-header-icon {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+}
+
+.activity-header-title {
+  flex-shrink: 0;
+  white-space: nowrap;
+  font-weight: 500;
+  color: var(--ds-text-primary);
+}
+
+.activity-header-title.mono {
+  font-family: var(--font-mono);
+  font-weight: 600;
+}
+
+.activity-header-preview {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ds-text-faint);
+}
+
+.activity-header-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .activity-group-items {
@@ -188,6 +372,26 @@
   border-bottom: none;
 }
 
+.activity-sub-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  min-width: 0;
+}
+
+.activity-sub-item-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
 .activity-detail-pre {
   margin-top: 5px;
   padding: 7px 9px;
@@ -199,6 +403,43 @@
   white-space: pre-wrap;
   max-height: 190px;
   overflow-y: auto;
+}
+
+/* 中止 / 错误回合恢复操作栏 */
+.turn-interrupted-bar {
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--ds-bg-surface);
+  border: 1px solid var(--ds-border-default);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 12.2px;
+}
+.turn-interrupted-bar.aborted {
+  border-color: var(--ds-status-warn);
+  background: var(--ds-status-warn-soft);
+}
+.turn-interrupted-bar.error {
+  border-color: var(--ds-status-fail);
+  background: var(--ds-status-fail-soft);
+}
+
+.turn-interrupted-info {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--ds-text-primary);
+  min-width: 0;
+}
+
+.turn-interrupted-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
 .turn-error-banner {

@@ -37,6 +37,9 @@ const api: QaDesktopApi = {
   getActiveSessionView: () => ipcRenderer.invoke("sessions:active-view"),
 
   sendPrompt: (input) => ipcRenderer.invoke("chat:send", input),
+  editUserMessage: (input) => ipcRenderer.invoke("chat:edit-message", input),
+  switchMessageRevision: (input) => ipcRenderer.invoke("chat:switch-revision", input),
+  deleteUserTurn: (input) => ipcRenderer.invoke("chat:delete-turn", input),
   abortRun: () => ipcRenderer.invoke("chat:abort"),
   compactSession: (customInstructions) => ipcRenderer.invoke("chat:compact", customInstructions),
 

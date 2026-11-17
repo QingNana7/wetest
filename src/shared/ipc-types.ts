@@ -58,12 +58,26 @@ export interface UiToolCard {
 
 export interface UiChatMessage {
   id: string;
+  /** Underlying SessionManager entry id when backed by a persisted entry */
+  entryId?: string;
+  /** For assistant messages: entryId of the user message that initiated this turn */
+  ownerUserEntryId?: string;
+  /** Clean user prompt text of the owning user turn (used for retry / retract-to-composer) */
+  ownerUserText?: string;
   role: "user" | "assistant" | "system";
   text: string;
   thinkingText?: string;
   toolCards?: UiToolCard[];
   timestamp: string;
   isError?: boolean;
+  isAborted?: boolean;
+  errorMessage?: string;
+  /** 1-based active branch revision index (when edited/branched) */
+  activeRevision?: number;
+  /** Total sibling branch revisions at this conversation point */
+  revisionCount?: number;
+  /** Ordered entryIds for `< 1 / N >` branch navigation */
+  siblingEntryIds?: string[];
 }
 
 export interface ContextUsageInfo {
@@ -213,6 +227,21 @@ export interface QaDesktopApi {
     text: string;
     streamingBehavior?: "steer" | "followUp";
   }): Promise<{ ok: boolean; error?: string }>;
+  editUserMessage(input: {
+    entryId: string;
+    text: string;
+  }): Promise<{ ok: boolean; error?: string }>;
+  switchMessageRevision(input: {
+    targetEntryId: string;
+  }): Promise<{ ok: boolean; view?: ActiveSessionView; error?: string }>;
+  deleteUserTurn(input: {
+    entryId: string;
+  }): Promise<{
+    ok: boolean;
+    retractedText?: string;
+    view?: ActiveSessionView;
+    error?: string;
+  }>;
   abortRun(): Promise<void>;
   compactSession(customInstructions?: string): Promise<{ ok: boolean; summary?: string; error?: string }>;
 

@@ -132,7 +132,18 @@ export const App: React.FC = () => {
     [projects, activeProjectId]
   );
 
+  const existingSessionFiles = useMemo(() => {
+    const set = new Set<string>();
+    for (const list of Object.values(sessionsByProject)) {
+      for (const s of list) {
+        set.add(s.filePath);
+      }
+    }
+    return set;
+  }, [sessionsByProject]);
+
   const isMac = platform === "darwin";
+  const leftOccupiedWidth = sidebarCollapsed ? 0 : sidebarWidth;
 
   return (
     <AppShell
@@ -204,6 +215,7 @@ export const App: React.FC = () => {
           sidebarCollapsed={sidebarCollapsed}
           drawerOpen={drawerOpen}
           sessionView={sessionView}
+          existingSessionFiles={existingSessionFiles}
           activeProject={activeProject}
           skills={skills}
           onExpandSidebar={() => setSidebarCollapsed(false)}
@@ -232,6 +244,33 @@ export const App: React.FC = () => {
               pushToast(res.error, "error");
             }
           }}
+          onEditUserMessage={async (entryId, text) => {
+            const res = await window.qaDesktop.editUserMessage({ entryId, text });
+            if (!res.ok && res.error) {
+              pushToast(res.error, "error");
+              return false;
+            }
+            return true;
+          }}
+          onSwitchRevision={async (targetEntryId) => {
+            const res = await window.qaDesktop.switchMessageRevision({ targetEntryId });
+            if (!res.ok && res.error) {
+              pushToast(res.error, "error");
+            } else if (res.view) {
+              setSessionView(res.view);
+            }
+          }}
+          onDeleteUserTurn={async (entryId) => {
+            const res = await window.qaDesktop.deleteUserTurn({ entryId });
+            if (!res.ok) {
+              if (res.error) pushToast(res.error, "error");
+              return undefined;
+            }
+            if (res.view) {
+              setSessionView(res.view);
+            }
+            return res.retractedText;
+          }}
           onAbort={async () => {
             await window.qaDesktop.abortRun();
           }}
@@ -258,6 +297,7 @@ export const App: React.FC = () => {
         <WorkPanelRight
           isMac={isMac}
           isWindowMaximized={isWindowMaximized}
+          leftOccupiedWidth={leftOccupiedWidth}
           open={drawerOpen}
           maximized={drawerMaximized}
           activeTab={drawerTab}

@@ -207,6 +207,24 @@ function registerIpcHandlers(): void {
     }
   );
 
+  ipcMain.handle(
+    "chat:edit-message",
+    async (_ev, input: { entryId: string; text: string }) => {
+      return sessionHost.editUserMessage(input);
+    }
+  );
+
+  ipcMain.handle(
+    "chat:switch-revision",
+    async (_ev, input: { targetEntryId: string }) => {
+      return sessionHost.switchMessageRevision(input);
+    }
+  );
+
+  ipcMain.handle("chat:delete-turn", async (_ev, input: { entryId: string }) => {
+    return sessionHost.deleteUserTurn(input);
+  });
+
   ipcMain.handle("chat:abort", async () => {
     await sessionHost.abortActiveRun();
   });
