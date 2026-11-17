@@ -1,0 +1,92 @@
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+/**
+ * Resolves the root of the application repository in development, or
+ * process.resourcesPath when packaged by electron-builder.
+ */
+export function resolveRepoRoot(): string {
+  // out/main/index.js -> repo root is ../..
+  return path.resolve(__dirname, "..", "..");
+}
+
+export function resolveBundledSkillsDir(isPackaged: boolean): string {
+  if (isPackaged && typeof process.resourcesPath === "string") {
+    const packagedSkills = path.join(process.resourcesPath, "skills");
+    if (fs.existsSync(packagedSkills)) {
+      return packagedSkills;
+    }
+  }
+  return path.join(resolveRepoRoot(), "skills");
+}
+
+/**
+ * Mandatory Electron subprocess env helper:
+ * When spawning Node CLI scripts (such as `@playwright/mcp` or Vitest/Playwright)
+ * through `process.execPath` inside Electron, `ELECTRON_RUN_AS_NODE=1` prevents
+ * Electron from accidentally opening blank GUI windows on Windows/macOS.
+ */
+export function buildNodeSubprocessEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
+  return {
+    ...process.env,
+    ...extra,
+    ELECTRON_RUN_AS_NODE: "1",
+  };
+}
+
+/**
+ * Mandatory cross-platform terminal env helper:
+ * Injects `FORCE_COLOR=1` so Vitest/Playwright/CLI output retains rich ANSI colors
+ * over child_process pipes without requiring C++ native PTY compilation.
+ */
+export function buildTerminalSubprocessEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
+  return {
+    ...process.env,
+    ...extra,
+    FORCE_COLOR: "1",
+  };
+}
+
+/**
+ * Resolves preferred system browser channel (`msedge` on Windows / `chrome` when installed)
+ * so Windows users can run UI exploration out-of-the-box without downloading Chromium first.
+ */
+export function detectPreferredBrowserChannel(
+  preference: "auto" | "msedge" | "chrome" | "chromium"
+): "msedge" | "chrome" | undefined {
+  if (preference === "msedge" || preference === "chrome") {
+    return preference;
+  }
+  if (preference === "chromium") {
+    return undefined;
+  }
+
+  if (process.platform === "win32") {
+    const winEdgeCandidates = [
+      path.join(process.env["PROGRAMFILES(X86)"] ?? "C:\\Program Files (x86)", "Microsoft\\Edge\\Application\\msedge.exe"),
+      path.join(process.env.PROGRAMFILES ?? "C:\\Program Files", "Microsoft\\Edge\\Application\\msedge.exe"),
+    ];
+    if (winEdgeCandidates.some((p) => fs.existsSync(p))) {
+      return "msedge";
+    }
+    const winChromeCandidates = [
+      path.join(process.env.PROGRAMFILES ?? "C:\\Program Files", "Google\\Chrome\\Application\\chrome.exe"),
+      path.join(process.env.LOCALAPPDATA ?? "", "Google\\Chrome\\Application\\chrome.exe"),
+    ];
+    if (winChromeCandidates.some((p) => p && fs.existsSync(p))) {
+      return "chrome";
+    }
+  } else if (process.platform === "darwin") {
+    if (fs.existsSync("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")) {
+      return "chrome";
+    }
+    if (fs.existsSync("/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge")) {
+      return "msedge";
+    }
+  }
+
+  return undefined;
+}

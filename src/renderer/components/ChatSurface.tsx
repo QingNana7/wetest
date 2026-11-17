@@ -1,0 +1,396 @@
+import React, { useEffect, useRef, useState } from "react";
+import {
+  ArrowDown,
+  Copy,
+  FolderSearch,
+  Minus,
+  PanelLeftOpen,
+  PanelRightClose,
+  PanelRightOpen,
+  Square,
+  X,
+} from "lucide-react";
+import type {
+  ActiveSessionView,
+  ProjectProfile,
+  QaThinkingLevel,
+  RightDrawerTab,
+  SkillItem,
+} from "../../shared/ipc-types.js";
+import { AssistantTurn } from "./AssistantTurn.js";
+import { Composer } from "./Composer.js";
+
+/** Maximum number of recently visited session panes kept mounted in DOM (LRU = 5) */
+const MAX_KEEPALIVE_PANES = 5;
+
+interface ChatSurfaceProps {
+  isMac: boolean;
+  isWindowMaximized: boolean;
+  sidebarCollapsed: boolean;
+  drawerOpen: boolean;
+  sessionView: ActiveSessionView | null;
+  activeProject: ProjectProfile | null;
+  skills: SkillItem[];
+  onExpandSidebar: () => void;
+  onToggleDrawer: (tab?: RightDrawerTab) => void;
+  onOpenReportInDrawer: (reportPath: string) => void;
+  onOpenBindModal: () => void;
+  onOpenModelSettings: () => void;
+  onSendPrompt: (text: string, streamingBehavior?: "steer" | "followUp") => Promise<void>;
+  onAbort: () => Promise<void>;
+  onCompact: () => Promise<void>;
+  onChangeThinkingLevel: (level: QaThinkingLevel) => Promise<void>;
+}
+
+const SingleSessionPane: React.FC<{
+  view: ActiveSessionView;
+  isActive: boolean;
+  activeProject: ProjectProfile | null;
+  onOpenBindModal: () => void;
+  onQuickFillInput: (promptText: string) => void;
+  onOpenReportInDrawer: (reportPath: string) => void;
+  onScrollStateChange: (showScrollBtn: boolean, scrollToEnd: () => void) => void;
+}> = ({
+  view,
+  isActive,
+  activeProject,
+  onOpenBindModal,
+  onQuickFillInput,
+  onOpenReportInDrawer,
+  onScrollStateChange,
+}) => {
+  const paneRef = useRef<HTMLDivElement>(null);
+  const stickToBottomRef = useRef(true);
+
+  const scrollToEnd = () => {
+    const el = paneRef.current;
+    if (el) {
+      el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+      stickToBottomRef.current = true;
+      if (isActive) onScrollStateChange(false, scrollToEnd);
+    }
+  };
+
+  useEffect(() => {
+    const el = paneRef.current;
+    if (!el) return;
+    if (stickToBottomRef.current) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [
+    view.messages.length,
+    view.liveText,
+    view.liveThinking,
+    view.liveToolCards.length,
+  ]);
+
+  useEffect(() => {
+    if (!isActive) return;
+    const el = paneRef.current;
+    if (!el) return;
+    const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
+    onScrollStateChange(dist > 140, scrollToEnd);
+  }, [isActive]);
+
+  return (
+    <div
+      ref={paneRef}
+      className={`session-pane ${isActive ? "" : "hidden"}`}
+      onScroll={(e) => {
+        const el = e.currentTarget;
+        const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
+        stickToBottomRef.current = dist < 80;
+        if (isActive) {
+          onScrollStateChange(dist > 140, scrollToEnd);
+        }
+      }}
+    >
+      <div className="chat-content-container">
+        {view.messages.length === 0 && !view.isStreaming && (
+          <div className="empty-guide-panel">
+            <div className="empty-guide-title-row">
+              <FolderSearch size={19} style={{ color: "var(--ds-accent)" }} />
+              <span>独立对话式 QA 测试工作台</span>
+            </div>
+            <div className="empty-guide-desc">
+              以<strong>被测项目需求与接口文档</strong>为唯一预期标准（Oracle），全程只读查看项目结构、物理拉黑真实密钥文件。
+              {!activeProject ? (
+                <>
+                  {" "}
+                  请先点击{" "}
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    style={{ height: 26, padding: "0 10px", marginLeft: 4 }}
+                    onClick={onOpenBindModal}
+                  >
+                    绑定被测项目目录
+                  </button>{" "}
+                  开始规划。
+                </>
+              ) : (
+                <>
+                  {" "}
+                  当前已绑定 <code>{activeProject.name}</code>，可点击快捷入口或输入 <code>/</code> 唤醒技能：
+                </>
+              )}
+            </div>
+
+            <div className="quick-cards-grid">
+              <button
+                type="button"
+                className="quick-skill-card"
+                onClick={() =>
+                  onQuickFillInput(
+                    "/contract-review 请先查找并阅读当前绑定项目的需求与接口文档，结合源码目录路由结构，输出一份分轨《待测用例清单》供我确认。"
+                  )
+                }
+              >
+                <div className="quick-card-title accent">📋 /contract-review 读文档规划用例清单</div>
+                <div className="quick-card-sub">
+                  只读探查项目文档与路由结构，识别边界/并发/鉴权风险并生成待确认清单
+                </div>
+              </button>
+
+              <button
+                type="button"
+                className="quick-skill-card"
+                onClick={() =>
+                  onQuickFillInput("/api-testing 请结合当前项目接口文档，说明后端集成与并发防重测试策略。")
+                }
+              >
+                <div className="quick-card-title">🔌 /api-testing 后端接口与状态一致性</div>
+                <div className="quick-card-sub">
+                  读写回查、Promise.all 轻量并发竞争、畸形输入防 500 与越权校验规范
+                </div>
+              </button>
+
+              <button
+                type="button"
+                className="quick-skill-card"
+                onClick={() =>
+                  onQuickFillInput("/e2e-testing 请结合前端页面结构，规划正常流与异常报错防死锁 UI 测试用例。")
+                }
+              >
+                <div className="quick-card-title">🌐 /e2e-testing 前端 UI 可视化联动</div>
+                <div className="quick-card-sub">
+                  右侧浏览器实时探路、前后端报错对齐、提交按钮防卡死与标准 Playwright 脚本
+                </div>
+              </button>
+
+              <button
+                type="button"
+                className="quick-skill-card"
+                onClick={() =>
+                  onQuickFillInput("/test-report 请汇总当前测试结果与源码故障行号归因，生成结构化测试报告。")
+                }
+              >
+                <div className="quick-card-title">📊 /test-report 证据链报告与行号归因</div>
+                <div className="quick-card-sub">
+                  基于只读证据生成报告，定位失败项业务源码行号并在右栏预览导出
+                </div>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {view.messages.map((msg) =>
+          msg.role === "user" ? (
+            <div key={msg.id} className="user-turn-row">
+              <div className="user-turn-bubble">{msg.text}</div>
+            </div>
+          ) : (
+            <AssistantTurn
+              key={msg.id}
+              thinkingText={msg.thinkingText}
+              toolCards={msg.toolCards}
+              text={msg.text}
+              onOpenReport={onOpenReportInDrawer}
+            />
+          )
+        )}
+
+        {view.isStreaming && (
+          <AssistantTurn
+            thinkingText={view.liveThinking || undefined}
+            toolCards={view.liveToolCards}
+            text={view.liveText}
+            isStreaming
+            onOpenReport={onOpenReportInDrawer}
+          />
+        )}
+
+        {view.lastError && !view.isStreaming && (
+          <div className="turn-error-banner">⚠️ 运行提示：{view.lastError}</div>
+        )}
+      </div>
+    </div>
+  );
+};
+
+export const ChatSurface: React.FC<ChatSurfaceProps> = ({
+  isMac,
+  isWindowMaximized,
+  sidebarCollapsed,
+  drawerOpen,
+  sessionView,
+  activeProject,
+  skills,
+  onExpandSidebar,
+  onToggleDrawer,
+  onOpenReportInDrawer,
+  onOpenBindModal,
+  onOpenModelSettings,
+  onSendPrompt,
+  onAbort,
+  onCompact,
+  onChangeThinkingLevel,
+}) => {
+  const [input, setInput] = useState("");
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  // LRU cache of up to 5 recent ActiveSessionViews for scroll-position keepalive
+  const [lruViews, setLruViews] = useState<ActiveSessionView[]>([]);
+  const [showScrollFab, setShowScrollFab] = useState(false);
+  const scrollActiveFnRef = useRef<() => void>(() => {});
+
+  useEffect(() => {
+    if (!sessionView) return;
+    setLruViews((prev) => {
+      const withoutCurrent = prev.filter((v) => v.sessionFile !== sessionView.sessionFile);
+      const next = [sessionView, ...withoutCurrent];
+      return next.slice(0, MAX_KEEPALIVE_PANES);
+    });
+  }, [sessionView]);
+
+  const statusEntries = sessionView ? Object.entries(sessionView.extensionStatuses) : [];
+  const showWinControlsHere = !isMac && !drawerOpen;
+
+  return (
+    <main className="main-chat-column">
+      {/* 顶部会话标题栏 */}
+      <header
+        className={`conversation-topbar drag ${
+          isMac && sidebarCollapsed ? "mac-collapsed-inset" : ""
+        }`}
+      >
+        <div className="topbar-left no-drag">
+          {sidebarCollapsed && (
+            <button
+              type="button"
+              className="icon-btn"
+              title="展开左侧栏 (Cmd/Ctrl+B)"
+              onClick={onExpandSidebar}
+            >
+              <PanelLeftOpen size={15} />
+            </button>
+          )}
+          <span className="topbar-title">{sessionView?.title ?? "新建测试会话"}</span>
+          {activeProject && (
+            <span className="badge-pill pass" title="path-secret-guard 已激活">
+              🔒 只读保护 · 密钥已拉黑
+            </span>
+          )}
+        </div>
+
+        <div className="topbar-right no-drag">
+          <button
+            type="button"
+            className="btn-secondary"
+            title="展开/收起右侧工作抽屉 (Cmd/Ctrl+J)"
+            onClick={() => onToggleDrawer()}
+          >
+            {drawerOpen ? <PanelRightClose size={14} /> : <PanelRightOpen size={14} />}
+            <span>{drawerOpen ? "收起抽屉" : "工作台抽屉"}</span>
+          </button>
+
+          {showWinControlsHere && (
+            <div className="window-controls-bar">
+              <button
+                type="button"
+                className="win-ctrl-btn"
+                title="最小化"
+                onClick={() => void window.qaDesktop.minimizeWindow()}
+              >
+                <Minus size={14} />
+              </button>
+              <button
+                type="button"
+                className="win-ctrl-btn"
+                title={isWindowMaximized ? "还原窗口" : "最大化"}
+                onClick={() => void window.qaDesktop.toggleMaximizeWindow()}
+              >
+                {isWindowMaximized ? <Copy size={12} /> : <Square size={12} />}
+              </button>
+              <button
+                type="button"
+                className="win-ctrl-btn close"
+                title="关闭窗口"
+                onClick={() => void window.qaDesktop.closeWindow()}
+              >
+                <X size={15} />
+              </button>
+            </div>
+          )}
+        </div>
+      </header>
+
+      {/* .session-panes 叠放滚动条位置保活 (LRU 上限 5 个 DOM) */}
+      <div className="session-panes">
+        {lruViews.map((v) => (
+          <SingleSessionPane
+            key={v.sessionFile}
+            view={v}
+            isActive={v.sessionFile === sessionView?.sessionFile}
+            activeProject={activeProject}
+            onOpenBindModal={onOpenBindModal}
+            onQuickFillInput={(txt) => {
+              setInput(txt);
+              textareaRef.current?.focus();
+            }}
+            onOpenReportInDrawer={onOpenReportInDrawer}
+            onScrollStateChange={(visible, fn) => {
+              setShowScrollFab(visible);
+              scrollActiveFnRef.current = fn;
+            }}
+          />
+        ))}
+
+        {showScrollFab && (
+          <button
+            type="button"
+            className="scroll-to-bottom-fab"
+            onClick={() => scrollActiveFnRef.current()}
+          >
+            <ArrowDown size={13} /> 回到底部
+          </button>
+        )}
+      </div>
+
+      {/* ExtensionUIContext.setStatus 底部状态条 */}
+      {statusEntries.length > 0 && (
+        <div className="extension-status-strip">
+          {statusEntries.map(([k, val]) => (
+            <span key={k}>
+              <strong>{k}:</strong> {val}
+            </span>
+          ))}
+        </div>
+      )}
+
+      {/* 底部悬浮输入舱 */}
+      <Composer
+        input={input}
+        onChangeInput={setInput}
+        textareaRef={textareaRef}
+        sessionView={sessionView}
+        skills={skills}
+        onOpenModelSettings={onOpenModelSettings}
+        onChangeThinkingLevel={onChangeThinkingLevel}
+        onSendPrompt={onSendPrompt}
+        onAbort={onAbort}
+        onCompact={onCompact}
+      />
+    </main>
+  );
+};

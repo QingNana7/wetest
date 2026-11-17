@@ -1,0 +1,88 @@
+import { contextBridge, ipcRenderer } from "electron";
+import type {
+  ActiveSessionView,
+  DrawerAutoOpenEvent,
+  ExtensionDialogRequest,
+  QaDesktopApi,
+  SessionSummary,
+  ToastNotice,
+} from "../shared/ipc-types.js";
+
+const api: QaDesktopApi = {
+  getWindowInfo: () => ipcRenderer.invoke("window:info"),
+  minimizeWindow: () => ipcRenderer.invoke("window:minimize"),
+  toggleMaximizeWindow: () => ipcRenderer.invoke("window:toggle-maximize"),
+  closeWindow: () => ipcRenderer.invoke("window:close"),
+  onWindowMaximizedChanged: (cb) => {
+    const handler = (_ev: unknown, isMax: boolean) => cb(isMax);
+    ipcRenderer.on("window:maximized", handler);
+    return () => ipcRenderer.removeListener("window:maximized", handler);
+  },
+
+  listProjects: () => ipcRenderer.invoke("projects:list"),
+  pickDirectory: () => ipcRenderer.invoke("projects:pick-dir"),
+  saveProject: (input) => ipcRenderer.invoke("projects:save", input),
+  selectProject: (projectId) => ipcRenderer.invoke("projects:select", projectId),
+  deleteProject: (projectId) => ipcRenderer.invoke("projects:delete", projectId),
+
+  listSessions: (projectId) => ipcRenderer.invoke("sessions:list", projectId),
+  listAllSessionsByProject: () => ipcRenderer.invoke("sessions:list-all"),
+  createSession: (projectId) => ipcRenderer.invoke("sessions:create", projectId),
+  switchSession: (projectId, sessionFile) =>
+    ipcRenderer.invoke("sessions:switch", projectId, sessionFile),
+  renameSession: (projectId, sessionFile, title) =>
+    ipcRenderer.invoke("sessions:rename", projectId, sessionFile, title),
+  deleteSession: (projectId, sessionFile) =>
+    ipcRenderer.invoke("sessions:delete", projectId, sessionFile),
+  getActiveSessionView: () => ipcRenderer.invoke("sessions:active-view"),
+
+  sendPrompt: (input) => ipcRenderer.invoke("chat:send", input),
+  abortRun: () => ipcRenderer.invoke("chat:abort"),
+  compactSession: (customInstructions) => ipcRenderer.invoke("chat:compact", customInstructions),
+
+  getModelCatalog: () => ipcRenderer.invoke("models:catalog"),
+  saveProviderApiKey: (providerId, apiKey) =>
+    ipcRenderer.invoke("models:save-key", providerId, apiKey),
+  saveCustomProvider: (config) => ipcRenderer.invoke("models:save-custom", config),
+  selectModel: (provider, modelId, thinkingLevel) =>
+    ipcRenderer.invoke("models:select", provider, modelId, thinkingLevel),
+  saveSkillEcosystemSettings: (input) => ipcRenderer.invoke("ecosystem:save", input),
+  listSkills: () => ipcRenderer.invoke("skills:list"),
+
+  listReports: (projectId) => ipcRenderer.invoke("reports:list", projectId),
+  readReport: (filePath) => ipcRenderer.invoke("reports:read", filePath),
+  exportReport: (input) => ipcRenderer.invoke("reports:export", input),
+
+  respondExtensionDialog: (res) => ipcRenderer.invoke("extension:dialog-respond", res),
+
+  onSessionUpdate: (cb) => {
+    const handler = (_ev: unknown, view: ActiveSessionView) => cb(view);
+    ipcRenderer.on("session:updated", handler);
+    return () => ipcRenderer.removeListener("session:updated", handler);
+  },
+  onSessionsListChanged: (cb) => {
+    const handler = (
+      _ev: unknown,
+      payload: { projectId: string; sessions: SessionSummary[] }
+    ) => cb(payload);
+    ipcRenderer.on("sessions:list-changed", handler);
+    return () => ipcRenderer.removeListener("sessions:list-changed", handler);
+  },
+  onExtensionDialog: (cb) => {
+    const handler = (_ev: unknown, req: ExtensionDialogRequest) => cb(req);
+    ipcRenderer.on("extension:dialog", handler);
+    return () => ipcRenderer.removeListener("extension:dialog", handler);
+  },
+  onToast: (cb) => {
+    const handler = (_ev: unknown, toast: ToastNotice) => cb(toast);
+    ipcRenderer.on("app:toast", handler);
+    return () => ipcRenderer.removeListener("app:toast", handler);
+  },
+  onDrawerAutoOpen: (cb) => {
+    const handler = (_ev: unknown, ev: DrawerAutoOpenEvent) => cb(ev);
+    ipcRenderer.on("drawer:auto-open", handler);
+    return () => ipcRenderer.removeListener("drawer:auto-open", handler);
+  },
+};
+
+contextBridge.exposeInMainWorld("qaDesktop", api);

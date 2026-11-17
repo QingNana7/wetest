@@ -1,0 +1,206 @@
+/* ==========================================================================
+ * composer.css — 悬浮圆角输入舱、向上弹出 SlashMenu 与 ContextUsageBadge 环
+ * ========================================================================== */
+
+.composer-dock-wrap {
+  padding: 6px 24px 16px;
+}
+
+.composer-capsule {
+  max-width: var(--chat-content-max-width, 760px);
+  margin: 0 auto;
+  background: var(--ds-bg-composer);
+  border: 1px solid var(--ds-border-default);
+  border-radius: var(--radius-lg-plus);
+  box-shadow: var(--ds-shadow-md);
+  padding: 10px 13px 8px;
+  position: relative;
+  transition: border-color var(--motion-duration-fast) ease;
+}
+.composer-capsule:focus-within {
+  border-color: var(--ds-border-strong);
+}
+
+.queued-pills-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 7px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--ds-border-subtle);
+}
+
+.composer-textarea {
+  width: 100%;
+  min-height: 50px;
+  max-height: 180px;
+  resize: none;
+  background: transparent;
+  border: none;
+  outline: none;
+  color: var(--ds-text-primary);
+  font-size: 13.8px;
+  line-height: 1.54;
+}
+.composer-textarea::placeholder {
+  color: var(--ds-text-faint);
+}
+
+.composer-bottom-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--ds-border-subtle);
+}
+
+.composer-left-controls,
+.composer-right-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.composer-pill-btn {
+  height: 26px;
+  padding: 0 9px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--ds-border-subtle);
+  background: var(--ds-bg-surface);
+  color: var(--ds-text-secondary);
+  font-size: 11.8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+}
+.composer-pill-btn:hover {
+  background: var(--ds-bg-hover);
+  color: var(--ds-text-primary);
+}
+
+.stop-run-btn {
+  height: 28px;
+  padding: 0 11px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--ds-status-fail);
+  background: var(--ds-status-fail-soft);
+  color: var(--ds-status-fail);
+  font-size: 12px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+}
+
+.send-round-btn {
+  height: 28px;
+  padding: 0 12px;
+  border-radius: var(--radius-pill);
+  border: none;
+  background: var(--ds-accent);
+  color: var(--ds-text-inverse);
+  font-size: 12px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+}
+.send-round-btn:hover {
+  background: var(--ds-accent-hover);
+}
+.send-round-btn:disabled {
+  opacity: 0.36;
+  cursor: not-allowed;
+}
+
+/* SlashMenu 向上弹出过滤面板 */
+.slash-menu-popover {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: calc(100% + 8px);
+  max-height: 260px;
+  overflow-y: auto;
+  background: var(--ds-bg-elevated);
+  border: 1px solid var(--ds-border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--ds-shadow-lg);
+  padding: 5px;
+  z-index: 45;
+}
+
+.slash-menu-caption {
+  padding: 4px 8px;
+  font-size: 11px;
+  color: var(--ds-text-faint);
+}
+
+.slash-menu-option {
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  border: none;
+  background: transparent;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  cursor: pointer;
+}
+.slash-menu-option:hover,
+.slash-menu-option.selected {
+  background: var(--ds-accent-soft);
+}
+
+/* ContextUsageBadge — SVG 环形进度与悬浮账单检查器 */
+.context-usage-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.context-ring-trigger {
+  height: 26px;
+  padding: 0 8px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--ds-border-subtle);
+  background: var(--ds-bg-surface);
+  color: var(--ds-text-secondary);
+  font-size: 11.5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+.context-ring-trigger:hover {
+  background: var(--ds-bg-hover);
+  color: var(--ds-text-primary);
+}
+
+.context-inspector-popover {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  width: 248px;
+  padding: 12px;
+  border-radius: var(--radius-md);
+  background: var(--ds-bg-elevated);
+  border: 1px solid var(--ds-border-strong);
+  box-shadow: var(--ds-shadow-lg);
+  z-index: 55;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.context-stat-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--ds-text-secondary);
+}

@@ -1,0 +1,346 @@
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import type {
+  ActiveSessionView,
+  ExtensionDialogRequest,
+  ModelCatalogState,
+  ProjectProfile,
+  QaThinkingLevel,
+  RightDrawerTab,
+  SessionSummary,
+  SkillItem,
+  ToastNotice,
+} from "../shared/ipc-types.js";
+import { AppShell } from "./components/AppShell.js";
+import { ChatSurface } from "./components/ChatSurface.js";
+import { ExtensionPromptHost } from "./components/ExtensionPromptHost.js";
+import { ModelSettingsModal } from "./components/ModelSettingsModal.js";
+import { ProjectBindDialog } from "./components/ProjectBindDialog.js";
+import { SidebarLeft } from "./components/SidebarLeft.js";
+import { WorkPanelRight } from "./components/WorkPanelRight.js";
+
+export const App: React.FC = () => {
+  const [theme, setTheme] = useState<"dark" | "light">("dark");
+  const [platform, setPlatform] = useState<string>("darwin");
+  const [isWindowMaximized, setIsWindowMaximized] = useState(false);
+
+  // Left sidebar layout state
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [sidebarWidth, setSidebarWidth] = useState(264);
+
+  // Core domain state
+  const [projects, setProjects] = useState<ProjectProfile[]>([]);
+  const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
+  const [sessionsByProject, setSessionsByProject] = useState<
+    Record<string, SessionSummary[]>
+  >({});
+  const [sessionView, setSessionView] = useState<ActiveSessionView | null>(null);
+  const [catalog, setCatalog] = useState<ModelCatalogState | null>(null);
+  const [skills, setSkills] = useState<SkillItem[]>([]);
+
+  // Right slide-out dock state
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [drawerMaximized, setDrawerMaximized] = useState(false);
+  const [drawerTab, setDrawerTab] = useState<RightDrawerTab>("browser");
+  const [drawerWidth, setDrawerWidth] = useState(440);
+  const [selectedReportPath, setSelectedReportPath] = useState<string | null>(null);
+
+  // Modals, FIFO extension prompts & toasts
+  const [bindModalState, setBindModalState] = useState<{
+    open: boolean;
+    editProject?: ProjectProfile;
+  }>({ open: false });
+  const [modelModalOpen, setModelModalOpen] = useState(false);
+  const [dialogQueue, setDialogQueue] = useState<ExtensionDialogRequest[]>([]);
+  const [toasts, setToasts] = useState<ToastNotice[]>([]);
+
+  const pushToast = useCallback(
+    (message: string, level: ToastNotice["level"] = "info") => {
+      const id = `${Date.now()}-${Math.random()}`;
+      setToasts((prev) => [...prev, { id, level, message }]);
+      setTimeout(() => {
+        setToasts((prev) => prev.filter((t) => t.id !== id));
+      }, 4200);
+    },
+    []
+  );
+
+  useEffect(() => {
+    document.documentElement.setAttribute("data-theme", theme);
+  }, [theme]);
+
+  useEffect(() => {
+    const bootstrap = async () => {
+      const [winInfo, projRes, view, allSessions, cat, sk] = await Promise.all([
+        window.qaDesktop.getWindowInfo(),
+        window.qaDesktop.listProjects(),
+        window.qaDesktop.getActiveSessionView(),
+        window.qaDesktop.listAllSessionsByProject(),
+        window.qaDesktop.getModelCatalog(),
+        window.qaDesktop.listSkills(),
+      ]);
+
+      setPlatform(winInfo.platform);
+      setIsWindowMaximized(winInfo.isMaximized);
+      setProjects(projRes.projects);
+      setActiveProjectId(projRes.activeProjectId);
+      setSessionView(view);
+      setSessionsByProject(allSessions);
+      setCatalog(cat);
+      setSkills(sk);
+    };
+
+    void bootstrap();
+
+    const unsubMax = window.qaDesktop.onWindowMaximizedChanged((isMax) => {
+      setIsWindowMaximized(isMax);
+    });
+    const unsubSession = window.qaDesktop.onSessionUpdate((view) => {
+      setSessionView(view);
+    });
+    const unsubList = window.qaDesktop.onSessionsListChanged(({ projectId, sessions }) => {
+      setSessionsByProject((prev) => ({ ...prev, [projectId]: sessions }));
+    });
+    const unsubDialog = window.qaDesktop.onExtensionDialog((req) => {
+      setDialogQueue((prev) => [...prev, req]);
+    });
+    const unsubToast = window.qaDesktop.onToast((toast) => {
+      setToasts((prev) => [...prev, toast]);
+      setTimeout(() => {
+        setToasts((prev) => prev.filter((t) => t.id !== toast.id));
+      }, 4500);
+    });
+    const unsubDrawer = window.qaDesktop.onDrawerAutoOpen((ev) => {
+      setDrawerTab(ev.tab);
+      if (ev.reportFilePath) {
+        setSelectedReportPath(ev.reportFilePath);
+      }
+      setDrawerOpen(true);
+    });
+
+    return () => {
+      unsubMax();
+      unsubSession();
+      unsubList();
+      unsubDialog();
+      unsubToast();
+      unsubDrawer();
+    };
+  }, []);
+
+  const activeProject = useMemo(
+    () => projects.find((p) => p.id === activeProjectId) ?? null,
+    [projects, activeProjectId]
+  );
+
+  const isMac = platform === "darwin";
+
+  return (
+    <AppShell
+      sidebarCollapsed={sidebarCollapsed}
+      sidebarWidth={sidebarWidth}
+      onResizeSidebar={setSidebarWidth}
+      onToggleSidebar={() => setSidebarCollapsed((v) => !v)}
+      onToggleDrawer={() => setDrawerOpen((v) => !v)}
+      sidebar={
+        <SidebarLeft
+          isMac={isMac}
+          projects={projects}
+          activeProject={activeProject}
+          sessionsByProject={sessionsByProject}
+          activeSessionFile={sessionView?.sessionFile ?? null}
+          activeModelLabel={sessionView?.activeModelLabel ?? "配置模型"}
+          theme={theme}
+          onToggleTheme={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
+          onCollapseSidebar={() => setSidebarCollapsed(true)}
+          onOpenBindModal={(editProject) => setBindModalState({ open: true, editProject })}
+          onSelectProject={async (projectId) => {
+            setActiveProjectId(projectId);
+            const view = await window.qaDesktop.selectProject(projectId);
+            setSessionView(view);
+            const [allSess, sk] = await Promise.all([
+              window.qaDesktop.listAllSessionsByProject(),
+              window.qaDesktop.listSkills(),
+            ]);
+            setSessionsByProject(allSess);
+            setSkills(sk);
+          }}
+          onCreateSession={async () => {
+            const pid = activeProjectId ?? "_unbound";
+            const view = await window.qaDesktop.createSession(pid);
+            setSessionView(view);
+          }}
+          onSwitchSession={async (projectId, sessionFile) => {
+            if (projectId !== "_unbound" && projectId !== activeProjectId) {
+              setActiveProjectId(projectId);
+              await window.qaDesktop.selectProject(projectId);
+            }
+            const view = await window.qaDesktop.switchSession(projectId, sessionFile);
+            setSessionView(view);
+          }}
+          onRenameSession={async (projectId, sessionFile, title) => {
+            const list = await window.qaDesktop.renameSession(projectId, sessionFile, title);
+            setSessionsByProject((prev) => ({ ...prev, [projectId]: list }));
+            if (sessionView?.sessionFile === sessionFile) {
+              setSessionView({ ...sessionView, title });
+            }
+          }}
+          onDeleteSession={async (projectId, sessionFile) => {
+            const res = await window.qaDesktop.deleteSession(projectId, sessionFile);
+            setSessionsByProject((prev) => ({ ...prev, [projectId]: res.sessions }));
+            setSessionView(res.activeView);
+            pushToast("会话已删除", "info");
+          }}
+          onOpenModelSettings={async () => {
+            const latest = await window.qaDesktop.getModelCatalog();
+            setCatalog(latest);
+            setModelModalOpen(true);
+          }}
+        />
+      }
+      center={
+        <ChatSurface
+          isMac={isMac}
+          isWindowMaximized={isWindowMaximized}
+          sidebarCollapsed={sidebarCollapsed}
+          drawerOpen={drawerOpen}
+          sessionView={sessionView}
+          activeProject={activeProject}
+          skills={skills}
+          onExpandSidebar={() => setSidebarCollapsed(false)}
+          onToggleDrawer={(tab) => {
+            if (tab) {
+              setDrawerTab(tab);
+              setDrawerOpen(true);
+            } else {
+              setDrawerOpen((v) => !v);
+            }
+          }}
+          onOpenReportInDrawer={(reportPath) => {
+            setSelectedReportPath(reportPath);
+            setDrawerTab("report");
+            setDrawerOpen(true);
+          }}
+          onOpenBindModal={() => setBindModalState({ open: true })}
+          onOpenModelSettings={async () => {
+            const latest = await window.qaDesktop.getModelCatalog();
+            setCatalog(latest);
+            setModelModalOpen(true);
+          }}
+          onSendPrompt={async (text, streamingBehavior) => {
+            const res = await window.qaDesktop.sendPrompt({ text, streamingBehavior });
+            if (!res.ok && res.error) {
+              pushToast(res.error, "error");
+            }
+          }}
+          onAbort={async () => {
+            await window.qaDesktop.abortRun();
+          }}
+          onCompact={async () => {
+            const res = await window.qaDesktop.compactSession();
+            if (!res.ok && res.error) {
+              pushToast(res.error, "error");
+            }
+          }}
+          onChangeThinkingLevel={async (level: QaThinkingLevel) => {
+            const cat = catalog ?? (await window.qaDesktop.getModelCatalog());
+            if (cat.selectedProvider && cat.selectedModelId) {
+              const updated = await window.qaDesktop.selectModel(
+                cat.selectedProvider,
+                cat.selectedModelId,
+                level
+              );
+              setCatalog(updated);
+            }
+          }}
+        />
+      }
+      rightDrawer={
+        <WorkPanelRight
+          isMac={isMac}
+          isWindowMaximized={isWindowMaximized}
+          open={drawerOpen}
+          maximized={drawerMaximized}
+          activeTab={drawerTab}
+          width={drawerWidth}
+          activeProject={activeProject}
+          selectedReportPath={selectedReportPath}
+          onChangeTab={setDrawerTab}
+          onResizeWidth={setDrawerWidth}
+          onToggleMaximize={() => setDrawerMaximized((v) => !v)}
+          onClose={() => {
+            setDrawerMaximized(false);
+            setDrawerOpen(false);
+          }}
+          onToast={(m) => pushToast(m, "info")}
+        />
+      }
+      overlays={
+        <>
+          {bindModalState.open && (
+            <ProjectBindDialog
+              initialProject={bindModalState.editProject}
+              onClose={() => setBindModalState({ open: false })}
+              onSave={async (input) => {
+                const res = await window.qaDesktop.saveProject(input);
+                setProjects(res.projects);
+                setActiveProjectId(res.activeProjectId);
+                const [allSess, sk] = await Promise.all([
+                  window.qaDesktop.listAllSessionsByProject(),
+                  window.qaDesktop.listSkills(),
+                ]);
+                setSessionsByProject(allSess);
+                setSkills(sk);
+                pushToast(`已成功绑定被测项目：${input.name}`, "info");
+              }}
+            />
+          )}
+
+          {modelModalOpen && catalog && (
+            <ModelSettingsModal
+              catalog={catalog}
+              skills={skills}
+              onClose={() => setModelModalOpen(false)}
+              onSelectModel={async (provider, modelId, level) => {
+                const next = await window.qaDesktop.selectModel(provider, modelId, level);
+                setCatalog(next);
+              }}
+              onSaveApiKey={async (providerId, apiKey) => {
+                const next = await window.qaDesktop.saveProviderApiKey(providerId, apiKey);
+                setCatalog(next);
+              }}
+              onSaveCustomProvider={async (config) => {
+                const next = await window.qaDesktop.saveCustomProvider(config);
+                setCatalog(next);
+                pushToast(`已启用自定义模型：${config.providerId}/${config.modelId}`, "info");
+              }}
+              onSaveEcosystem={async (input) => {
+                const res = await window.qaDesktop.saveSkillEcosystemSettings(input);
+                setCatalog(res.catalog);
+                setSkills(res.skills);
+                pushToast(`Skill 生态已重载（共 ${res.skills.length} 个技能）`, "info");
+              }}
+            />
+          )}
+
+          <ExtensionPromptHost
+            queue={dialogQueue}
+            onRespondFront={async (res) => {
+              setDialogQueue((prev) => prev.filter((item) => item.requestId !== res.requestId));
+              await window.qaDesktop.respondExtensionDialog(res);
+            }}
+          />
+
+          {toasts.length > 0 && (
+            <div className="toast-stack">
+              {toasts.map((t) => (
+                <div key={t.id} className={`toast-item ${t.level}`}>
+                  {t.message}
+                </div>
+              ))}
+            </div>
+          )}
+        </>
+      }
+    />
+  );
+};

@@ -1,0 +1,272 @@
+/* ==========================================================================
+ * messages-prose.css — 对话消息气泡、单行摘要 Thinking、ActivityGroup 与 GFM 排版
+ * ========================================================================== */
+
+/* 空会话引导面板 */
+.empty-guide-panel {
+  margin: 36px auto 0;
+  padding: 26px;
+  border-radius: var(--radius-lg);
+  background: var(--ds-bg-surface);
+  border: 1px solid var(--ds-border-subtle);
+}
+
+.empty-guide-title-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+  font-size: 15.5px;
+  font-weight: 600;
+}
+
+.empty-guide-desc {
+  color: var(--ds-text-secondary);
+  line-height: 1.62;
+  font-size: 13px;
+}
+
+.quick-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.quick-skill-card {
+  text-align: left;
+  padding: 11px 13px;
+  border-radius: var(--radius-md);
+  background: var(--ds-bg-elevated);
+  border: 1px solid var(--ds-border-subtle);
+  cursor: pointer;
+  transition: border-color var(--motion-duration-fast) ease, background var(--motion-duration-fast) ease;
+}
+.quick-skill-card:hover {
+  border-color: var(--ds-accent-border);
+  background: var(--ds-bg-hover);
+}
+
+.quick-card-title {
+  font-weight: 600;
+  font-size: 12.8px;
+  margin-bottom: 3px;
+  color: var(--ds-text-primary);
+}
+.quick-card-title.accent {
+  color: var(--ds-accent);
+}
+
+.quick-card-sub {
+  font-size: 11.8px;
+  color: var(--ds-text-muted);
+  line-height: 1.45;
+}
+
+/* 用户右对齐自适应气泡 */
+.user-turn-row {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.user-turn-bubble {
+  width: max-content;
+  max-width: min(82%, 100%);
+  padding: 9px 14px;
+  border-radius: var(--radius-lg);
+  border-bottom-right-radius: var(--radius-xs);
+  background: var(--ds-bg-elevated);
+  border: 1px solid var(--ds-border-default);
+  color: var(--ds-text-primary);
+  white-space: pre-wrap;
+  word-break: break-word;
+  line-height: 1.56;
+}
+
+/* 助手无外框流式回合 */
+.assistant-turn-block {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+/* 单行摘要可展开 Thinking 块 */
+.thinking-summary-box {
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--ds-border-subtle);
+  background: var(--ds-bg-surface);
+  overflow: hidden;
+}
+
+.thinking-summary-trigger {
+  width: 100%;
+  padding: 6px 10px;
+  border: none;
+  background: transparent;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--ds-text-muted);
+  font-size: 12px;
+  cursor: pointer;
+  text-align: left;
+}
+.thinking-summary-trigger:hover {
+  color: var(--ds-text-secondary);
+  background: var(--ds-bg-hover);
+}
+
+.thinking-one-line-preview {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--ds-text-faint);
+}
+
+.thinking-expanded-content {
+  padding: 8px 12px 10px;
+  border-top: 1px solid var(--ds-border-subtle);
+  font-size: 12.4px;
+  color: var(--ds-text-secondary);
+  white-space: pre-wrap;
+  line-height: 1.55;
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+/* ActivityGroup — 连续只读探查工具自动折叠组 & QA 证据卡 */
+.activity-groups-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.activity-group-card {
+  border-radius: var(--radius-sm);
+  background: var(--ds-bg-surface);
+  border: 1px solid var(--ds-border-subtle);
+  overflow: hidden;
+}
+.activity-group-card.blocked {
+  border-color: var(--ds-status-warn);
+}
+.activity-group-card.error {
+  border-color: var(--ds-status-fail);
+}
+
+.activity-group-header {
+  width: 100%;
+  padding: 6px 10px;
+  border: none;
+  background: transparent;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--ds-text-secondary);
+  cursor: pointer;
+}
+.activity-group-header:hover {
+  background: var(--ds-bg-hover);
+}
+
+.activity-group-items {
+  border-top: 1px solid var(--ds-border-subtle);
+  display: flex;
+  flex-direction: column;
+}
+
+.activity-sub-item {
+  padding: 5px 11px;
+  border-bottom: 1px solid var(--ds-border-subtle);
+  font-size: 11.8px;
+}
+.activity-sub-item:last-child {
+  border-bottom: none;
+}
+
+.activity-detail-pre {
+  margin-top: 5px;
+  padding: 7px 9px;
+  border-radius: var(--radius-xs);
+  background: var(--ds-bg-code);
+  font-family: var(--font-mono);
+  font-size: 11.2px;
+  color: var(--ds-text-secondary);
+  white-space: pre-wrap;
+  max-height: 190px;
+  overflow-y: auto;
+}
+
+.turn-error-banner {
+  padding: 9px 13px;
+  border-radius: var(--radius-sm);
+  background: var(--ds-status-fail-soft);
+  border: 1px solid var(--ds-status-fail);
+  color: var(--ds-text-primary);
+  font-size: 12.5px;
+}
+
+/* Markdown & GFM 表格排版 */
+.prose-markdown {
+  color: var(--ds-text-primary);
+  line-height: 1.68;
+  font-size: 13.8px;
+}
+.prose-markdown p {
+  margin: 0 0 10px;
+}
+.prose-markdown p:last-child {
+  margin-bottom: 0;
+}
+.prose-markdown h1,
+.prose-markdown h2,
+.prose-markdown h3 {
+  margin: 16px 0 8px;
+  line-height: 1.35;
+}
+.prose-markdown ul,
+.prose-markdown ol {
+  margin: 6px 0 10px;
+  padding-left: 20px;
+}
+.prose-markdown code {
+  font-family: var(--font-mono);
+  font-size: 12.2px;
+  padding: 1.5px 5px;
+  border-radius: 4px;
+  background: var(--ds-bg-elevated);
+  border: 1px solid var(--ds-border-subtle);
+}
+.prose-markdown pre {
+  margin: 10px 0;
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--ds-bg-code);
+  border: 1px solid var(--ds-border-subtle);
+  overflow-x: auto;
+}
+.prose-markdown pre code {
+  padding: 0;
+  border: none;
+  background: transparent;
+}
+.prose-markdown table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 10px 0;
+  font-size: 12.6px;
+}
+.prose-markdown th,
+.prose-markdown td {
+  border: 1px solid var(--ds-border-default);
+  padding: 7px 10px;
+  text-align: left;
+}
+.prose-markdown th {
+  background: var(--ds-bg-surface);
+  font-weight: 600;
+}

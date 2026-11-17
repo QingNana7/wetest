@@ -1,0 +1,802 @@
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import {
+  type AgentSession,
+  type AgentSessionEvent,
+  createAgentSession,
+  DefaultResourceLoader,
+  type ExtensionAPI,
+  SessionManager,
+  SettingsManager,
+} from "@earendil-works/pi-coding-agent";
+import type {
+  ActiveSessionView,
+  ContextUsageInfo,
+  CustomProviderConfig,
+  DrawerAutoOpenEvent,
+  ExtensionDialogRequest,
+  ExtensionDialogResponse,
+  ModelCatalogState,
+  ProjectProfile,
+  QaThinkingLevel,
+  ReportFileSummary,
+  SessionSummary,
+  SkillItem,
+  ToastNotice,
+  UiToolCard,
+} from "../shared/ipc-types.js";
+import type { ConfigStore } from "./config-store.js";
+import { ExtensionUiBridgeManager } from "./extension-ui-bridge.js";
+import {
+  evaluateToolCallGuard,
+  scrubSecretPathsFromToolOutput,
+  type GuardBoundaryContext,
+} from "./guards/path-secret-guard.js";
+import { ModelCatalogService } from "./model-catalog-service.js";
+import { SessionMetaCache } from "./session-meta-cache.js";
+import { resolveBundledSkillsDir } from "./subprocess-env.js";
+import {
+  extractTextFromContent,
+  formatToolArgsSummary,
+  projectTranscriptMessages,
+} from "./transcript-projector.js";
+
+interface ManagedSessionRecord {
+  projectId: string;
+  sessionFile: string;
+  session: AgentSession;
+  resourceLoader: DefaultResourceLoader;
+  unsubscribe: () => void;
+  liveThinking: string;
+  liveText: string;
+  liveToolCards: UiToolCard[];
+  toolStartMsById: Map<string, number>;
+  extensionStatuses: Map<string, string>;
+  isCompacting: boolean;
+  lastError?: string;
+}
+
+export interface SessionHostCallbacks {
+  onSessionViewUpdated: (view: ActiveSessionView) => void;
+  onSessionsListChanged: (projectId: string, list: SessionSummary[]) => void;
+  onExtensionDialog: (req: ExtensionDialogRequest) => void;
+  onToast: (toast: ToastNotice) => void;
+  onDrawerAutoOpen: (ev: DrawerAutoOpenEvent) => void;
+}
+
+export class PiSessionHost {
+  private readonly catalogService: ModelCatalogService;
+  private readonly uiBridge: ExtensionUiBridgeManager;
+  private readonly metaCache = new SessionMetaCache();
+  private readonly records = new Map<string, ManagedSessionRecord>();
+  private activeSessionFile: string | null = null;
+
+  constructor(
+    private readonly configStore: ConfigStore,
+    private readonly callbacks: SessionHostCallbacks,
+    private readonly isPackaged = false
+  ) {
+    this.catalogService = new ModelCatalogService(configStore);
+    this.uiBridge = new ExtensionUiBridgeManager(
+      callbacks.onExtensionDialog,
+      callbacks.onToast
+    );
+  }
+
+  async initialize(): Promise<void> {
+    await this.catalogService.initialize();
+  }
+
+  respondExtensionDialog(res: ExtensionDialogResponse): void {
+    this.uiBridge.respond(res);
+  }
+
+  private getSkillDirs(): string[] {
+    const bundled = resolveBundledSkillsDir(this.isPackaged);
+    const extra = this.configStore
+      .loadSettings()
+      .communitySkillPaths.map((p) => p.trim())
+      .filter(Boolean)
+      .map((p) => path.resolve(p))
+      .filter((p) => fs.existsSync(p));
+    return [bundled, ...extra];
+  }
+
+  private buildQaAppendPrompt(project: ProjectProfile | null, projectWorkspaceDir: string): string {
+    if (!project) {
+      return "你是 Pi QA Harness 独立测试助手。当前尚未绑定被测项目目录；请引导用户在左侧栏点击「绑定项目」选择被测项目根目录后再执行文档审查或测试规划。";
+    }
+    const suitesDir = path.join(projectWorkspaceDir, "suites");
+    const reportsDir = path.join(projectWorkspaceDir, "reports");
+    const evidenceDir = path.join(projectWorkspaceDir, "evidence");
+    return [
+      "## Pi QA Harness 工作区与边界契约",
+      `- 被测项目名称：${project.name}`,
+      `- 被测项目根目录（100% 只读，已拉黑 .env / 密钥文件）：${project.rootDir}`,
+      `- 前端页面 URL：${project.frontendUrl || "（未配置）"}`,
+      `- 后端 API URL：${project.apiBaseUrl || "（未配置）"}`,
+      `- 测试套件可写目录（write/edit 放行）：${suitesDir}`,
+      `- 测试报告可写目录（write/edit 放行）：${reportsDir}`,
+      `- 宿主真实证据只读目录（禁止模型写入）：${evidenceDir}`,
+      "",
+      "### 核心测试准则",
+      "1. **文档定预期，源码查结构**：以项目文档作为唯一预期标准（Oracle）；可只读使用 `find`/`grep`/`read`/`ls` 查看源码路由、参数、页面选择器或失败行号，严禁照抄错代码当正确预期。",
+      "2. **先确认清单，再执行固化**：开测前先整理《待测用例清单》请用户确认；既有测试跑红且疑似缺陷时，严禁私自改松断言抹绿。",
+      "3. **按需加载技能**：按 `<available_skills>` 提示用 `read` 读取所需 `SKILL.md`。",
+    ].join("\n");
+  }
+
+  private async buildResourceLoader(
+    sessionCwd: string,
+    project: ProjectProfile | null,
+    projectWorkspaceDir: string,
+    onReportWritten: (reportPath: string) => void
+  ): Promise<DefaultResourceLoader> {
+    const settings = this.configStore.loadSettings();
+    const skillDirs = this.getSkillDirs();
+    const guardCtx: GuardBoundaryContext = {
+      sessionCwd,
+      targetRootDir: project?.rootDir,
+      projectWorkspaceDir,
+      skillDirs,
+    };
+
+    const guardrailExtension = (pi: ExtensionAPI) => {
+      pi.on("tool_call", async (event) => {
+        const inputObj = (event.input ?? {}) as Record<string, unknown>;
+        const decision = evaluateToolCallGuard(event.toolName, inputObj, guardCtx);
+        if (!decision.allowed) {
+          return {
+            block: true,
+            reason: decision.reason ?? `安全护栏已阻止工具 "${event.toolName}"。`,
+          };
+        }
+        if (event.toolName.startsWith("mcp__playwright__")) {
+          this.callbacks.onDrawerAutoOpen({
+            tab: "browser",
+            reason: `正在执行浏览器操作 (${event.toolName})`,
+          });
+        }
+        return undefined;
+      });
+
+      pi.on("tool_result", async (event) => {
+        if (
+          (event.toolName === "write" || event.toolName === "edit") &&
+          !event.isError &&
+          typeof event.input?.path === "string"
+        ) {
+          const resolved = path.resolve(sessionCwd, event.input.path);
+          const reportsDir = path.join(projectWorkspaceDir, "reports");
+          if (resolved.startsWith(reportsDir) && resolved.endsWith(".md")) {
+            onReportWritten(resolved);
+          }
+        }
+        if (event.toolName === "grep" || event.toolName === "find" || event.toolName === "ls") {
+          let modified = false;
+          const nextContent = event.content.map((item) => {
+            if (item.type === "text") {
+              const scrubbed = scrubSecretPathsFromToolOutput(event.toolName, item.text);
+              if (scrubbed !== item.text) {
+                modified = true;
+                return { ...item, text: scrubbed };
+              }
+            }
+            return item;
+          });
+          if (modified) return { content: nextContent };
+        }
+        return undefined;
+      });
+    };
+
+    const settingsMgr = SettingsManager.inMemory({
+      compaction: { enabled: true },
+      retry: { enabled: true, maxRetries: 2 },
+      packages: settings.communityPackages,
+    });
+
+    const loader = new DefaultResourceLoader({
+      cwd: sessionCwd,
+      agentDir: this.configStore.agentHomeDir,
+      settingsManager: settingsMgr,
+      noExtensions: true,
+      noSkills: false,
+      noPromptTemplates: true,
+      noThemes: true,
+      noContextFiles: true,
+      additionalSkillPaths: skillDirs,
+      extensionFactories: [guardrailExtension],
+      appendSystemPromptOverride: (base) => [
+        ...base,
+        this.buildQaAppendPrompt(project, projectWorkspaceDir),
+      ],
+    });
+    await loader.reload();
+    return loader;
+  }
+
+  private getProjectContext(projectId?: string | null) {
+    const reg = this.configStore.loadProjectsRegistry();
+    const project =
+      projectId && projectId !== "_unbound"
+        ? reg.projects.find((p) => p.id === projectId) ?? null
+        : projectId === "_unbound"
+          ? null
+          : this.configStore.getActiveProject();
+
+    if (project) {
+      const dirs = this.configStore.ensureProjectWorkspaceDirs(project.slug);
+      return {
+        project,
+        sessionCwd: project.rootDir,
+        projectWorkspaceDir: dirs.projectWorkspaceDir,
+        sessionsDir: dirs.sessionsDir,
+        effectiveProjectId: project.id,
+      };
+    }
+
+    const fallbackDirs = this.configStore.ensureProjectWorkspaceDirs("_unbound");
+    return {
+      project: null,
+      sessionCwd: fallbackDirs.projectWorkspaceDir,
+      projectWorkspaceDir: fallbackDirs.projectWorkspaceDir,
+      sessionsDir: fallbackDirs.sessionsDir,
+      effectiveProjectId: "_unbound",
+    };
+  }
+
+  async listSessionsForProject(projectId: string): Promise<SessionSummary[]> {
+    const ctx = this.getProjectContext(projectId);
+    const cachedList = this.metaCache.listDirectorySessions(ctx.sessionsDir);
+
+    const items: SessionSummary[] = cachedList.map(({ filePath, meta }) => {
+      const customTitle = this.configStore.getCustomSessionTitle(filePath);
+      const autoTitle = meta.firstUserText
+        ? meta.firstUserText.replace(/\s+/g, " ").slice(0, 38)
+        : "新建测试会话";
+      const liveRec = this.records.get(filePath);
+
+      return {
+        id: meta.id,
+        filePath,
+        projectId: ctx.effectiveProjectId,
+        title: customTitle || meta.sessionName || autoTitle,
+        updatedAt: meta.updatedAt,
+        messageCount: meta.messageCount,
+        modelLabel: liveRec?.session.model
+          ? `${liveRec.session.model.provider}/${liveRec.session.model.id}`
+          : meta.modelLabel,
+        isStreaming: Boolean(liveRec?.session.isStreaming),
+      };
+    });
+
+    for (const [recPath, rec] of this.records.entries()) {
+      if (rec.projectId === ctx.effectiveProjectId && !items.some((i) => i.filePath === recPath)) {
+        items.push({
+          id: rec.session.sessionId,
+          filePath: recPath,
+          projectId: ctx.effectiveProjectId,
+          title: this.configStore.getCustomSessionTitle(recPath) ?? "新建测试会话",
+          updatedAt: new Date().toISOString(),
+          messageCount: rec.session.messages.length,
+          modelLabel: rec.session.model
+            ? `${rec.session.model.provider}/${rec.session.model.id}`
+            : undefined,
+          isStreaming: rec.session.isStreaming,
+        });
+      }
+    }
+
+    items.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    return items;
+  }
+
+  async listAllSessionsByProject(): Promise<Record<string, SessionSummary[]>> {
+    const reg = this.configStore.loadProjectsRegistry();
+    const map: Record<string, SessionSummary[]> = {};
+    for (const p of reg.projects) {
+      map[p.id] = await this.listSessionsForProject(p.id);
+    }
+    if (reg.projects.length === 0) {
+      map._unbound = await this.listSessionsForProject("_unbound");
+    }
+    return map;
+  }
+
+  private async openOrCreateManagedSession(
+    projectId: string | null,
+    targetSessionFile?: string,
+    forceNew = false
+  ): Promise<ManagedSessionRecord> {
+    const ctx = this.getProjectContext(projectId);
+    if (targetSessionFile) {
+      const resolvedTarget = path.resolve(targetSessionFile);
+      const cached = this.records.get(resolvedTarget);
+      if (cached) {
+        this.activeSessionFile = resolvedTarget;
+        return cached;
+      }
+    }
+
+    let sessionManager: SessionManager;
+    if (forceNew) {
+      sessionManager = SessionManager.create(ctx.sessionCwd, ctx.sessionsDir);
+    } else if (targetSessionFile && fs.existsSync(targetSessionFile)) {
+      sessionManager = SessionManager.open(targetSessionFile, ctx.sessionsDir);
+    } else {
+      const existing = this.metaCache.listDirectorySessions(ctx.sessionsDir);
+      if (existing.length > 0) {
+        existing.sort((a, b) => b.meta.updatedAt.localeCompare(a.meta.updatedAt));
+        sessionManager = SessionManager.open(existing[0].filePath, ctx.sessionsDir);
+      } else {
+        sessionManager = SessionManager.create(ctx.sessionCwd, ctx.sessionsDir);
+      }
+    }
+
+    const settings = this.configStore.loadSettings();
+    const selectedModel = await this.catalogService.pickEffectiveModel();
+    let recordRef: ManagedSessionRecord | undefined;
+
+    const resourceLoader = await this.buildResourceLoader(
+      ctx.sessionCwd,
+      ctx.project,
+      ctx.projectWorkspaceDir,
+      (reportPath) => {
+        this.callbacks.onDrawerAutoOpen({
+          tab: "report",
+          reason: "测试报告已生成落盘",
+          reportFilePath: reportPath,
+        });
+      }
+    );
+
+    const settingsMgr = SettingsManager.inMemory({
+      compaction: { enabled: true },
+      retry: { enabled: true, maxRetries: 2 },
+      packages: settings.communityPackages,
+    });
+
+    const { session } = await createAgentSession({
+      cwd: ctx.sessionCwd,
+      agentDir: this.configStore.agentHomeDir,
+      modelRuntime: this.catalogService.modelRuntime,
+      model: selectedModel,
+      thinkingLevel: settings.thinkingLevel,
+      tools: ["read", "grep", "find", "ls", "write", "edit"],
+      excludeTools: ["bash", "powershell"],
+      resourceLoader,
+      sessionManager,
+      settingsManager: settingsMgr,
+    });
+
+    await session.bindExtensions({
+      uiContext: this.uiBridge.createContextForSession(
+        () => recordRef?.session.sessionId ?? session.sessionId,
+        (key, text) => {
+          if (!recordRef) return;
+          if (!text) recordRef.extensionStatuses.delete(key);
+          else recordRef.extensionStatuses.set(key, text);
+          if (this.activeSessionFile === recordRef.sessionFile) {
+            this.callbacks.onSessionViewUpdated(this.serializeSessionView(recordRef));
+          }
+        }
+      ),
+      mode: "rpc",
+    });
+
+    const sessionFile = path.resolve(
+      session.sessionFile ?? path.join(ctx.sessionsDir, `${session.sessionId}.jsonl`)
+    );
+
+    const record: ManagedSessionRecord = {
+      projectId: ctx.effectiveProjectId,
+      sessionFile,
+      session,
+      resourceLoader,
+      unsubscribe: () => {},
+      liveThinking: "",
+      liveText: "",
+      liveToolCards: [],
+      toolStartMsById: new Map(),
+      extensionStatuses: new Map(),
+      isCompacting: false,
+    };
+    recordRef = record;
+
+    record.unsubscribe = session.subscribe((ev: AgentSessionEvent) => {
+      if (!recordRef) return;
+      this.handleSessionEvent(recordRef, ev);
+    });
+
+    this.records.set(sessionFile, record);
+    this.activeSessionFile = sessionFile;
+
+    const list = await this.listSessionsForProject(ctx.effectiveProjectId);
+    this.callbacks.onSessionsListChanged(ctx.effectiveProjectId, list);
+    return record;
+  }
+
+  private handleSessionEvent(record: ManagedSessionRecord, ev: AgentSessionEvent): void {
+    if (ev.type === "agent_start") {
+      record.liveThinking = "";
+      record.liveText = "";
+      record.liveToolCards = [];
+      record.toolStartMsById.clear();
+      record.lastError = undefined;
+      void this.listSessionsForProject(record.projectId).then((list) => {
+        this.callbacks.onSessionsListChanged(record.projectId, list);
+      });
+    } else if (ev.type === "message_update") {
+      const sub = ev.assistantMessageEvent;
+      if (sub.type === "thinking_delta") record.liveThinking += sub.delta;
+      else if (sub.type === "text_delta") record.liveText += sub.delta;
+    } else if (ev.type === "tool_execution_start") {
+      const argsObj = (ev.args && typeof ev.args === "object" ? ev.args : {}) as Record<
+        string,
+        unknown
+      >;
+      record.toolStartMsById.set(ev.toolCallId, Date.now());
+      record.liveToolCards = [
+        ...record.liveToolCards,
+        {
+          toolCallId: ev.toolCallId,
+          toolName: ev.toolName,
+          status: "running",
+          summary: formatToolArgsSummary(ev.toolName, argsObj),
+          argsPreview: JSON.stringify(argsObj, null, 2),
+          startedAt: new Date().toISOString(),
+        },
+      ];
+    } else if (ev.type === "tool_execution_end") {
+      const startedMs = record.toolStartMsById.get(ev.toolCallId);
+      const durationMs =
+        ev.durationMs ?? (startedMs !== undefined ? Math.max(0, Date.now() - startedMs) : undefined);
+      const outText = extractTextFromContent(ev.result?.content);
+      const isBlocked = ev.isError && outText.includes("拦截");
+      record.liveToolCards = record.liveToolCards.map((card) =>
+        card.toolCallId !== ev.toolCallId
+          ? card
+          : {
+              ...card,
+              status: isBlocked ? "blocked" : ev.isError ? "error" : "done",
+              resultPreview: outText.slice(0, 1200),
+              durationMs,
+              completedAt: new Date().toISOString(),
+            }
+      );
+    } else if (ev.type === "turn_end") {
+      record.liveThinking = "";
+      record.liveText = "";
+      record.liveToolCards = [];
+      this.metaCache.invalidate(record.sessionFile);
+      const errMsg = (ev.message as { errorMessage?: string })?.errorMessage;
+      if (errMsg) record.lastError = errMsg;
+    } else if (ev.type === "compaction_start") {
+      record.isCompacting = true;
+    } else if (ev.type === "compaction_end") {
+      record.isCompacting = false;
+      this.metaCache.invalidate(record.sessionFile);
+      if (ev.errorMessage) record.lastError = ev.errorMessage;
+    } else if (ev.type === "agent_settled") {
+      record.liveThinking = "";
+      record.liveText = "";
+      record.liveToolCards = [];
+      this.metaCache.invalidate(record.sessionFile);
+      void this.listSessionsForProject(record.projectId).then((list) => {
+        this.callbacks.onSessionsListChanged(record.projectId, list);
+      });
+    }
+
+    if (this.activeSessionFile === record.sessionFile) {
+      this.callbacks.onSessionViewUpdated(this.serializeSessionView(record));
+    }
+  }
+
+  serializeSessionView(record: ManagedSessionRecord): ActiveSessionView {
+    const ctx = this.getProjectContext(record.projectId);
+    const reportsDir = path.join(ctx.projectWorkspaceDir, "reports");
+    const usage = record.session.getContextUsage();
+    const contextUsage: ContextUsageInfo | undefined = usage
+      ? { tokens: usage.tokens, contextWindow: usage.contextWindow, percent: usage.percent }
+      : undefined;
+
+    const stats = record.session.getSessionStats();
+    const model = record.session.model;
+    const activeModelLabel = model ? `${model.provider}/${model.id}` : "未配置模型（点击左下角设置）";
+
+    const msgs = projectTranscriptMessages(record.session.messages, ctx.sessionCwd, reportsDir);
+    const customTitle = this.configStore.getCustomSessionTitle(record.sessionFile);
+    const firstUser = msgs.find((m) => m.role === "user")?.text;
+    const title =
+      customTitle ||
+      record.session.sessionName ||
+      (firstUser ? firstUser.slice(0, 38) : "新建测试会话");
+
+    return {
+      sessionId: record.session.sessionId,
+      sessionFile: record.sessionFile,
+      projectId: record.projectId,
+      title,
+      messages: msgs,
+      isStreaming: record.session.isStreaming,
+      isCompacting: record.isCompacting || record.session.isCompacting,
+      liveThinking: record.liveThinking,
+      liveText: record.liveText,
+      liveToolCards: record.liveToolCards,
+      queuedSteering: [...record.session.getSteeringMessages()],
+      queuedFollowUp: [...record.session.getFollowUpMessages()],
+      contextUsage,
+      sessionStats: {
+        inputTokens: stats.tokens.input,
+        outputTokens: stats.tokens.output,
+        totalTokens: stats.tokens.total,
+        costUsd: stats.cost,
+      },
+      extensionStatuses: Object.fromEntries(record.extensionStatuses.entries()),
+      activeModelLabel,
+      thinkingLevel: record.session.thinkingLevel as QaThinkingLevel,
+      lastError: record.lastError ?? record.session.state.errorMessage,
+    };
+  }
+
+  async ensureActiveSessionView(projectId?: string | null): Promise<ActiveSessionView> {
+    const rec = await this.openOrCreateManagedSession(projectId ?? null);
+    return this.serializeSessionView(rec);
+  }
+
+  async createNewSession(projectId: string): Promise<ActiveSessionView> {
+    const rec = await this.openOrCreateManagedSession(projectId, undefined, true);
+    return this.serializeSessionView(rec);
+  }
+
+  async switchToSession(projectId: string, sessionFile: string): Promise<ActiveSessionView> {
+    const rec = await this.openOrCreateManagedSession(projectId, sessionFile, false);
+    return this.serializeSessionView(rec);
+  }
+
+  async deleteSession(
+    projectId: string,
+    sessionFile: string
+  ): Promise<{ sessions: SessionSummary[]; activeView: ActiveSessionView }> {
+    const resolved = path.resolve(sessionFile);
+    if (!resolved.startsWith(path.resolve(this.configStore.qaWorkspaceRoot))) {
+      throw new Error("仅允许删除 qa-workspace 内的会话记录");
+    }
+
+    const existing = this.records.get(resolved);
+    if (existing) {
+      if (existing.session.isStreaming) {
+        await existing.session.abort();
+      }
+      existing.unsubscribe();
+      existing.session.dispose();
+      this.records.delete(resolved);
+    }
+
+    if (fs.existsSync(resolved)) {
+      fs.unlinkSync(resolved);
+    }
+    this.metaCache.remove(resolved);
+
+    if (this.activeSessionFile === resolved) {
+      this.activeSessionFile = null;
+    }
+
+    const activeRec = await this.openOrCreateManagedSession(projectId);
+    const sessions = await this.listSessionsForProject(projectId);
+    this.callbacks.onSessionsListChanged(projectId, sessions);
+    return { sessions, activeView: this.serializeSessionView(activeRec) };
+  }
+
+  private normalizeSlashSkillCommand(record: ManagedSessionRecord, rawText: string): string {
+    const trimmed = rawText.trim();
+    if (!trimmed.startsWith("/") || trimmed.startsWith("/skill:")) return trimmed;
+    const match = trimmed.match(/^\/([a-zA-Z0-9_-]+)(?:\s+([\s\S]*))?$/);
+    if (!match) return trimmed;
+    const cmdName = match[1];
+    const rest = match[2] ? ` ${match[2]}` : "";
+    if (record.resourceLoader.getSkills().skills.some((s) => s.name === cmdName)) {
+      return `/skill:${cmdName}${rest}`;
+    }
+    return trimmed;
+  }
+
+  async sendPrompt(input: {
+    text: string;
+    streamingBehavior?: "steer" | "followUp";
+  }): Promise<{ ok: boolean; error?: string }> {
+    const rec = await this.getActiveRecord();
+    const raw = input.text.trim();
+    if (!raw) return { ok: false, error: "输入内容不能为空" };
+
+    if (raw === "/compact" || raw.startsWith("/compact ")) {
+      const customInstr = raw.slice("/compact".length).trim() || undefined;
+      return this.compactActiveSession(customInstr);
+    }
+
+    const normalized = this.normalizeSlashSkillCommand(rec, raw);
+
+    try {
+      if (rec.session.isStreaming) {
+        const mode = input.streamingBehavior ?? "steer";
+        if (mode === "followUp") await rec.session.followUp(normalized);
+        else await rec.session.steer(normalized);
+        this.callbacks.onSessionViewUpdated(this.serializeSessionView(rec));
+        return { ok: true };
+      }
+
+      void rec.session
+        .prompt(normalized)
+        .catch((err: unknown) => {
+          const msg = err instanceof Error ? err.message : String(err);
+          rec.lastError = msg;
+          this.callbacks.onToast({ id: crypto.randomUUID(), level: "error", message: msg });
+          if (this.activeSessionFile === rec.sessionFile) {
+            this.callbacks.onSessionViewUpdated(this.serializeSessionView(rec));
+          }
+        })
+        .finally(async () => {
+          this.metaCache.invalidate(rec.sessionFile);
+          const list = await this.listSessionsForProject(rec.projectId);
+          this.callbacks.onSessionsListChanged(rec.projectId, list);
+          if (this.activeSessionFile === rec.sessionFile) {
+            this.callbacks.onSessionViewUpdated(this.serializeSessionView(rec));
+          }
+        });
+
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  async abortActiveRun(): Promise<void> {
+    if (!this.activeSessionFile) return;
+    const rec = this.records.get(this.activeSessionFile);
+    if (!rec) return;
+    await rec.session.abort();
+    this.callbacks.onSessionViewUpdated(this.serializeSessionView(rec));
+  }
+
+  async compactActiveSession(
+    customInstructions?: string
+  ): Promise<{ ok: boolean; summary?: string; error?: string }> {
+    const rec = await this.getActiveRecord();
+    try {
+      rec.isCompacting = true;
+      this.callbacks.onSessionViewUpdated(this.serializeSessionView(rec));
+      const res = await rec.session.compact(customInstructions);
+      rec.isCompacting = false;
+      this.metaCache.invalidate(rec.sessionFile);
+      this.callbacks.onSessionViewUpdated(this.serializeSessionView(rec));
+      this.callbacks.onToast({
+        id: crypto.randomUUID(),
+        level: "info",
+        message: "会话上下文已完成压缩 (/compact)",
+      });
+      return { ok: true, summary: res.summary };
+    } catch (err) {
+      rec.isCompacting = false;
+      this.callbacks.onSessionViewUpdated(this.serializeSessionView(rec));
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  private async getActiveRecord(): Promise<ManagedSessionRecord> {
+    if (this.activeSessionFile) {
+      const existing = this.records.get(this.activeSessionFile);
+      if (existing) return existing;
+    }
+    return this.openOrCreateManagedSession(null);
+  }
+
+  async listDiscoveredSkills(): Promise<SkillItem[]> {
+    const rec = await this.getActiveRecord();
+    await rec.resourceLoader.reload();
+    return rec.resourceLoader.getSkills().skills.map((s) => ({
+      name: s.name,
+      description: s.description,
+      source: s.sourceInfo?.source ?? "local",
+      filePath: s.filePath,
+    }));
+  }
+
+  async getModelCatalogState(): Promise<ModelCatalogState> {
+    const activeRec = this.activeSessionFile ? this.records.get(this.activeSessionFile) : undefined;
+    const activeModel = activeRec?.session.model;
+    return this.catalogService.buildCatalogState({
+      provider: activeModel?.provider,
+      modelId: activeModel?.id,
+      thinkingLevel: activeRec?.session.thinkingLevel as QaThinkingLevel | undefined,
+    });
+  }
+
+  async saveProviderApiKey(providerId: string, apiKey: string): Promise<ModelCatalogState> {
+    await this.catalogService.saveProviderApiKey(providerId, apiKey);
+    return this.getModelCatalogState();
+  }
+
+  async saveCustomProvider(config: CustomProviderConfig): Promise<ModelCatalogState> {
+    await this.catalogService.saveCustomProvider(config);
+    return this.selectModel(
+      config.providerId,
+      config.modelId,
+      this.configStore.loadSettings().thinkingLevel
+    );
+  }
+
+  async selectModel(
+    provider: string,
+    modelId: string,
+    thinkingLevel: QaThinkingLevel
+  ): Promise<ModelCatalogState> {
+    const settings = this.configStore.loadSettings();
+    settings.selectedProvider = provider;
+    settings.selectedModelId = modelId;
+    settings.thinkingLevel = thinkingLevel;
+    this.configStore.saveSettings(settings);
+
+    const model = this.catalogService.modelRuntime.getModel(provider, modelId);
+    if (model && this.activeSessionFile) {
+      const rec = this.records.get(this.activeSessionFile);
+      if (rec) {
+        try {
+          await rec.session.setModel(model);
+        } catch {
+          // Allow saving preference prior to entering API key
+        }
+        rec.session.setThinkingLevel(thinkingLevel);
+        this.callbacks.onSessionViewUpdated(this.serializeSessionView(rec));
+      }
+    }
+    return this.getModelCatalogState();
+  }
+
+  async reloadSkillEcosystem(): Promise<SkillItem[]> {
+    for (const [key, rec] of this.records.entries()) {
+      if (!rec.session.isStreaming) {
+        rec.unsubscribe();
+        rec.session.dispose();
+        this.records.delete(key);
+      }
+    }
+    const activeProject = this.configStore.getActiveProject();
+    const rec = await this.openOrCreateManagedSession(activeProject?.id ?? null);
+    this.callbacks.onSessionViewUpdated(this.serializeSessionView(rec));
+    return this.listDiscoveredSkills();
+  }
+
+  listProjectReports(projectId: string): ReportFileSummary[] {
+    const ctx = this.getProjectContext(projectId);
+    const reportsDir = path.join(ctx.projectWorkspaceDir, "reports");
+    if (!fs.existsSync(reportsDir)) return [];
+    return fs
+      .readdirSync(reportsDir)
+      .filter((f) => f.endsWith(".md") || f.endsWith(".html"))
+      .map((name) => {
+        const filePath = path.join(reportsDir, name);
+        const st = fs.statSync(filePath);
+        return { name, filePath, updatedAt: st.mtime.toISOString(), sizeBytes: st.size };
+      })
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  }
+
+  readReportContent(filePath: string): { filePath: string; content: string } {
+    const resolved = path.resolve(filePath);
+    if (!resolved.startsWith(path.resolve(this.configStore.qaWorkspaceRoot))) {
+      throw new Error("仅允许读取 qa-workspace 内的测试报告文件");
+    }
+    return { filePath: resolved, content: fs.readFileSync(resolved, "utf-8") };
+  }
+
+  async disposeAll(): Promise<void> {
+    for (const rec of this.records.values()) {
+      rec.unsubscribe();
+      rec.session.dispose();
+    }
+    this.records.clear();
+    await this.catalogService.modelRuntime.settleCredentialWrites();
+  }
+}

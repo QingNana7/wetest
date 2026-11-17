@@ -1,0 +1,245 @@
+export type QaThinkingLevel = "off" | "minimal" | "low" | "medium" | "high";
+
+export type RightDrawerTab = "browser" | "terminal" | "report";
+
+export interface ProjectProfile {
+  id: string;
+  name: string;
+  slug: string;
+  rootDir: string;
+  frontendUrl: string;
+  apiBaseUrl: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CustomProviderConfig {
+  providerId: string;
+  displayName: string;
+  baseUrl: string;
+  apiKey: string;
+  modelId: string;
+  contextWindow?: number;
+}
+
+export interface HarnessSettings {
+  selectedProvider?: string;
+  selectedModelId?: string;
+  thinkingLevel: QaThinkingLevel;
+  customProviders: CustomProviderConfig[];
+  communitySkillPaths: string[];
+  communityPackages: string[];
+  preferredBrowserChannel: "auto" | "msedge" | "chrome" | "chromium";
+}
+
+export interface SessionSummary {
+  id: string;
+  filePath: string;
+  projectId: string;
+  title: string;
+  updatedAt: string;
+  messageCount: number;
+  modelLabel?: string;
+  isStreaming: boolean;
+}
+
+export interface UiToolCard {
+  toolCallId: string;
+  toolName: string;
+  status: "running" | "done" | "blocked" | "error";
+  summary: string;
+  argsPreview: string;
+  resultPreview?: string;
+  reportFilePath?: string;
+  durationMs?: number;
+  startedAt: string;
+  completedAt?: string;
+}
+
+export interface UiChatMessage {
+  id: string;
+  role: "user" | "assistant" | "system";
+  text: string;
+  thinkingText?: string;
+  toolCards?: UiToolCard[];
+  timestamp: string;
+  isError?: boolean;
+}
+
+export interface ContextUsageInfo {
+  tokens: number | null;
+  contextWindow: number;
+  percent: number | null;
+}
+
+export interface SessionBillingStats {
+  inputTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+  costUsd: number;
+}
+
+export interface ActiveSessionView {
+  sessionId: string;
+  sessionFile: string;
+  projectId: string;
+  title: string;
+  messages: UiChatMessage[];
+  isStreaming: boolean;
+  isCompacting: boolean;
+  liveThinking: string;
+  liveText: string;
+  liveToolCards: UiToolCard[];
+  queuedSteering: string[];
+  queuedFollowUp: string[];
+  contextUsage?: ContextUsageInfo;
+  sessionStats?: SessionBillingStats;
+  extensionStatuses: Record<string, string>;
+  activeModelLabel: string;
+  thinkingLevel: QaThinkingLevel;
+  lastError?: string;
+}
+
+export interface ProviderAuthItem {
+  providerId: string;
+  configured: boolean;
+  source?: string;
+  modelCount: number;
+}
+
+export interface ModelCatalogOption {
+  provider: string;
+  modelId: string;
+  name: string;
+  reasoning: boolean;
+  contextWindow: number;
+  configured: boolean;
+}
+
+export interface ModelCatalogState {
+  providers: ProviderAuthItem[];
+  models: ModelCatalogOption[];
+  selectedProvider?: string;
+  selectedModelId?: string;
+  thinkingLevel: QaThinkingLevel;
+  customProviders: CustomProviderConfig[];
+  communitySkillPaths: string[];
+  communityPackages: string[];
+  preferredBrowserChannel: "auto" | "msedge" | "chrome" | "chromium";
+}
+
+export interface SkillItem {
+  name: string;
+  description: string;
+  source: string;
+  filePath: string;
+}
+
+export interface ReportFileSummary {
+  name: string;
+  filePath: string;
+  updatedAt: string;
+  sizeBytes: number;
+}
+
+export interface ExtensionDialogRequest {
+  requestId: string;
+  sessionId: string;
+  kind: "select" | "confirm" | "input";
+  title: string;
+  message?: string;
+  placeholder?: string;
+  options?: string[];
+}
+
+export interface ExtensionDialogResponse {
+  requestId: string;
+  cancelled: boolean;
+  value?: string | boolean;
+}
+
+export interface ToastNotice {
+  id: string;
+  level: "info" | "warning" | "error";
+  message: string;
+}
+
+export interface DrawerAutoOpenEvent {
+  tab: RightDrawerTab;
+  reason: string;
+  reportFilePath?: string;
+}
+
+export interface WindowPlatformInfo {
+  platform: string;
+  isMaximized: boolean;
+}
+
+export interface QaDesktopApi {
+  // Window & Platform Controls
+  getWindowInfo(): Promise<WindowPlatformInfo>;
+  minimizeWindow(): Promise<void>;
+  toggleMaximizeWindow(): Promise<boolean>;
+  closeWindow(): Promise<void>;
+  onWindowMaximizedChanged(cb: (isMaximized: boolean) => void): () => void;
+
+  // Projects
+  listProjects(): Promise<{ projects: ProjectProfile[]; activeProjectId: string | null }>;
+  pickDirectory(): Promise<string | null>;
+  saveProject(input: {
+    id?: string;
+    name: string;
+    rootDir: string;
+    frontendUrl: string;
+    apiBaseUrl: string;
+  }): Promise<{ projects: ProjectProfile[]; activeProjectId: string }>;
+  selectProject(projectId: string): Promise<ActiveSessionView>;
+  deleteProject(projectId: string): Promise<{ projects: ProjectProfile[]; activeProjectId: string | null }>;
+
+  // Sessions
+  listSessions(projectId: string): Promise<SessionSummary[]>;
+  listAllSessionsByProject(): Promise<Record<string, SessionSummary[]>>;
+  createSession(projectId: string): Promise<ActiveSessionView>;
+  switchSession(projectId: string, sessionFile: string): Promise<ActiveSessionView>;
+  renameSession(projectId: string, sessionFile: string, title: string): Promise<SessionSummary[]>;
+  deleteSession(
+    projectId: string,
+    sessionFile: string
+  ): Promise<{ sessions: SessionSummary[]; activeView: ActiveSessionView }>;
+  getActiveSessionView(): Promise<ActiveSessionView | null>;
+
+  // Conversation & Streaming Controls
+  sendPrompt(input: {
+    text: string;
+    streamingBehavior?: "steer" | "followUp";
+  }): Promise<{ ok: boolean; error?: string }>;
+  abortRun(): Promise<void>;
+  compactSession(customInstructions?: string): Promise<{ ok: boolean; summary?: string; error?: string }>;
+
+  // Models, Credentials & Skills
+  getModelCatalog(): Promise<ModelCatalogState>;
+  saveProviderApiKey(providerId: string, apiKey: string): Promise<ModelCatalogState>;
+  saveCustomProvider(config: CustomProviderConfig): Promise<ModelCatalogState>;
+  selectModel(provider: string, modelId: string, thinkingLevel: QaThinkingLevel): Promise<ModelCatalogState>;
+  saveSkillEcosystemSettings(input: {
+    communitySkillPaths: string[];
+    communityPackages: string[];
+    preferredBrowserChannel: "auto" | "msedge" | "chrome" | "chromium";
+  }): Promise<{ catalog: ModelCatalogState; skills: SkillItem[] }>;
+  listSkills(): Promise<SkillItem[]>;
+
+  // Reports & Export
+  listReports(projectId: string): Promise<ReportFileSummary[]>;
+  readReport(filePath: string): Promise<{ filePath: string; content: string }>;
+  exportReport(input: { filePath: string; format: "md" | "html" }): Promise<{ savedPath: string | null }>;
+
+  // Extension UI Bridge
+  respondExtensionDialog(response: ExtensionDialogResponse): Promise<void>;
+
+  // Subscriptions
+  onSessionUpdate(cb: (view: ActiveSessionView) => void): () => void;
+  onSessionsListChanged(cb: (payload: { projectId: string; sessions: SessionSummary[] }) => void): () => void;
+  onExtensionDialog(cb: (req: ExtensionDialogRequest) => void): () => void;
+  onToast(cb: (toast: ToastNotice) => void): () => void;
+  onDrawerAutoOpen(cb: (ev: DrawerAutoOpenEvent) => void): () => void;
+}

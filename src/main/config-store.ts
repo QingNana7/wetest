@@ -1,0 +1,315 @@
+import crypto from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import type {
+  CustomProviderConfig,
+  HarnessSettings,
+  ProjectProfile,
+} from "../shared/ipc-types.js";
+import { resolveRepoRoot } from "./subprocess-env.js";
+
+export interface ProjectsRegistryFile {
+  activeProjectId: string | null;
+  projects: ProjectProfile[];
+}
+
+function slugifyProjectName(name: string): string {
+  const ascii = name
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9-_]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return ascii || `project-${crypto.randomBytes(3).toString("hex")}`;
+}
+
+export class ConfigStore {
+  readonly qaWorkspaceRoot: string;
+  readonly agentHomeDir: string;
+  private readonly projectsFilePath: string;
+  private readonly settingsFilePath: string;
+  private readonly sessionTitlesFilePath: string;
+
+  constructor(customWorkspaceRoot?: string) {
+    this.qaWorkspaceRoot = customWorkspaceRoot ?? path.join(resolveRepoRoot(), "qa-workspace");
+    this.agentHomeDir = path.join(this.qaWorkspaceRoot, "agent-home");
+    this.projectsFilePath = path.join(this.qaWorkspaceRoot, "projects.json");
+    this.settingsFilePath = path.join(this.qaWorkspaceRoot, "harness-settings.json");
+    this.sessionTitlesFilePath = path.join(this.qaWorkspaceRoot, "session-titles.json");
+
+    fs.mkdirSync(this.qaWorkspaceRoot, { recursive: true });
+    fs.mkdirSync(this.agentHomeDir, { recursive: true });
+    this.syncGlobalPiCredentialsIfMissing();
+  }
+
+  /**
+   * On machines that already used Pi CLI (`~/.pi/agent`), seed missing credentials/models
+   * into our isolated `qa-workspace/agent-home` so existing setups work with zero friction,
+   * while clean Windows machines can configure keys directly from the Settings modal.
+   */
+  syncGlobalPiCredentialsIfMissing(): void {
+    const globalPiDir = path.join(os.homedir(), ".pi", "agent");
+    if (!fs.existsSync(globalPiDir)) return;
+
+    for (const filename of ["auth.json", "models.json", "models-store.json"]) {
+      const src = path.join(globalPiDir, filename);
+      const dst = path.join(this.agentHomeDir, filename);
+      if (!fs.existsSync(src)) continue;
+      if (!fs.existsSync(dst)) {
+        try {
+          fs.copyFileSync(src, dst);
+        } catch {
+          // Ignore copy errors
+        }
+      }
+    }
+  }
+
+  readGlobalDefaultModelHint(): { provider?: string; model?: string } {
+    const globalSettings = path.join(os.homedir(), ".pi", "agent", "settings.json");
+    if (!fs.existsSync(globalSettings)) return {};
+    try {
+      const raw = JSON.parse(fs.readFileSync(globalSettings, "utf-8")) as {
+        defaultProvider?: string;
+        defaultModel?: string;
+      };
+      return { provider: raw.defaultProvider, model: raw.defaultModel };
+    } catch {
+      return {};
+    }
+  }
+
+  getAuthFilePath(): string {
+    return path.join(this.agentHomeDir, "auth.json");
+  }
+
+  getModelsFilePath(): string {
+    return path.join(this.agentHomeDir, "models.json");
+  }
+
+  getModelsStoreFilePath(): string {
+    return path.join(this.agentHomeDir, "models-store.json");
+  }
+
+  ensureProjectWorkspaceDirs(slug: string): {
+    projectWorkspaceDir: string;
+    sessionsDir: string;
+    suitesDir: string;
+    reportsDir: string;
+    evidenceDir: string;
+  } {
+    const projectWorkspaceDir = path.join(this.qaWorkspaceRoot, "projects", slug);
+    const sessionsDir = path.join(projectWorkspaceDir, "sessions");
+    const suitesDir = path.join(projectWorkspaceDir, "suites");
+    const reportsDir = path.join(projectWorkspaceDir, "reports");
+    const evidenceDir = path.join(projectWorkspaceDir, "evidence");
+
+    for (const d of [projectWorkspaceDir, sessionsDir, suitesDir, reportsDir, evidenceDir]) {
+      fs.mkdirSync(d, { recursive: true });
+    }
+    return { projectWorkspaceDir, sessionsDir, suitesDir, reportsDir, evidenceDir };
+  }
+
+  loadProjectsRegistry(): ProjectsRegistryFile {
+    if (!fs.existsSync(this.projectsFilePath)) {
+      return { activeProjectId: null, projects: [] };
+    }
+    try {
+      const parsed = JSON.parse(fs.readFileSync(this.projectsFilePath, "utf-8")) as ProjectsRegistryFile;
+      return {
+        activeProjectId: parsed.activeProjectId ?? null,
+        projects: Array.isArray(parsed.projects) ? parsed.projects : [],
+      };
+    } catch {
+      return { activeProjectId: null, projects: [] };
+    }
+  }
+
+  saveProjectsRegistry(reg: ProjectsRegistryFile): void {
+    fs.writeFileSync(this.projectsFilePath, JSON.stringify(reg, null, 2), "utf-8");
+  }
+
+  upsertProject(input: {
+    id?: string;
+    name: string;
+    rootDir: string;
+    frontendUrl: string;
+    apiBaseUrl: string;
+  }): { registry: ProjectsRegistryFile; project: ProjectProfile } {
+    const resolvedRoot = path.resolve(input.rootDir.trim());
+    if (!fs.existsSync(resolvedRoot) || !fs.statSync(resolvedRoot).isDirectory()) {
+      throw new Error(`目标项目目录不存在或不是文件夹：${resolvedRoot}`);
+    }
+
+    const reg = this.loadProjectsRegistry();
+    const now = new Date().toISOString();
+    const cleanName = input.name.trim() || path.basename(resolvedRoot);
+
+    let existing = input.id ? reg.projects.find((p) => p.id === input.id) : undefined;
+    if (!existing) {
+      existing = reg.projects.find((p) => path.resolve(p.rootDir) === resolvedRoot);
+    }
+
+    if (existing) {
+      existing.name = cleanName;
+      existing.rootDir = resolvedRoot;
+      existing.frontendUrl = input.frontendUrl.trim();
+      existing.apiBaseUrl = input.apiBaseUrl.trim();
+      existing.updatedAt = now;
+      reg.activeProjectId = existing.id;
+      this.ensureProjectWorkspaceDirs(existing.slug);
+      this.saveProjectsRegistry(reg);
+      return { registry: reg, project: existing };
+    }
+
+    const baseSlug = slugifyProjectName(cleanName);
+    let slug = baseSlug;
+    let counter = 2;
+    while (reg.projects.some((p) => p.slug === slug)) {
+      slug = `${baseSlug}-${counter++}`;
+    }
+
+    const created: ProjectProfile = {
+      id: crypto.randomUUID(),
+      name: cleanName,
+      slug,
+      rootDir: resolvedRoot,
+      frontendUrl: input.frontendUrl.trim(),
+      apiBaseUrl: input.apiBaseUrl.trim(),
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    reg.projects.unshift(created);
+    reg.activeProjectId = created.id;
+    this.ensureProjectWorkspaceDirs(created.slug);
+    this.saveProjectsRegistry(reg);
+    return { registry: reg, project: created };
+  }
+
+  deleteProject(projectId: string): ProjectsRegistryFile {
+    const reg = this.loadProjectsRegistry();
+    reg.projects = reg.projects.filter((p) => p.id !== projectId);
+    if (reg.activeProjectId === projectId) {
+      reg.activeProjectId = reg.projects[0]?.id ?? null;
+    }
+    this.saveProjectsRegistry(reg);
+    return reg;
+  }
+
+  setActiveProject(projectId: string): ProjectProfile {
+    const reg = this.loadProjectsRegistry();
+    const found = reg.projects.find((p) => p.id === projectId);
+    if (!found) {
+      throw new Error(`未找到对应的项目配置 (${projectId})`);
+    }
+    reg.activeProjectId = found.id;
+    this.ensureProjectWorkspaceDirs(found.slug);
+    this.saveProjectsRegistry(reg);
+    return found;
+  }
+
+  getActiveProject(): ProjectProfile | null {
+    const reg = this.loadProjectsRegistry();
+    if (!reg.activeProjectId) return reg.projects[0] ?? null;
+    return reg.projects.find((p) => p.id === reg.activeProjectId) ?? reg.projects[0] ?? null;
+  }
+
+  loadSettings(): HarnessSettings {
+    const hint = this.readGlobalDefaultModelHint();
+    const defaults: HarnessSettings = {
+      selectedProvider: hint.provider,
+      selectedModelId: hint.model,
+      thinkingLevel: "medium",
+      customProviders: [],
+      communitySkillPaths: [],
+      communityPackages: [],
+      preferredBrowserChannel: "auto",
+    };
+
+    if (!fs.existsSync(this.settingsFilePath)) {
+      return defaults;
+    }
+
+    try {
+      const parsed = JSON.parse(fs.readFileSync(this.settingsFilePath, "utf-8")) as Partial<HarnessSettings>;
+      return {
+        selectedProvider: parsed.selectedProvider ?? defaults.selectedProvider,
+        selectedModelId: parsed.selectedModelId ?? defaults.selectedModelId,
+        thinkingLevel: parsed.thinkingLevel ?? "medium",
+        customProviders: Array.isArray(parsed.customProviders) ? parsed.customProviders : [],
+        communitySkillPaths: Array.isArray(parsed.communitySkillPaths) ? parsed.communitySkillPaths : [],
+        communityPackages: Array.isArray(parsed.communityPackages) ? parsed.communityPackages : [],
+        preferredBrowserChannel: parsed.preferredBrowserChannel ?? "auto",
+      };
+    } catch {
+      return defaults;
+    }
+  }
+
+  saveSettings(settings: HarnessSettings): void {
+    fs.writeFileSync(this.settingsFilePath, JSON.stringify(settings, null, 2), "utf-8");
+  }
+
+  /**
+   * Persist API key into isolated `auth.json` so it survives app restarts on clean Windows/Mac machines.
+   */
+  persistProviderApiKey(providerId: string, apiKey: string): void {
+    const authPath = this.getAuthFilePath();
+    let current: Record<string, unknown> = {};
+    if (fs.existsSync(authPath)) {
+      try {
+        current = JSON.parse(fs.readFileSync(authPath, "utf-8")) as Record<string, unknown>;
+      } catch {
+        current = {};
+      }
+    }
+    const trimmed = apiKey.trim();
+    if (trimmed) {
+      current[providerId] = { type: "api_key", key: trimmed };
+    } else {
+      delete current[providerId];
+    }
+    fs.writeFileSync(authPath, JSON.stringify(current, null, 2), "utf-8");
+  }
+
+  upsertCustomProvider(custom: CustomProviderConfig): HarnessSettings {
+    const settings = this.loadSettings();
+    const idx = settings.customProviders.findIndex((c) => c.providerId === custom.providerId);
+    if (idx >= 0) {
+      settings.customProviders[idx] = custom;
+    } else {
+      settings.customProviders.push(custom);
+    }
+    settings.selectedProvider = custom.providerId;
+    settings.selectedModelId = custom.modelId;
+    this.saveSettings(settings);
+    if (custom.apiKey.trim()) {
+      this.persistProviderApiKey(custom.providerId, custom.apiKey.trim());
+    }
+    return settings;
+  }
+
+  getCustomSessionTitle(sessionFile: string): string | undefined {
+    if (!fs.existsSync(this.sessionTitlesFilePath)) return undefined;
+    try {
+      const map = JSON.parse(fs.readFileSync(this.sessionTitlesFilePath, "utf-8")) as Record<string, string>;
+      return map[path.resolve(sessionFile)];
+    } catch {
+      return undefined;
+    }
+  }
+
+  setCustomSessionTitle(sessionFile: string, title: string): void {
+    let map: Record<string, string> = {};
+    if (fs.existsSync(this.sessionTitlesFilePath)) {
+      try {
+        map = JSON.parse(fs.readFileSync(this.sessionTitlesFilePath, "utf-8")) as Record<string, string>;
+      } catch {
+        map = {};
+      }
+    }
+    map[path.resolve(sessionFile)] = title.trim();
+    fs.writeFileSync(this.sessionTitlesFilePath, JSON.stringify(map, null, 2), "utf-8");
+  }
+}

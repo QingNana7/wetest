@@ -1,0 +1,136 @@
+/* ==========================================================================
+ * tokens.css — 双层语义令牌体系 (对标 PI-Desktop 中性石墨灰阶 + oklab 透明文字阶梯)
+ *
+ * 换肤铁律：
+ * 1. 全仓仅本文件允许出现 #hex / rgb() / rgba() / hsl() 颜色字面量（由 check-style-tokens 门禁守护）。
+ * 2. 后期替换为参考项目的品牌色系时，仅需修改下方底层灰阶 (--gray-*) 与品牌色阶 (--accent-*)。
+ * ========================================================================== */
+
+:root,
+:root[data-theme="dark"] {
+  /* 第 1 层：底层中性石墨灰阶与品牌色阶 */
+  --gray-0: #ffffff;
+  --gray-50: #f4f4f5;
+  --gray-100: #e4e4e7;
+  --gray-200: #d4d4d8;
+  --gray-400: #a1a1aa;
+  --gray-500: #71717a;
+  --gray-600: #52525b;
+  --gray-700: #2f2f2f;
+  --gray-750: #262626;
+  --gray-800: #212121;
+  --gray-850: #1c1c1c;
+  --gray-900: #181818;
+  --gray-950: #121212;
+  --gray-1000: #0d0d0d;
+
+  --accent-50: #eef4ff;
+  --accent-100: #dbe7ff;
+  --accent-300: #8fb2ff;
+  --accent-400: #6695ff;
+  --accent-500: #4a7dff;
+  --accent-600: #3668eb;
+  --accent-700: #2651c7;
+  --accent-900: #172b63;
+
+  --green-500: #22c55e;
+  --red-500: #ef4444;
+  --amber-500: #f59e0b;
+
+  /* 第 2 层：桌面工作台语义背景令牌 */
+  --ds-bg-primary: var(--gray-900);
+  --ds-bg-sidebar: var(--gray-1000);
+  --ds-bg-dock: var(--gray-950);
+  --ds-bg-surface: var(--gray-850);
+  --ds-bg-elevated: var(--gray-800);
+  --ds-bg-composer: var(--gray-800);
+  --ds-bg-code: var(--gray-1000);
+  --ds-bg-hover: color-mix(in oklab, var(--gray-0) 6%, transparent);
+  --ds-bg-active: color-mix(in oklab, var(--gray-0) 10%, transparent);
+  --ds-bg-overlay: rgba(0, 0, 0, 0.68);
+
+  /* oklab 透明文字阶梯 (确保任意底色悬停对比度自然达标) */
+  --ds-text-primary: color-mix(in oklab, var(--gray-0) 96%, transparent);
+  --ds-text-secondary: color-mix(in oklab, var(--gray-0) 70%, transparent);
+  --ds-text-muted: color-mix(in oklab, var(--gray-0) 52%, transparent);
+  --ds-text-faint: color-mix(in oklab, var(--gray-0) 38%, transparent);
+  --ds-text-inverse: #ffffff;
+
+  /* 边框阶梯 */
+  --ds-border-subtle: color-mix(in oklab, var(--gray-0) 7%, transparent);
+  --ds-border-default: color-mix(in oklab, var(--gray-0) 12%, transparent);
+  --ds-border-strong: color-mix(in oklab, var(--gray-0) 20%, transparent);
+
+  /* 品牌强调与状态色 */
+  --ds-accent: var(--accent-500);
+  --ds-accent-hover: var(--accent-400);
+  --ds-accent-soft: color-mix(in oklab, var(--accent-500) 16%, transparent);
+  --ds-accent-border: color-mix(in oklab, var(--accent-500) 38%, transparent);
+
+  --ds-status-pass: var(--green-500);
+  --ds-status-pass-soft: color-mix(in oklab, var(--green-500) 15%, transparent);
+  --ds-status-fail: var(--red-500);
+  --ds-status-fail-soft: color-mix(in oklab, var(--red-500) 15%, transparent);
+  --ds-status-warn: var(--amber-500);
+  --ds-status-warn-soft: color-mix(in oklab, var(--amber-500) 16%, transparent);
+
+  /* 几何尺寸、阴影与动效令牌 */
+  --ds-main-pane-min-width: 450px;
+  --chat-content-max-width: 760px;
+
+  --radius-xs: 6px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-lg-plus: 20px;
+  --radius-pill: 999px;
+
+  --ds-shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.28);
+  --ds-shadow-md: 0 10px 30px rgba(0, 0, 0, 0.42);
+  --ds-shadow-lg: 0 22px 54px rgba(0, 0, 0, 0.58);
+
+  --motion-duration-fast: 120ms;
+  --motion-duration-normal: 180ms;
+
+  --font-sans: -apple-system, BlinkMacSystemFont, "Inter", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+}
+
+:root[data-theme="light"] {
+  --gray-0: #141416;
+  --gray-50: #1f1f23;
+  --gray-100: #2c2c31;
+  --gray-800: #ffffff;
+  --gray-850: #f9f9fb;
+  --gray-900: #ffffff;
+  --gray-950: #f4f4f6;
+  --gray-1000: #ededf0;
+
+  --accent-400: #2955e3;
+  --accent-500: #3664f4;
+
+  --ds-bg-primary: var(--gray-900);
+  --ds-bg-sidebar: var(--gray-1000);
+  --ds-bg-dock: var(--gray-950);
+  --ds-bg-surface: var(--gray-850);
+  --ds-bg-elevated: var(--gray-800);
+  --ds-bg-composer: var(--gray-850);
+  --ds-bg-code: #f1f2f5;
+  --ds-bg-hover: color-mix(in oklab, var(--gray-0) 5%, transparent);
+  --ds-bg-active: color-mix(in oklab, var(--gray-0) 9%, transparent);
+  --ds-bg-overlay: rgba(15, 23, 42, 0.42);
+
+  --ds-text-primary: color-mix(in oklab, var(--gray-0) 95%, transparent);
+  --ds-text-secondary: color-mix(in oklab, var(--gray-0) 70%, transparent);
+  --ds-text-muted: color-mix(in oklab, var(--gray-0) 52%, transparent);
+  --ds-text-faint: color-mix(in oklab, var(--gray-0) 38%, transparent);
+  --ds-text-inverse: #ffffff;
+
+  --ds-border-subtle: color-mix(in oklab, var(--gray-0) 7%, transparent);
+  --ds-border-default: color-mix(in oklab, var(--gray-0) 12%, transparent);
+  --ds-border-strong: color-mix(in oklab, var(--gray-0) 20%, transparent);
+
+  --ds-shadow-sm: 0 2px 6px rgba(15, 23, 42, 0.06);
+  --ds-shadow-md: 0 10px 26px rgba(15, 23, 42, 0.11);
+  --ds-shadow-lg: 0 22px 48px rgba(15, 23, 42, 0.18);
+}
