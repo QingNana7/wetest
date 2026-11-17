@@ -52,6 +52,7 @@ interface ManagedSessionRecord {
   sessionFile: string;
   session: AgentSession;
   resourceLoader: DefaultResourceLoader;
+  syncGuardSkillDirs: () => void;
   unsubscribe: () => void;
   liveThinking: string;
   liveText: string;
@@ -137,14 +138,14 @@ export class PiSessionHost {
     project: ProjectProfile | null,
     projectWorkspaceDir: string,
     onReportWritten: (reportPath: string) => void
-  ): Promise<DefaultResourceLoader> {
+  ): Promise<{ loader: DefaultResourceLoader; syncGuardSkillDirs: () => void }> {
     const settings = this.configStore.loadSettings();
     const skillDirs = this.getSkillDirs();
     const guardCtx: GuardBoundaryContext = {
       sessionCwd,
       targetRootDir: project?.rootDir,
       projectWorkspaceDir,
-      skillDirs,
+      skillDirs: [...skillDirs],
     };
 
     const guardrailExtension = (pi: ExtensionAPI) => {
@@ -208,7 +209,7 @@ export class PiSessionHost {
       settingsManager: settingsMgr,
       noExtensions: true,
       noSkills: false,
-      noPromptTemplates: true,
+      noPromptTemplates: false,
       noThemes: true,
       noContextFiles: true,
       additionalSkillPaths: skillDirs,
@@ -218,8 +219,28 @@ export class PiSessionHost {
         this.buildQaAppendPrompt(project, projectWorkspaceDir),
       ],
     });
+
+    const syncGuardSkillDirs = () => {
+      const merged = new Set(this.getSkillDirs().map((d) => path.resolve(d)));
+      for (const s of loader.getSkills().skills) {
+        if (s.baseDir) {
+          merged.add(path.resolve(s.baseDir));
+        }
+        if (s.filePath) {
+          merged.add(path.resolve(path.dirname(s.filePath)));
+        }
+      }
+      for (const pt of loader.getPrompts().prompts) {
+        if (pt.filePath) {
+          merged.add(path.resolve(path.dirname(pt.filePath)));
+        }
+      }
+      guardCtx.skillDirs = [...merged];
+    };
+
     await loader.reload();
-    return loader;
+    syncGuardSkillDirs();
+    return { loader, syncGuardSkillDirs };
   }
 
   private getProjectContext(projectId?: string | null) {
@@ -344,7 +365,7 @@ export class PiSessionHost {
     const selectedModel = await this.catalogService.pickEffectiveModel();
     let recordRef: ManagedSessionRecord | undefined;
 
-    const resourceLoader = await this.buildResourceLoader(
+    const { loader: resourceLoader, syncGuardSkillDirs } = await this.buildResourceLoader(
       ctx.sessionCwd,
       ctx.project,
       ctx.projectWorkspaceDir,
@@ -400,6 +421,7 @@ export class PiSessionHost {
       sessionFile,
       session,
       resourceLoader,
+      syncGuardSkillDirs,
       unsubscribe: () => {},
       liveThinking: "",
       liveText: "",
@@ -776,12 +798,34 @@ export class PiSessionHost {
   async listDiscoveredSkills(): Promise<SkillItem[]> {
     const rec = await this.getActiveRecord();
     await rec.resourceLoader.reload();
-    return rec.resourceLoader.getSkills().skills.map((s) => ({
-      name: s.name,
-      description: s.description,
-      source: s.sourceInfo?.source ?? "local",
-      filePath: s.filePath,
-    }));
+    rec.syncGuardSkillDirs();
+
+    const seenNames = new Set<string>();
+    const items: SkillItem[] = [];
+
+    for (const s of rec.resourceLoader.getSkills().skills) {
+      if (seenNames.has(s.name)) continue;
+      seenNames.add(s.name);
+      items.push({
+        name: s.name,
+        description: s.description,
+        source: s.sourceInfo?.source ?? "local",
+        filePath: s.filePath,
+      });
+    }
+
+    for (const pt of rec.resourceLoader.getPrompts().prompts) {
+      if (seenNames.has(pt.name)) continue;
+      seenNames.add(pt.name);
+      items.push({
+        name: pt.name,
+        description: pt.description,
+        source: pt.sourceInfo?.source ?? "prompt-template",
+        filePath: pt.filePath,
+      });
+    }
+
+    return items;
   }
 
   async getModelCatalogState(): Promise<ModelCatalogState> {

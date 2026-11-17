@@ -19,6 +19,7 @@ import type {
   QaThinkingLevel,
   RightDrawerTab,
   SkillItem,
+  UiToolCard,
 } from "../../shared/ipc-types.js";
 import { AssistantTurn } from "./AssistantTurn.js";
 import { Composer } from "./Composer.js";
@@ -26,6 +27,28 @@ import { UserTurnRow } from "./UserTurnRow.js";
 
 /** Maximum number of recently visited session panes kept mounted in DOM (LRU = 5) */
 const MAX_KEEPALIVE_PANES = 5;
+
+function mergeToolCardsById(
+  persisted: UiToolCard[] | undefined,
+  live: UiToolCard[]
+): UiToolCard[] | undefined {
+  if (!persisted?.length && live.length === 0) return persisted;
+  const liveById = new Map(live.map((c) => [c.toolCallId, c]));
+  const merged: UiToolCard[] = [];
+  const seen = new Set<string>();
+
+  for (const card of persisted ?? []) {
+    merged.push(liveById.get(card.toolCallId) ?? card);
+    seen.add(card.toolCallId);
+  }
+  for (const card of live) {
+    if (!seen.has(card.toolCallId)) {
+      merged.push(card);
+      seen.add(card.toolCallId);
+    }
+  }
+  return merged;
+}
 
 interface ChatSurfaceProps {
   isMac: boolean;
@@ -259,7 +282,7 @@ const SingleSessionPane: React.FC<{
             ? [msg.thinkingText, view.liveThinking].filter(Boolean).join("\n\n") || undefined
             : msg.thinkingText;
           const combinedCards = isAbsorbingTail
-            ? [...(msg.toolCards ?? []), ...view.liveToolCards]
+            ? mergeToolCardsById(msg.toolCards, view.liveToolCards)
             : msg.toolCards;
           const combinedText = isAbsorbingTail ? view.liveText : msg.text;
 

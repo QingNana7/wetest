@@ -14,6 +14,7 @@ import { buildNodeSubprocessEnv, buildTerminalSubprocessEnv } from "../src/main/
 import { projectSessionTranscript } from "../src/main/transcript-projector.js";
 
 const tmpWs = fs.mkdtempSync(path.join(os.tmpdir(), "pi-qa-host-verify-"));
+const tmpExtPkg = fs.mkdtempSync(path.join(os.tmpdir(), "pi-qa-community-pkg-"));
 
 try {
   // 1. Subprocess environment safeguards
@@ -87,6 +88,38 @@ try {
   const afterDel = await host.deleteSession("_unbound", view2.sessionFile);
   assert.equal(fs.existsSync(view2.sessionFile), false);
   assert.ok(afterDel.activeView.sessionId);
+
+  // Verify community pi-package skill + prompt template discovery (`noPromptTemplates: false`)
+  fs.mkdirSync(path.join(tmpExtPkg, "skills", "community-qa"), { recursive: true });
+  fs.mkdirSync(path.join(tmpExtPkg, "prompts"), { recursive: true });
+  fs.writeFileSync(
+    path.join(tmpExtPkg, "package.json"),
+    JSON.stringify({
+      name: "mock-community-qa-pkg",
+      version: "1.0.0",
+      pi: { skills: ["./skills"], prompts: ["./prompts"] },
+    })
+  );
+  const extSkillFile = path.join(tmpExtPkg, "skills", "community-qa", "SKILL.md");
+  fs.writeFileSync(
+    extSkillFile,
+    "---\nname: community-qa\ndescription: Community QA Skill\n---\n# Community QA\n"
+  );
+  fs.writeFileSync(
+    path.join(tmpExtPkg, "prompts", "audit-checklist.md"),
+    "---\ndescription: Community Prompt Template\n---\nCheck API contract\n"
+  );
+  const st = store.loadSettings();
+  st.communityPackages = [tmpExtPkg];
+  store.saveSettings(st);
+
+  const reloadedItems = await host.reloadSkillEcosystem();
+  const reloadedNames = reloadedItems.map((s) => s.name);
+  assert.ok(reloadedNames.includes("community-qa"), "Should discover community pi-package SKILL.md");
+  assert.ok(
+    reloadedNames.includes("audit-checklist"),
+    "Should discover community pi-package prompt template"
+  );
 
   const catalog = await host.getModelCatalogState();
   assert.ok(catalog.models.length > 0);
@@ -249,4 +282,5 @@ try {
   await host.disposeAll();
 } finally {
   fs.rmSync(tmpWs, { recursive: true, force: true });
+  fs.rmSync(tmpExtPkg, { recursive: true, force: true });
 }
