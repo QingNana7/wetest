@@ -7,7 +7,10 @@ import {
   PanelLeftOpen,
   PanelRightClose,
   PanelRightOpen,
+  RotateCcw,
   Square,
+  Trash2,
+  Undo2,
   X,
 } from "lucide-react";
 import type {
@@ -105,12 +108,29 @@ const SingleSessionPane: React.FC<{
     onScrollStateChange(dist > 140, scrollToEnd);
   }, [isActive]);
 
-  // Identify if the very last turn was interrupted so its owning user row keeps actions visible
+  // Identify if the very last turn was interrupted or errored so its owning user row keeps actions visible
   const tailMsg = view.messages[view.messages.length - 1];
+  const lastUserMsg = [...view.messages]
+    .reverse()
+    .find((m) => m.role === "user" && Boolean(m.entryId));
+
   const interruptedOwnerEntryId =
     tailMsg && (tailMsg.isAborted || tailMsg.isError)
       ? tailMsg.ownerUserEntryId
-      : undefined;
+      : view.lastError && !view.isStreaming
+        ? lastUserMsg?.entryId
+        : undefined;
+
+  // Smooth live tail-merging: if streaming continues on top of a prose-free tool step,
+  // merge live tool/thinking/text into that single AssistantTurn so there are no duplicate boxes.
+  const tailAbsorbsLive = Boolean(
+    view.isStreaming &&
+      tailMsg &&
+      tailMsg.role === "assistant" &&
+      !tailMsg.text &&
+      !tailMsg.isAborted &&
+      !tailMsg.isError
+  );
 
   return (
     <div
@@ -214,28 +234,42 @@ const SingleSessionPane: React.FC<{
           </div>
         )}
 
-        {view.messages.map((msg) =>
-          msg.role === "user" ? (
-            <UserTurnRow
-              key={msg.id}
-              message={msg}
-              skills={skills}
-              isStreaming={view.isStreaming}
-              keepFooterVisible={
-                Boolean(msg.entryId) && msg.entryId === interruptedOwnerEntryId
-              }
-              onEditMessage={onEditUserMessage}
-              onSwitchRevision={onSwitchRevision}
-              onDeleteTurn={async (entryId) => {
-                await onDeleteUserTurn(entryId);
-              }}
-            />
-          ) : (
+        {view.messages.map((msg, idx) => {
+          if (msg.role === "user") {
+            return (
+              <UserTurnRow
+                key={msg.id}
+                message={msg}
+                skills={skills}
+                isStreaming={view.isStreaming}
+                keepFooterVisible={
+                  Boolean(msg.entryId) && msg.entryId === interruptedOwnerEntryId
+                }
+                onEditMessage={onEditUserMessage}
+                onSwitchRevision={onSwitchRevision}
+                onDeleteTurn={async (entryId) => {
+                  await onDeleteUserTurn(entryId);
+                }}
+              />
+            );
+          }
+
+          const isAbsorbingTail = tailAbsorbsLive && idx === view.messages.length - 1;
+          const combinedThinking = isAbsorbingTail
+            ? [msg.thinkingText, view.liveThinking].filter(Boolean).join("\n\n") || undefined
+            : msg.thinkingText;
+          const combinedCards = isAbsorbingTail
+            ? [...(msg.toolCards ?? []), ...view.liveToolCards]
+            : msg.toolCards;
+          const combinedText = isAbsorbingTail ? view.liveText : msg.text;
+
+          return (
             <AssistantTurn
               key={msg.id}
-              thinkingText={msg.thinkingText}
-              toolCards={msg.toolCards}
-              text={msg.text}
+              thinkingText={combinedThinking}
+              toolCards={combinedCards}
+              text={combinedText}
+              isStreaming={isAbsorbingTail}
               sessionStreaming={view.isStreaming}
               isAborted={msg.isAborted}
               isError={msg.isError}
@@ -256,10 +290,10 @@ const SingleSessionPane: React.FC<{
                 await onDeleteUserTurn(ownerId);
               }}
             />
-          )
-        )}
+          );
+        })}
 
-        {view.isStreaming && (
+        {view.isStreaming && !tailAbsorbsLive && (
           <AssistantTurn
             thinkingText={view.liveThinking || undefined}
             toolCards={view.liveToolCards}
@@ -271,7 +305,42 @@ const SingleSessionPane: React.FC<{
         )}
 
         {view.lastError && !view.isStreaming && (
-          <div className="turn-error-banner">⚠️ 运行提示：{view.lastError}</div>
+          <div className="turn-error-banner">
+            <span>⚠️ 运行提示：{view.lastError}</span>
+            {lastUserMsg?.entryId && (
+              <div className="turn-interrupted-actions">
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  title="删除最后一条提问并放回输入框重新编辑"
+                  onClick={async () => {
+                    const retracted = await onDeleteUserTurn(lastUserMsg.entryId!);
+                    if (retracted) {
+                      onQuickFillInput(retracted);
+                    }
+                  }}
+                >
+                  <Undo2 size={12.5} /> 撤回至输入框
+                </button>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  title="基于最后一条提问重新发送"
+                  onClick={() => void onEditUserMessage(lastUserMsg.entryId!, lastUserMsg.text)}
+                >
+                  <RotateCcw size={12.5} /> 重新生成
+                </button>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  title="删除最后一条提问记录"
+                  onClick={() => void onDeleteUserTurn(lastUserMsg.entryId!)}
+                >
+                  <Trash2 size={12.5} /> 删除本轮
+                </button>
+              </div>
+            )}
+          </div>
         )}
       </div>
     </div>

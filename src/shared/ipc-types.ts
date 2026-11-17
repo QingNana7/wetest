@@ -46,7 +46,7 @@ export interface SessionSummary {
 export interface UiToolCard {
   toolCallId: string;
   toolName: string;
-  status: "running" | "done" | "blocked" | "error";
+  status: "running" | "done" | "blocked" | "error" | "aborted";
   summary: string;
   argsPreview: string;
   resultPreview?: string;

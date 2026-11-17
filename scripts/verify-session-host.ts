@@ -155,8 +155,95 @@ try {
   const revMapAfterDelete = computeUserRevisionMap(treeSm);
   assert.equal(revMapAfterDelete.get(u1Id)?.revisionCount, 1);
 
+  // 5. Cross-step read-only probe aggregation + mid-tool-execution abort ("Operation aborted")
+  const mergeSm = SessionManager.inMemory(tmpWs);
+  const zeroUsage = {
+    input: 5,
+    output: 5,
+    cacheRead: 0,
+    cacheWrite: 0,
+    totalTokens: 10,
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+  };
+  mergeSm.appendMessage({
+    role: "user",
+    content: [{ type: "text", text: "/contract-review 梳理接口" }],
+    timestamp: Date.now(),
+  } as never);
+  // Step 1: pure tool calls (no prose)
+  mergeSm.appendMessage({
+    role: "assistant",
+    content: [
+      { type: "thinking", thinking: "先看根目录" },
+      { type: "toolCall", id: "tc-1", name: "ls", arguments: { path: tmpWs } },
+      { type: "toolCall", id: "tc-2", name: "find", arguments: { path: tmpWs } },
+    ],
+    api: "openai-completions",
+    provider: "openai",
+    model: "gpt-4o",
+    usage: zeroUsage,
+    stopReason: "toolUse",
+    timestamp: Date.now(),
+  } as never);
+  mergeSm.appendMessage({
+    role: "toolResult",
+    toolCallId: "tc-1",
+    toolName: "ls",
+    content: [{ type: "text", text: "docs/" }],
+    isError: false,
+    durationMs: 12,
+    timestamp: Date.now(),
+  } as never);
+  mergeSm.appendMessage({
+    role: "toolResult",
+    toolCallId: "tc-2",
+    toolName: "find",
+    content: [{ type: "text", text: "docs/api.md" }],
+    isError: false,
+    durationMs: 15,
+    timestamp: Date.now(),
+  } as never);
+  // Step 2: another pure tool call step + aborted mid-tool ("Operation aborted")
+  mergeSm.appendMessage({
+    role: "assistant",
+    content: [
+      { type: "thinking", thinking: "再读 api.md" },
+      { type: "toolCall", id: "tc-3", name: "read", arguments: { path: path.join(tmpWs, "docs/api.md") } },
+    ],
+    api: "openai-completions",
+    provider: "openai",
+    model: "gpt-4o",
+    usage: zeroUsage,
+    stopReason: "toolUse",
+    timestamp: Date.now(),
+  } as never);
+  mergeSm.appendMessage({
+    role: "toolResult",
+    toolCallId: "tc-3",
+    toolName: "read",
+    content: [{ type: "text", text: "Operation aborted" }],
+    isError: true,
+    durationMs: 4,
+    timestamp: Date.now(),
+  } as never);
+
+  const mergedAbortedMsgs = projectSessionTranscript(
+    mergeSm,
+    [],
+    tmpWs,
+    path.join(tmpWs, "reports"),
+    false
+  );
+  // 1 user message + 1 single aggregated assistant turn containing all 3 tool cards & isAborted = true
+  assert.equal(mergedAbortedMsgs.length, 2);
+  assert.equal(mergedAbortedMsgs[1].toolCards?.length, 3);
+  assert.equal(mergedAbortedMsgs[1].toolCards?.[2].status, "aborted");
+  assert.equal(mergedAbortedMsgs[1].isAborted, true);
+  assert.ok(mergedAbortedMsgs[1].thinkingText?.includes("先看根目录"));
+  assert.ok(mergedAbortedMsgs[1].thinkingText?.includes("再读 api.md"));
+
   console.log(
-    `✅ verify-session-host: MetaCache + Delete + TreeRevisions(<1/2>) + AbortedRetract + Skills=[${skillNames.join(", ")}] + Models=${catalog.models.length} PASSED.`
+    `✅ verify-session-host: MetaCache + Delete + TreeRevisions(<1/2>) + ToolAbortRecovery + CrossStepMerge + Skills=[${skillNames.join(", ")}] + Models=${catalog.models.length} PASSED.`
   );
 
   await host.disposeAll();

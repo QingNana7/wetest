@@ -31,7 +31,7 @@ const SingleCardRow: React.FC<{
   const icon =
     card.status === "running" ? (
       <Loader2 size={13} style={{ color: "var(--ds-accent)" }} />
-    ) : card.status === "blocked" ? (
+    ) : card.status === "blocked" || card.status === "aborted" ? (
       <ShieldAlert size={13} style={{ color: "var(--ds-status-warn)" }} />
     ) : card.status === "error" ? (
       <ShieldAlert size={13} style={{ color: "var(--ds-status-fail)" }} />
@@ -68,6 +68,7 @@ const SingleCardRow: React.FC<{
             </button>
           )}
           {card.status === "blocked" && <span className="badge-pill warn">已拦截</span>}
+          {card.status === "aborted" && <span className="badge-pill warn">已中止</span>}
           {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
         </div>
       </div>
@@ -152,6 +153,7 @@ const ReadonlyBatchGroup: React.FC<{ cards: UiToolCard[] }> = ({ cards }) => {
                       whiteSpace: "nowrap",
                     }}
                   >
+                    {c.status === "aborted" ? "已中止 " : ""}
                     {formatMs(c.durationMs)} {subOpen ? "▾" : "▸"}
                   </span>
                 </div>

@@ -523,7 +523,8 @@ export class PiSessionHost {
       record.session.sessionManager,
       record.session.messages,
       ctx.sessionCwd,
-      reportsDir
+      reportsDir,
+      record.session.isStreaming
     );
     const customTitle = this.configStore.getCustomSessionTitle(record.sessionFile);
     const firstUser = msgs.find((m) => m.role === "user")?.text;

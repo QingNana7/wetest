@@ -16,6 +16,15 @@ function compactDisplayPath(rawPath: string, sessionCwd?: string): string {
   return rawPath;
 }
 
+export function isAbortErrorText(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed) return false;
+  if (trimmed === "Aborted") return true;
+  return /\b(operation aborted|request was aborted|request aborted|the operation was aborted|aborted by user|user aborted)\b/i.test(
+    trimmed
+  );
+}
+
 export function formatToolArgsSummary(
   toolName: string,
   args: Record<string, unknown>,
@@ -76,7 +85,8 @@ export function projectSessionTranscript(
   sessionManager: SessionManager,
   liveMessages: AgentMessage[],
   sessionCwd: string,
-  reportsDir: string
+  reportsDir: string,
+  isSessionStreaming = false
 ): UiChatMessage[] {
   const projection = sessionManager.buildSessionProjection();
   const revisionMap: Map<string, UserRevisionInfo> = computeUserRevisionMap(sessionManager);
@@ -122,9 +132,34 @@ export function projectSessionTranscript(
     }
   }
 
+  // Precompute whether each assistant item is the final assistant step of its user turn,
+  // and whether it belongs to the final user turn of the transcript.
+  const isLastAssistantInTurn = new Array<boolean>(items.length).fill(false);
+  const isInFinalUserTurn = new Array<boolean>(items.length).fill(false);
+  let seenAssistantSinceNextUser = false;
+  let seenAnyUserFromTail = false;
+
+  for (let i = items.length - 1; i >= 0; i--) {
+    const role = items[i].msg.role;
+    if (!seenAnyUserFromTail) {
+      isInFinalUserTurn[i] = true;
+    }
+    if (role === "user") {
+      seenAssistantSinceNextUser = false;
+      seenAnyUserFromTail = true;
+    } else if (role === "assistant") {
+      if (!seenAssistantSinceNextUser) {
+        isLastAssistantInTurn[i] = true;
+        seenAssistantSinceNextUser = true;
+      }
+    }
+  }
+
   const uiMessages: UiChatMessage[] = [];
   let currentOwnerUserEntryId: string | undefined;
   let currentOwnerUserText: string | undefined;
+  let currentTurnKey = 0;
+  let prevAssistantTurnKey = -1;
 
   items.forEach(({ msg, entryId, entryTimestamp }, idx) => {
     if (msg.role === "user") {
@@ -134,6 +169,7 @@ export function projectSessionTranscript(
       const rev = entryId ? revisionMap.get(entryId) : undefined;
       currentOwnerUserEntryId = entryId;
       currentOwnerUserText = cleanText;
+      currentTurnKey += 1;
 
       const tsMs = (msg as { timestamp?: number }).timestamp;
       const isoTs = tsMs ? new Date(tsMs).toISOString() : entryTimestamp ?? new Date().toISOString();
@@ -171,6 +207,10 @@ export function projectSessionTranscript(
         .join("\n")
         .trim();
 
+      const turnSettled = !isInFinalUserTurn[idx] || !isSessionStreaming;
+      const isTailStepOfTurn = isLastAssistantInTurn[idx];
+
+      let sawAbortedToolResult = false;
       const toolCards: UiToolCard[] = contentArr
         .filter(
           (
@@ -185,6 +225,10 @@ export function projectSessionTranscript(
         .map((tc) => {
           const argsObj = tc.arguments ?? {};
           const tr = toolResultById.get(tc.id);
+          const trAborted = Boolean(tr?.isError && isAbortErrorText(tr.text));
+          if (trAborted) {
+            sawAbortedToolResult = true;
+          }
           const isBlocked = Boolean(tr?.isError && tr.text.includes("拦截"));
           let reportFilePath: string | undefined;
           if (
@@ -198,20 +242,26 @@ export function projectSessionTranscript(
             }
           }
 
-          const isAbortedUnfinished = !tr && aMsg.stopReason === "aborted";
+          const isUnfinishedAborted =
+            !tr && (aMsg.stopReason === "aborted" || (turnSettled && isTailStepOfTurn));
+
+          let status: UiToolCard["status"];
+          if (!tr) {
+            status = isUnfinishedAborted ? "aborted" : "running";
+          } else if (trAborted) {
+            status = "aborted";
+          } else if (isBlocked) {
+            status = "blocked";
+          } else if (tr.isError) {
+            status = "error";
+          } else {
+            status = "done";
+          }
 
           return {
             toolCallId: tc.id,
             toolName: tc.name,
-            status: !tr
-              ? isAbortedUnfinished
-                ? "error"
-                : "running"
-              : isBlocked
-                ? "blocked"
-                : tr.isError
-                  ? "error"
-                  : "done",
+            status,
             summary: formatToolArgsSummary(tc.name, argsObj, sessionCwd),
             argsPreview: JSON.stringify(argsObj, null, 2),
             resultPreview: tr?.text.slice(0, 1200),
@@ -221,8 +271,15 @@ export function projectSessionTranscript(
           };
         });
 
-      const isAborted = aMsg.stopReason === "aborted";
-      const isError = aMsg.stopReason === "error";
+      // Detect both LLM-stream abort (`stopReason === "aborted"`) and mid-tool-execution abort
+      // (`stopReason === "toolUse"` on the final step of a settled turn / `"Operation aborted"` toolResult)
+      const isToolStepInterrupted =
+        isTailStepOfTurn &&
+        turnSettled &&
+        (sawAbortedToolResult || aMsg.stopReason === "toolUse");
+
+      const isAborted = aMsg.stopReason === "aborted" || isToolStepInterrupted;
+      const isError = !isAborted && aMsg.stopReason === "error";
 
       if (
         !textBlocks &&
@@ -235,6 +292,36 @@ export function projectSessionTranscript(
         return;
       }
 
+      // Cross-step aggregation: merge consecutive prose-free tool/thinking steps within the same user turn
+      const prev = uiMessages[uiMessages.length - 1];
+      const canMergeIntoPrev =
+        prev !== undefined &&
+        prev.role === "assistant" &&
+        prevAssistantTurnKey === currentTurnKey &&
+        !prev.text &&
+        !prev.isAborted &&
+        !prev.isError;
+
+      if (canMergeIntoPrev) {
+        if (thinkingBlocks) {
+          prev.thinkingText = prev.thinkingText
+            ? `${prev.thinkingText}\n\n${thinkingBlocks}`
+            : thinkingBlocks;
+        }
+        if (toolCards.length > 0) {
+          prev.toolCards = [...(prev.toolCards ?? []), ...toolCards];
+        }
+        if (textBlocks) {
+          prev.text = textBlocks;
+        }
+        if (isAborted) prev.isAborted = true;
+        if (isError) prev.isError = true;
+        if (aMsg.errorMessage) prev.errorMessage = aMsg.errorMessage;
+        prev.timestamp = new Date(aMsg.timestamp ?? Date.now()).toISOString();
+        return;
+      }
+
+      prevAssistantTurnKey = currentTurnKey;
       uiMessages.push({
         id: entryId ?? `assistant-${idx}`,
         entryId,
