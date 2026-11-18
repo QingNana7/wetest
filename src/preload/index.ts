@@ -44,6 +44,11 @@ const api: QaDesktopApi = {
   pickComposerFiles: () => ipcRenderer.invoke("composer:pick-files"),
   pasteComposerFiles: (files) => ipcRenderer.invoke("composer:paste-files", files),
   sendPrompt: (input) => ipcRenderer.invoke("chat:send", input),
+  reorderQueuedPrompt: (id, direction) =>
+    ipcRenderer.invoke("chat:queue-reorder", id, direction),
+  removeQueuedPrompt: (id) => ipcRenderer.invoke("chat:queue-remove", id),
+  editQueuedPrompt: (id) => ipcRenderer.invoke("chat:queue-edit", id),
+  sendQueuedPromptNow: (id) => ipcRenderer.invoke("chat:queue-send-now", id),
   editUserMessage: (input) => ipcRenderer.invoke("chat:edit-message", input),
   switchMessageRevision: (input) => ipcRenderer.invoke("chat:switch-revision", input),
   deleteUserTurn: (input) => ipcRenderer.invoke("chat:delete-turn", input),

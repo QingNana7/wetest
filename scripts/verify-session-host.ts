@@ -432,12 +432,92 @@ try {
     assert.ok(
       projectedAttachMsgs[1].attachments?.[0].previewDataUrl?.startsWith("data:image/png;base64,")
     );
+
+    // 7. QueuedPrompts state machine: enqueue (promoted prefix invariant), reorder, edit-retract, and remove
+    const qPromoted = await host.enqueueQueuedPrompt({
+      text: "优先插话项",
+      rawInputText: "优先插话项",
+      promoted: true,
+    });
+    const q1 = await host.enqueueQueuedPrompt({
+      text: "/api-testing 检查订单幂等性",
+      rawInputText: "检查订单幂等性",
+      selectedSkill: "api-testing",
+      attachments: [mdAtt],
+    });
+    const q2 = await host.enqueueQueuedPrompt({
+      text: "补充验证空参数 400 响应",
+      rawInputText: "补充验证空参数 400 响应",
+    });
+    const q3 = await host.enqueueQueuedPrompt({
+      text: "/test-report 汇总结果",
+    });
+
+    const viewWithQueue = await host.ensureActiveSessionView(null);
+    assert.deepEqual(
+      viewWithQueue.queuedPrompts.map((q) => q.id),
+      [qPromoted.id, q1.id, q2.id, q3.id],
+      "Normal items must be queued strictly after promoted items"
+    );
+    // Implicit skill parsing check on q3
+    assert.equal(q3.selectedSkill, "test-report");
+    assert.equal(q3.rawInputText, "汇总结果");
+
+    // Reorder: q2 move up -> [qPromoted, q2, q1, q3]
+    const upRes = await host.reorderQueuedPrompt(q2.id, "up");
+    assert.equal(upRes.ok, true);
+    assert.deepEqual(
+      upRes.view?.queuedPrompts.map((q) => q.id),
+      [qPromoted.id, q2.id, q1.id, q3.id]
+    );
+
+    // Boundary check: q2 cannot move above promoted item `qPromoted`
+    const blockedAbovePromoted = await host.reorderQueuedPrompt(q2.id, "up");
+    assert.equal(blockedAbovePromoted.ok, true);
+    assert.deepEqual(
+      blockedAbovePromoted.view?.queuedPrompts.map((q) => q.id),
+      [qPromoted.id, q2.id, q1.id, q3.id]
+    );
+
+    // Promoted item itself cannot be reordered
+    const promotedReorderRes = await host.reorderQueuedPrompt(qPromoted.id, "down");
+    assert.equal(promotedReorderRes.ok, false);
+
+    // Move q2 down -> [qPromoted, q1, q2, q3]
+    const downRes = await host.reorderQueuedPrompt(q2.id, "down");
+    assert.equal(downRes.ok, true);
+    assert.deepEqual(
+      downRes.view?.queuedPrompts.map((q) => q.id),
+      [qPromoted.id, q1.id, q2.id, q3.id]
+    );
+
+    // Atomic edit-retract on q1 -> removes from queue and returns full draft + attachments
+    const editRes = await host.editQueuedPrompt(q1.id);
+    assert.equal(editRes.ok, true);
+    assert.equal(editRes.draft?.rawInputText, "检查订单幂等性");
+    assert.equal(editRes.draft?.selectedSkill, "api-testing");
+    assert.equal(editRes.draft?.attachments?.length, 1);
+    assert.equal(editRes.draft?.attachments?.[0].name, "api-contract.md");
+    assert.deepEqual(
+      editRes.view?.queuedPrompts.map((q) => q.id),
+      [qPromoted.id, q2.id, q3.id]
+    );
+
+    // Remove q2 and clean up remaining test queue items
+    const rmRes = await host.removeQueuedPrompt(q2.id);
+    assert.equal(rmRes.ok, true);
+    assert.deepEqual(
+      rmRes.view?.queuedPrompts.map((q) => q.id),
+      [qPromoted.id, q3.id]
+    );
+    await host.removeQueuedPrompt(qPromoted.id);
+    await host.removeQueuedPrompt(q3.id);
   } finally {
     fs.rmSync(tmpAttachSrc, { recursive: true, force: true });
   }
 
   console.log(
-    `✅ verify-session-host: MetaCache + Delete + TreeRevisions(<1/2>) + ToolAbortRecovery + CrossStepMerge + AttachmentsIsolation + Skills=[${skillNames.join(", ")}] + Models=${catalog.models.length} PASSED.`
+    `✅ verify-session-host: MetaCache + Delete + TreeRevisions(<1/2>) + ToolAbortRecovery + CrossStepMerge + AttachmentsIsolation + QueuedPromptsOps + Skills=[${skillNames.join(", ")}] + Models=${catalog.models.length} PASSED.`
   );
 
   await host.disposeAll();

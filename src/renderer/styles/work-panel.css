@@ -11,18 +11,43 @@
   flex-direction: column;
   position: relative;
   flex-shrink: 0;
+  overflow: hidden;
+  transition:
+    width var(--motion-duration-normal) ease,
+    min-width var(--motion-duration-normal) ease;
+}
+
+.work-panel-dock.resizing {
+  transition: none;
+}
+
+.work-panel-dock.collapsed {
+  width: 0 !important;
+  min-width: 0 !important;
+  border-left: none;
+  pointer-events: none;
+  overflow: hidden;
 }
 
 .work-panel-dock.maximized {
   flex: 1;
 }
 
+.work-panel-inner {
+  height: 100%;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
 .work-panel-resize-handle {
   position: absolute;
-  left: -3px;
+  left: 0;
   top: 0;
   bottom: 0;
-  width: 6px;
+  width: 5px;
   cursor: col-resize;
   z-index: 25;
 }

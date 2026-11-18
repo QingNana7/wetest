@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, shell } from "electron";
 import type {
   BrowserKeyInput,
   BrowserMouseInput,
@@ -136,6 +136,53 @@ async function createWindow(): Promise<void> {
       void shell.openExternal(url);
     }
     return { action: "deny" };
+  });
+
+  mainWindow.webContents.on("context-menu", (_event, params) => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+
+    if (params.isEditable) {
+      const canPaste = Boolean(
+        params.editFlags.canPaste ||
+          !clipboard.readImage().isEmpty() ||
+          clipboard.readText().length > 0
+      );
+      const menu = Menu.buildFromTemplate([
+        {
+          label: "剪切",
+          enabled: params.editFlags.canCut,
+          click: () => mainWindow?.webContents.cut(),
+        },
+        {
+          label: "复制",
+          enabled: params.editFlags.canCopy,
+          click: () => mainWindow?.webContents.copy(),
+        },
+        {
+          label: "粘贴",
+          enabled: canPaste,
+          click: () => mainWindow?.webContents.paste(),
+        },
+        { type: "separator" },
+        {
+          label: "全选",
+          enabled: params.editFlags.canSelectAll,
+          click: () => mainWindow?.webContents.selectAll(),
+        },
+      ]);
+      menu.popup({ window: mainWindow });
+      return;
+    }
+
+    if (params.selectionText.trim().length > 0) {
+      const menu = Menu.buildFromTemplate([
+        {
+          label: "复制",
+          click: () => mainWindow?.webContents.copy(),
+        },
+      ]);
+      menu.popup({ window: mainWindow });
+    }
   });
 
   if (process.env.ELECTRON_RENDERER_URL) {
@@ -284,6 +331,8 @@ function registerIpcHandlers(): void {
       _ev,
       input: {
         text: string;
+        rawInputText?: string;
+        selectedSkill?: string | null;
         attachments?: ComposerAttachment[];
         streamingBehavior?: "steer" | "followUp";
       }
@@ -291,6 +340,32 @@ function registerIpcHandlers(): void {
       return sessionHost.sendPrompt(input);
     }
   );
+
+  ipcMain.handle(
+    "chat:queue-reorder",
+    async (
+      _ev,
+      idOrPayload: string | { id: string; direction: "up" | "down" },
+      maybeDirection?: "up" | "down"
+    ) => {
+      if (typeof idOrPayload === "string") {
+        return sessionHost.reorderQueuedPrompt(idOrPayload, maybeDirection ?? "up");
+      }
+      return sessionHost.reorderQueuedPrompt(idOrPayload.id, idOrPayload.direction);
+    }
+  );
+
+  ipcMain.handle("chat:queue-remove", async (_ev, id: string) => {
+    return sessionHost.removeQueuedPrompt(id);
+  });
+
+  ipcMain.handle("chat:queue-edit", async (_ev, id: string) => {
+    return sessionHost.editQueuedPrompt(id);
+  });
+
+  ipcMain.handle("chat:queue-send-now", async (_ev, id: string) => {
+    return sessionHost.sendQueuedPromptNow(id);
+  });
 
   ipcMain.handle(
     "chat:edit-message",

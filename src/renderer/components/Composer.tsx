@@ -1,9 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  ArrowDown,
+  ArrowUp,
   ChevronDown,
-  Clock,
   FileText,
   Image as ImageIcon,
+  Paperclip,
+  Pencil,
   Plus,
   Send,
   Square,
@@ -16,6 +19,8 @@ import type {
   ComposerPasteFileInput,
   ModelCatalogState,
   QaThinkingLevel,
+  QueuedPromptEditDraft,
+  QueuedPromptItem,
   SkillItem,
   ToastNotice,
 } from "../../shared/ipc-types.js";
@@ -62,8 +67,13 @@ interface ComposerProps {
   onSendPrompt: (
     text: string,
     streamingBehavior?: "steer" | "followUp",
-    attachments?: ComposerAttachment[]
+    attachments?: ComposerAttachment[],
+    draftMeta?: { rawInputText: string; selectedSkill: string | null }
   ) => Promise<void>;
+  onReorderQueuedPrompt: (id: string, direction: "up" | "down") => Promise<void>;
+  onRemoveQueuedPrompt: (id: string) => Promise<void>;
+  onEditQueuedPrompt: (id: string) => Promise<QueuedPromptEditDraft | undefined>;
+  onSendQueuedNow: (item: QueuedPromptItem) => Promise<void>;
   onAbort: () => Promise<void>;
   onCompact: () => Promise<void>;
   onToast?: (message: string, level?: ToastNotice["level"]) => void;
@@ -80,6 +90,10 @@ export const Composer: React.FC<ComposerProps> = ({
   onSelectModel,
   onChangeThinkingLevel,
   onSendPrompt,
+  onReorderQueuedPrompt,
+  onRemoveQueuedPrompt,
+  onEditQueuedPrompt,
+  onSendQueuedNow,
   onAbort,
   onCompact,
   onToast,
@@ -103,6 +117,7 @@ export const Composer: React.FC<ComposerProps> = ({
 
   const isStreaming = Boolean(sessionView?.isStreaming);
   const isCompacting = Boolean(sessionView?.isCompacting);
+  const queuedPrompts = sessionView?.queuedPrompts ?? [];
 
   // Clear staged workspace-scoped attachments when switching across distinct projects
   useEffect(() => {
@@ -227,7 +242,6 @@ export const Composer: React.FC<ComposerProps> = ({
         return;
       }
 
-      // Support keyboard navigation when menu was opened via `/ Skills` button click
       if (skillPopoverOpen && document.activeElement !== textareaRef.current) {
         if (e.key === "ArrowDown") {
           e.preventDefault();
@@ -237,7 +251,7 @@ export const Composer: React.FC<ComposerProps> = ({
           setSlashIndex(
             (i) => (i - 1 + visibleMenuCandidates.length) % visibleMenuCandidates.length
           );
-        } else if (e.key === "Enter" || e.key === "Tab") {
+        } else if ((e.key === "Enter" && !e.altKey) || e.key === "Tab") {
           e.preventDefault();
           const chosen = visibleMenuCandidates[slashIndex] ?? visibleMenuCandidates[0];
           if (chosen) {
@@ -386,11 +400,9 @@ export const Composer: React.FC<ComposerProps> = ({
     }
 
     if (extractedFiles.length === 0) {
-      // Pure text copy — preserve native browser paste behavior
       return;
     }
 
-    // Guard against rich-text copies (e.g. Word/Keynote/Web) that bundle an unnamed bitmap alongside HTML+text
     const plainText = dt.getData("text/plain");
     const hasHtml = Array.from(dt.types).includes("text/html");
     const looksLikeRichTextWithFallbackBitmap =
@@ -414,10 +426,11 @@ export const Composer: React.FC<ComposerProps> = ({
   const triggerSubmit = async (behavior?: "steer" | "followUp") => {
     if (!canSubmit || isImportingFiles) return;
     const trimmed = input.trim();
-    const outboundText = selectedSkill
+    const savedSkill = selectedSkill;
+    const outboundText = savedSkill
       ? trimmed
-        ? `/${selectedSkill} ${trimmed}`
-        : `/${selectedSkill}`
+        ? `/${savedSkill} ${trimmed}`
+        : `/${savedSkill}`
       : trimmed;
     const outboundAttachments = attachments.length > 0 ? [...attachments] : undefined;
 
@@ -427,8 +440,43 @@ export const Composer: React.FC<ComposerProps> = ({
     setSkillPopoverOpen(false);
     setSlashDismissedForInput(null);
 
-    await onSendPrompt(outboundText, behavior, outboundAttachments);
+    await onSendPrompt(outboundText, behavior, outboundAttachments, {
+      rawInputText: trimmed,
+      selectedSkill: savedSkill,
+    });
   };
+
+  const handleEditQueuedRow = async (item: QueuedPromptItem) => {
+    if (canSubmit) {
+      onToast?.(
+        "输入舱已有未发送草稿，请先发送或清空当前草稿后再回填编辑排队消息",
+        "warning"
+      );
+      textareaRef.current?.focus();
+      return;
+    }
+    const draft = await onEditQueuedPrompt(item.id);
+    if (!draft) return;
+    onChangeInput(draft.rawInputText ?? "");
+    setSelectedSkill(draft.selectedSkill ?? null);
+    setAttachments(draft.attachments ?? []);
+    requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(el.value.length, el.value.length);
+      }
+    });
+  };
+
+  const firstNormalQueueIdx = queuedPrompts.findIndex((q) => !q.promoted);
+  let lastNormalQueueIdx = -1;
+  for (let i = queuedPrompts.length - 1; i >= 0; i--) {
+    if (!queuedPrompts[i].promoted) {
+      lastNormalQueueIdx = i;
+      break;
+    }
+  }
 
   const hasTopTray = selectedSkill !== null || attachments.length > 0;
 
@@ -473,21 +521,111 @@ export const Composer: React.FC<ComposerProps> = ({
           onHoverIndex={setSlashIndex}
         />
 
-        {sessionView &&
-          (sessionView.queuedSteering.length > 0 || sessionView.queuedFollowUp.length > 0) && (
-            <div className="queued-pills-bar">
-              {sessionView.queuedSteering.map((q, i) => (
-                <span key={`steer-${i}`} className="badge-pill brand">
-                  ⚡ 插话纠偏已就绪: {q.slice(0, 44)}
-                </span>
-              ))}
-              {sessionView.queuedFollowUp.map((q, i) => (
-                <span key={`follow-${i}`} className="badge-pill">
-                  🕒 排队追问: {q.slice(0, 44)}
-                </span>
-              ))}
+        {queuedPrompts.length > 0 && (
+          <div className="composer-queue-panel">
+            <div className="composer-queue-header">
+              <span className="composer-queue-title">
+                待发送消息 ({queuedPrompts.length})
+              </span>
+              <span className="composer-queue-hint">
+                Option/Alt+Enter 立即插话发送
+              </span>
             </div>
-          )}
+            <div className="composer-queue-list">
+              {queuedPrompts.map((item, idx) => {
+                const canMoveUp =
+                  !item.promoted &&
+                  firstNormalQueueIdx >= 0 &&
+                  idx > firstNormalQueueIdx;
+                const canMoveDown =
+                  !item.promoted &&
+                  lastNormalQueueIdx >= 0 &&
+                  idx < lastNormalQueueIdx;
+                const summaryBody =
+                  item.rawInputText.trim() ||
+                  (item.selectedSkill ? "" : item.text) ||
+                  (item.attachments?.length ? "请结合所附文件/截图进行分析与测试" : "");
+
+                return (
+                  <div key={item.id} className="composer-queue-row">
+                    <div className="composer-queue-summary">
+                      <span className="composer-queue-index">{idx + 1}</span>
+                      {item.selectedSkill && (
+                        <code className="composer-queue-skill-tag">
+                          /{item.selectedSkill}
+                        </code>
+                      )}
+                      {summaryBody && (
+                        <span className="composer-queue-text" title={summaryBody}>
+                          {summaryBody}
+                        </span>
+                      )}
+                      {item.attachments && item.attachments.length > 0 && (
+                        <span
+                          className="composer-queue-attach-badge"
+                          title={item.attachments.map((a) => a.name).join(", ")}
+                        >
+                          <Paperclip size={11} />
+                          <span>{item.attachments.length}</span>
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="composer-queue-actions">
+                      <button
+                        type="button"
+                        className="composer-queue-icon-btn"
+                        title="上移顺序"
+                        aria-label="上移顺序"
+                        disabled={!canMoveUp}
+                        onClick={() => void onReorderQueuedPrompt(item.id, "up")}
+                      >
+                        <ArrowUp size={12.5} />
+                      </button>
+                      <button
+                        type="button"
+                        className="composer-queue-icon-btn"
+                        title="下移顺序"
+                        aria-label="下移顺序"
+                        disabled={!canMoveDown}
+                        onClick={() => void onReorderQueuedPrompt(item.id, "down")}
+                      >
+                        <ArrowDown size={12.5} />
+                      </button>
+                      <button
+                        type="button"
+                        className="composer-queue-send-now-btn"
+                        title="立即转向插话至当前运行回合 (Steer)"
+                        onClick={() => void onSendQueuedNow(item)}
+                      >
+                        <Zap size={11} />
+                        <span>立即发送</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="composer-queue-icon-btn"
+                        title="撤回至输入框重新编辑"
+                        aria-label="编辑待发送消息"
+                        onClick={() => void handleEditQueuedRow(item)}
+                      >
+                        <Pencil size={12} />
+                      </button>
+                      <button
+                        type="button"
+                        className="composer-queue-icon-btn danger"
+                        title="从待发送队列移除"
+                        aria-label="移除待发送消息"
+                        onClick={() => void onRemoveQueuedPrompt(item.id)}
+                      >
+                        <X size={13} />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         {hasTopTray && (
           <div className="composer-attachments-bar">
@@ -583,7 +721,7 @@ export const Composer: React.FC<ComposerProps> = ({
           className="composer-textarea"
           placeholder={
             isStreaming
-              ? "运行中：继续打字或粘贴截图按 Enter 触发插话纠偏 (Steer)，或点击右侧「停止」急停…"
+              ? "运行中：Enter 加入待发送队列，Option/Alt+Enter 立即插话转向…"
               : selectedSkill
                 ? `已挂载 /${selectedSkill}：输入补充测试说明，或直接按 Enter 执行…`
                 : "自由对话驱动测试，支持直接粘贴截图 / 拖入参考文件，或输入 / 唤醒 QA Skill…"
@@ -592,6 +730,24 @@ export const Composer: React.FC<ComposerProps> = ({
           onChange={(e) => onChangeInput(e.target.value)}
           onPaste={handlePaste}
           onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) return;
+
+            // Alt/Option + Enter: immediate `steer` when composer has content,
+            // or promote & steer the first waiting item when composer is empty!
+            if (e.key === "Enter" && e.altKey && !e.shiftKey) {
+              e.preventDefault();
+              if (canSubmit) {
+                void triggerSubmit(isStreaming ? "steer" : undefined);
+              } else if (isStreaming && queuedPrompts.length > 0) {
+                const firstWaiting =
+                  queuedPrompts.find((q) => !q.promoted) ?? queuedPrompts[0];
+                if (firstWaiting) {
+                  void onSendQueuedNow(firstWaiting);
+                }
+              }
+              return;
+            }
+
             if (isMenuVisible) {
               if (e.key === "ArrowDown") {
                 e.preventDefault();
@@ -619,7 +775,7 @@ export const Composer: React.FC<ComposerProps> = ({
 
             if (e.key === "Enter" && !e.shiftKey) {
               e.preventDefault();
-              void triggerSubmit(isStreaming ? "steer" : undefined);
+              void triggerSubmit(isStreaming ? "followUp" : undefined);
             }
           }}
         />
@@ -679,45 +835,26 @@ export const Composer: React.FC<ComposerProps> = ({
               onAfterSelectFocus={() => textareaRef.current?.focus()}
             />
 
-            {isStreaming ? (
-              <>
-                {canSubmit && (
-                  <>
-                    <button
-                      type="button"
-                      className="composer-pill-btn"
-                      disabled={isImportingFiles}
-                      title="排队在本轮结束后执行 (followUp)"
-                      onClick={() => void triggerSubmit("followUp")}
-                    >
-                      <Clock size={12} /> 排队
-                    </button>
-                    <button
-                      type="button"
-                      className="send-round-btn"
-                      disabled={isImportingFiles}
-                      title="插入当前回合实时纠偏 (steer)"
-                      onClick={() => void triggerSubmit("steer")}
-                    >
-                      <Zap size={12} /> 插话
-                    </button>
-                  </>
-                )}
-                <button
-                  type="button"
-                  className="stop-run-btn"
-                  title="立即中止当前运行 (abort)"
-                  onClick={() => void onAbort()}
-                >
-                  <Square size={11} fill="currentColor" /> 停止
-                </button>
-              </>
+            {isStreaming && !canSubmit ? (
+              <button
+                type="button"
+                className="stop-run-btn"
+                title="立即中止当前运行 (abort)"
+                onClick={() => void onAbort()}
+              >
+                <Square size={11} fill="currentColor" /> 停止
+              </button>
             ) : (
               <button
                 type="button"
                 className="send-round-btn"
                 disabled={!canSubmit || isImportingFiles}
-                onClick={() => void triggerSubmit()}
+                title={
+                  isStreaming
+                    ? "发送待执行消息 (Enter) · Option/Alt+Enter 立即插话"
+                    : "发送消息 (Enter)"
+                }
+                onClick={() => void triggerSubmit(isStreaming ? "followUp" : undefined)}
               >
                 <Send size={12} /> 发送
               </button>

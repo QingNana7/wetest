@@ -6,11 +6,14 @@ import type {
   ModelCatalogState,
   ProjectProfile,
   QaThinkingLevel,
+  QueuedPromptEditDraft,
+  QueuedPromptItem,
   RightDrawerTab,
   SessionSummary,
   SkillItem,
   ToastNotice,
   UiChatMessage,
+  UiWorkStep,
 } from "../shared/ipc-types.js";
 import { AppShell } from "./components/AppShell.js";
 import { ChatSurface } from "./components/ChatSurface.js";
@@ -38,6 +41,89 @@ function normalizeOptimisticText(raw: string): string {
     return `/${trimmed.slice("/skill:".length)}`;
   }
   return trimmed;
+}
+
+function buildOptimisticViewWithUserBubble(
+  prev: ActiveSessionView,
+  optimisticMsg: UiChatMessage,
+  removeQueuedId?: string
+): ActiveSessionView {
+  const nextMsgs = [...prev.messages];
+  const hasLive =
+    Boolean(prev.liveThinking.trim()) ||
+    Boolean(prev.liveText.trim()) ||
+    prev.liveToolCards.length > 0;
+
+  if (prev.isStreaming && hasLive) {
+    const extraSteps: UiWorkStep[] = [];
+    if (prev.liveThinking.trim()) {
+      extraSteps.push({
+        id: `opt-pre-think-${optimisticMsg.id}`,
+        kind: "thinking",
+        text: prev.liveThinking.trim(),
+      });
+    }
+    if (prev.liveToolCards.length > 0) {
+      if (prev.liveText.trim()) {
+        extraSteps.push({
+          id: `opt-pre-comm-${optimisticMsg.id}`,
+          kind: "commentary",
+          text: prev.liveText.trim(),
+        });
+      }
+      for (const c of prev.liveToolCards) {
+        extraSteps.push({
+          id: `tool-${c.toolCallId}`,
+          kind: "tool",
+          card: c,
+        });
+      }
+    }
+
+    const tail = nextMsgs[nextMsgs.length - 1];
+    if (tail && tail.role === "assistant") {
+      const seenTools = new Set(
+        (tail.workSteps ?? [])
+          .filter((s): s is Extract<UiWorkStep, { kind: "tool" }> => s.kind === "tool")
+          .map((s) => s.card.toolCallId)
+      );
+      const filtered = extraSteps.filter(
+        (s) => s.kind !== "tool" || !seenTools.has(s.card.toolCallId)
+      );
+      nextMsgs[nextMsgs.length - 1] = {
+        ...tail,
+        workSteps:
+          filtered.length > 0 ? [...(tail.workSteps ?? []), ...filtered] : tail.workSteps,
+        text:
+          prev.liveToolCards.length === 0 && prev.liveText.trim() && !tail.text
+            ? prev.liveText
+            : tail.text,
+      };
+    } else {
+      nextMsgs.push({
+        id: `opt-pre-assistant-${optimisticMsg.id}`,
+        role: "assistant",
+        text: prev.liveToolCards.length === 0 ? prev.liveText : "",
+        workSteps: extraSteps.length > 0 ? extraSteps : undefined,
+        timestamp: optimisticMsg.timestamp,
+      });
+    }
+  }
+
+  nextMsgs.push(optimisticMsg);
+
+  return {
+    ...prev,
+    messages: nextMsgs,
+    queuedPrompts: removeQueuedId
+      ? prev.queuedPrompts.filter((q) => q.id !== removeQueuedId)
+      : prev.queuedPrompts,
+    isStreaming: true,
+    liveThinking: "",
+    liveText: "",
+    liveToolCards: [],
+    lastError: undefined,
+  };
 }
 
 export const App: React.FC = () => {
@@ -244,7 +330,14 @@ export const App: React.FC = () => {
       sidebarWidth={sidebarWidth}
       onResizeSidebar={setSidebarWidth}
       onToggleSidebar={() => setSidebarCollapsed((v) => !v)}
-      onToggleDrawer={() => setDrawerOpen((v) => !v)}
+      onToggleDrawer={() => {
+        setDrawerOpen((prevOpen) => {
+          if (prevOpen) {
+            setDrawerMaximized(false);
+          }
+          return !prevOpen;
+        });
+      }}
       sidebar={
         <SidebarLeft
           isMac={isMac}
@@ -322,7 +415,12 @@ export const App: React.FC = () => {
               updateDrawerTab(tab);
               setDrawerOpen(true);
             } else {
-              setDrawerOpen((v) => !v);
+              setDrawerOpen((prevOpen) => {
+                if (prevOpen) {
+                  setDrawerMaximized(false);
+                }
+                return !prevOpen;
+              });
             }
           }}
           onOpenReportInDrawer={(reportPath) => {
@@ -340,20 +438,26 @@ export const App: React.FC = () => {
             const next = await window.qaDesktop.selectModel(provider, modelId, level);
             setCatalog(next);
           }}
-          onSendPrompt={async (text, streamingBehavior, attachments) => {
+          onSendPrompt={async (
+            text,
+            streamingBehavior,
+            attachments,
+            draftMeta
+          ) => {
             const trimmed = text.trim();
             const hasAttachments = Boolean(attachments && attachments.length > 0);
             const isCompactCmd =
               !hasAttachments && (trimmed === "/compact" || trimmed.startsWith("/compact "));
 
-            // 0ms optimistic user bubble insertion for idle follow-up / new prompts
-            if (
+            // 0ms optimistic user bubble insertion for idle prompt OR immediate `steer`
+            const shouldProjectImmediateBubble =
               (trimmed || hasAttachments) &&
               !isCompactCmd &&
-              !streamingBehavior &&
               sessionView &&
-              !sessionView.isStreaming
-            ) {
+              ((!streamingBehavior && !sessionView.isStreaming) ||
+                streamingBehavior === "steer");
+
+            if (shouldProjectImmediateBubble && sessionView) {
               const displayUserText = trimmed
                 ? normalizeOptimisticText(trimmed)
                 : "请结合所附文件/截图进行分析与测试。";
@@ -379,22 +483,14 @@ export const App: React.FC = () => {
                 createdAt: Date.now(),
               };
               setSessionView((prev) =>
-                prev
-                  ? {
-                      ...prev,
-                      messages: [...prev.messages, optimisticMsg],
-                      isStreaming: true,
-                      liveThinking: "",
-                      liveText: "",
-                      liveToolCards: [],
-                      lastError: undefined,
-                    }
-                  : prev
+                prev ? buildOptimisticViewWithUserBubble(prev, optimisticMsg) : prev
               );
             }
 
             const res = await window.qaDesktop.sendPrompt({
               text,
+              rawInputText: draftMeta?.rawInputText,
+              selectedSkill: draftMeta?.selectedSkill,
               attachments,
               streamingBehavior,
             });
@@ -403,6 +499,75 @@ export const App: React.FC = () => {
               const fresh = await window.qaDesktop.getActiveSessionView();
               if (fresh) setSessionView(fresh);
               if (res.error) pushToast(res.error, "error");
+            }
+          }}
+          onReorderQueuedPrompt={async (id, direction) => {
+            const res = await window.qaDesktop.reorderQueuedPrompt(id, direction);
+            if (!res.ok && res.error) {
+              pushToast(res.error, "error");
+            } else if (res.view) {
+              setSessionView(reconcileIncomingSessionView(res.view));
+            }
+          }}
+          onRemoveQueuedPrompt={async (id) => {
+            const res = await window.qaDesktop.removeQueuedPrompt(id);
+            if (!res.ok && res.error) {
+              pushToast(res.error, "error");
+            } else if (res.view) {
+              setSessionView(reconcileIncomingSessionView(res.view));
+            }
+          }}
+          onEditQueuedPrompt={async (id): Promise<QueuedPromptEditDraft | undefined> => {
+            const res = await window.qaDesktop.editQueuedPrompt(id);
+            if (!res.ok) {
+              if (res.error) pushToast(res.error, "error");
+              return undefined;
+            }
+            if (res.view) {
+              setSessionView(reconcileIncomingSessionView(res.view));
+            }
+            return res.draft;
+          }}
+          onSendQueuedNow={async (item: QueuedPromptItem) => {
+            if (sessionView) {
+              const optimisticMsg: UiChatMessage = {
+                id: `optimistic-steer-${Date.now()}`,
+                role: "user",
+                text: normalizeOptimisticText(item.text),
+                attachments: item.attachments?.map((a) => ({
+                  name: a.name,
+                  kind: a.kind,
+                  mimeType: a.mimeType,
+                  workspaceRelPath: a.workspaceRelPath,
+                  previewDataUrl: a.previewDataUrl,
+                })),
+                timestamp: new Date().toISOString(),
+              };
+              optimisticPromptRef.current = {
+                sessionFile: sessionView.sessionFile,
+                baseMessageCount: sessionView.messages.length,
+                message: optimisticMsg,
+                createdAt: Date.now(),
+              };
+              setSessionView((prev) =>
+                prev
+                  ? buildOptimisticViewWithUserBubble(prev, optimisticMsg, item.id)
+                  : prev
+              );
+            }
+
+            const res = await window.qaDesktop.sendQueuedPromptNow(item.id);
+            if (!res.ok) {
+              optimisticPromptRef.current = null;
+              if (res.view) {
+                setSessionView(res.view);
+              } else {
+                const fresh = await window.qaDesktop.getActiveSessionView();
+                if (fresh) setSessionView(fresh);
+              }
+              if (res.error) pushToast(res.error, "error");
+            } else if (res.view) {
+              setSessionView(reconcileIncomingSessionView(res.view));
             }
           }}
           onEditUserMessage={async (entryId, text) => {

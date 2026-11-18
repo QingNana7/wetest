@@ -25,12 +25,15 @@ import type {
   ProviderDiscoverResult,
   ProviderTestResult,
   QaThinkingLevel,
+  QueuedPromptEditDraft,
+  QueuedPromptItem,
   ReportFileSummary,
   SessionSummary,
   SkillItem,
   ToastNotice,
   UiMessageAttachment,
   UiToolCard,
+  UiWorkStep,
 } from "../shared/ipc-types.js";
 import type { ConfigStore } from "./config-store.js";
 import { ExtensionUiBridgeManager } from "./extension-ui-bridge.js";
@@ -64,6 +67,17 @@ import {
   projectUserContent,
 } from "./transcript-projector.js";
 
+interface PendingSteeredMessage {
+  id: string;
+  cleanText: string;
+  rawInputText: string;
+  selectedSkill?: string | null;
+  composerAttachments?: ComposerAttachment[];
+  uiAttachments?: UiMessageAttachment[];
+  baselineUserCount: number;
+  timestamp: number;
+}
+
 interface ManagedSessionRecord {
   projectId: string;
   projectWorkspaceDir: string;
@@ -78,6 +92,9 @@ interface ManagedSessionRecord {
   toolStartMsById: Map<string, number>;
   extensionStatuses: Map<string, string>;
   isCompacting: boolean;
+  queuedPrompts: QueuedPromptItem[];
+  pendingSteeredMessages: PendingSteeredMessage[];
+  abortRequestedByUser: boolean;
   pendingUserPrompt?: {
     text: string;
     attachments?: UiMessageAttachment[];
@@ -191,6 +208,7 @@ export class PiSessionHost {
     effectiveProjectId: string,
     projectWorkspaceDir: string,
     getSessionFile: () => string,
+    hasPendingSteering: () => boolean,
     onReportWritten: (reportPath: string) => void
   ): Promise<{ loader: DefaultResourceLoader; syncGuardSkillDirs: () => void }> {
     const settings = this.configStore.loadSettings();
@@ -204,6 +222,12 @@ export class PiSessionHost {
 
     const guardrailExtension = (pi: ExtensionAPI) => {
       pi.on("tool_call", async (event) => {
+        if (hasPendingSteering()) {
+          return {
+            block: true,
+            reason: "Skipped because new user input is waiting.",
+          };
+        }
         const inputObj = (event.input ?? {}) as Record<string, unknown>;
         rewriteWorkspaceAliasInToolArgs(inputObj, sessionCwd, projectWorkspaceDir);
         const decision = evaluateToolCallGuard(event.toolName, inputObj, guardCtx);
@@ -537,6 +561,7 @@ export class PiSessionHost {
       ctx.effectiveProjectId,
       ctx.projectWorkspaceDir,
       () => recordRef?.sessionFile ?? resolvedTargetFile ?? "",
+      () => Boolean(recordRef && recordRef.session.getSteeringMessages().length > 0),
       (reportPath) => {
         const currentActivePid = this.configStore.getActiveProject()?.id ?? "_unbound";
         if (currentActivePid === ctx.effectiveProjectId) {
@@ -613,6 +638,9 @@ export class PiSessionHost {
       toolStartMsById: new Map(),
       extensionStatuses: new Map(),
       isCompacting: false,
+      queuedPrompts: [],
+      pendingSteeredMessages: [],
+      abortRequestedByUser: false,
     };
     recordRef = record;
 
@@ -639,10 +667,26 @@ export class PiSessionHost {
       void this.listSessionsForProject(record.projectId).then((list) => {
         this.callbacks.onSessionsListChanged(record.projectId, list);
       });
+      if (record.queuedPrompts.some((q) => q.promoted)) {
+        setImmediate(() => {
+          void this.flushPromotedSteersIfStreaming(record);
+        });
+      }
     } else if (ev.type === "message_start") {
       const startRole = (ev.message as { role?: string } | undefined)?.role;
       if (startRole === "user") {
         record.pendingUserPrompt = undefined;
+        const msgContent = (ev.message as { content?: unknown } | undefined)?.content;
+        const startedClean = cleanUserDisplayText(extractTextFromContent(msgContent));
+        const steerIdx = record.pendingSteeredMessages.findIndex(
+          (s) => s.cleanText === startedClean
+        );
+        if (steerIdx !== -1) {
+          record.pendingSteeredMessages.splice(steerIdx, 1);
+          record.liveThinking = "";
+          record.liveText = "";
+          record.liveToolCards = [];
+        }
       } else if (startRole === "assistant") {
         record.liveThinking = "";
         record.liveText = "";
@@ -733,7 +777,53 @@ export class PiSessionHost {
       record.liveText = "";
       record.liveToolCards = [];
       this.metaCache.invalidate(record.sessionFile);
-      void this.browserHub?.notifyProjectAgentSettled(record.projectId);
+
+      // Settle-gap protection: if a `steer` arrived right as the run was ending and remained
+      // unconsumed in `pendingSteeredMessages` / `_steeringMessages`, promote it to queue head
+      // and clear SDK internal queue so it immediately runs next without dropping or duplicating.
+      if (
+        !record.abortRequestedByUser &&
+        (record.pendingSteeredMessages.length > 0 ||
+          record.session.getSteeringMessages().length > 0)
+      ) {
+        record.session.clearQueue();
+        const ctx = this.getProjectContext(record.projectId);
+        const projectedNow = projectSessionTranscript(
+          record.session.sessionManager,
+          record.session.messages,
+          ctx.sessionCwd,
+          path.join(ctx.projectWorkspaceDir, "reports"),
+          false,
+          ctx.projectWorkspaceDir
+        );
+        const persistedUsers = projectedNow.filter((m) => m.role === "user");
+        const leftovers = record.pendingSteeredMessages.splice(0).filter((st) => {
+          return !persistedUsers
+            .slice(st.baselineUserCount)
+            .some((u) => u.text === st.cleanText);
+        });
+        for (let i = leftovers.length - 1; i >= 0; i--) {
+          const st = leftovers[i];
+          record.queuedPrompts.unshift({
+            id: st.id,
+            text: st.cleanText,
+            rawInputText: st.rawInputText,
+            selectedSkill: st.selectedSkill ?? null,
+            attachments: st.composerAttachments,
+            createdAt: st.timestamp,
+            promoted: true,
+          });
+        }
+      }
+
+      if (!record.abortRequestedByUser && record.queuedPrompts.length > 0) {
+        setImmediate(() => {
+          void this.drainNextQueuedPrompt(record);
+        });
+      } else {
+        void this.browserHub?.notifyProjectAgentSettled(record.projectId);
+      }
+
       void this.listSessionsForProject(record.projectId).then((list) => {
         this.callbacks.onSessionsListChanged(record.projectId, list);
       });
@@ -802,6 +892,99 @@ export class PiSessionHost {
       }
     }
 
+    // Deduplicate & project in-flight `steer` user turns immediately after the partial assistant step
+    let effectiveLiveThinking = record.liveThinking;
+    let effectiveLiveText = record.liveText;
+    let effectiveLiveToolCards = record.liveToolCards;
+
+    if (record.pendingSteeredMessages.length > 0) {
+      const existingUsers = msgs.filter((m) => m.role === "user");
+      const uncommittedSteers: PendingSteeredMessage[] = [];
+      for (const st of record.pendingSteeredMessages) {
+        const alreadyPersisted = existingUsers
+          .slice(st.baselineUserCount)
+          .some((u) => u.text === st.cleanText);
+        if (!alreadyPersisted) {
+          uncommittedSteers.push(st);
+        }
+      }
+      record.pendingSteeredMessages = uncommittedSteers;
+
+      if (uncommittedSteers.length > 0) {
+        const hasUnflushedLive =
+          Boolean(record.liveThinking.trim()) ||
+          Boolean(record.liveText.trim()) ||
+          record.liveToolCards.length > 0;
+
+        if (hasUnflushedLive) {
+          const tail = msgs[msgs.length - 1];
+          const extraSteps: UiWorkStep[] = [];
+          if (record.liveThinking.trim()) {
+            extraSteps.push({
+              id: `pre-steer-think-${uncommittedSteers[0].id}`,
+              kind: "thinking",
+              text: record.liveThinking.trim(),
+            });
+          }
+          if (record.liveToolCards.length > 0) {
+            if (record.liveText.trim()) {
+              extraSteps.push({
+                id: `pre-steer-comm-${uncommittedSteers[0].id}`,
+                kind: "commentary",
+                text: record.liveText.trim(),
+              });
+            }
+            for (const c of record.liveToolCards) {
+              extraSteps.push({
+                id: `tool-${c.toolCallId}`,
+                kind: "tool",
+                card: c,
+              });
+            }
+          }
+
+          if (tail && tail.role === "assistant") {
+            const existingToolIds = new Set(
+              (tail.workSteps ?? [])
+                .filter((s): s is Extract<UiWorkStep, { kind: "tool" }> => s.kind === "tool")
+                .map((s) => s.card.toolCallId)
+            );
+            const filteredExtra = extraSteps.filter(
+              (s) => s.kind !== "tool" || !existingToolIds.has(s.card.toolCallId)
+            );
+            if (filteredExtra.length > 0) {
+              tail.workSteps = [...(tail.workSteps ?? []), ...filteredExtra];
+            }
+            if (record.liveToolCards.length === 0 && record.liveText.trim() && !tail.text) {
+              tail.text = record.liveText;
+            }
+          } else {
+            msgs.push({
+              id: `pre-steer-assistant-${uncommittedSteers[0].id}`,
+              role: "assistant",
+              text: record.liveToolCards.length === 0 ? record.liveText : "",
+              workSteps: extraSteps.length > 0 ? extraSteps : undefined,
+              timestamp: new Date(uncommittedSteers[0].timestamp).toISOString(),
+            });
+          }
+
+          effectiveLiveThinking = "";
+          effectiveLiveText = "";
+          effectiveLiveToolCards = [];
+        }
+
+        for (const st of uncommittedSteers) {
+          msgs.push({
+            id: `pending-steer-${st.id}`,
+            role: "user",
+            text: st.cleanText,
+            attachments: st.uiAttachments,
+            timestamp: new Date(st.timestamp).toISOString(),
+          });
+        }
+      }
+    }
+
     const customTitle = this.configStore.getCustomSessionTitle(record.sessionFile);
     const firstUser = msgs.find((m) => m.role === "user")?.text;
     const title =
@@ -821,11 +1004,12 @@ export class PiSessionHost {
       messages: msgs,
       isStreaming: isStreamingNow,
       isCompacting: record.isCompacting || record.session.isCompacting,
-      liveThinking: record.liveThinking,
-      liveText: record.liveText,
-      liveToolCards: record.liveToolCards,
+      liveThinking: effectiveLiveThinking,
+      liveText: effectiveLiveText,
+      liveToolCards: effectiveLiveToolCards,
+      queuedPrompts: [...record.queuedPrompts],
       queuedSteering: [...record.session.getSteeringMessages()],
-      queuedFollowUp: [...record.session.getFollowUpMessages()],
+      queuedFollowUp: record.queuedPrompts.map((q) => q.text),
       contextUsage,
       sessionStats: {
         inputTokens: stats.tokens.input,
@@ -938,12 +1122,273 @@ export class PiSessionHost {
     return outcome.attachments;
   }
 
+  private parsePromptDraftMeta(
+    record: ManagedSessionRecord,
+    raw: string,
+    explicitRawInputText?: string,
+    explicitSelectedSkill?: string | null
+  ): { rawInputText: string; selectedSkill: string | null } {
+    if (explicitRawInputText !== undefined || explicitSelectedSkill !== undefined) {
+      return {
+        rawInputText: explicitRawInputText ?? raw,
+        selectedSkill: explicitSelectedSkill ?? null,
+      };
+    }
+    const match = raw.match(/^\/([a-zA-Z0-9_-]+)(?:\s+([\s\S]*))?$/);
+    if (
+      match &&
+      record.resourceLoader.getSkills().skills.some((s) => s.name === match[1])
+    ) {
+      return {
+        selectedSkill: match[1],
+        rawInputText: match[2] ?? "",
+      };
+    }
+    return {
+      selectedSkill: null,
+      rawInputText: raw,
+    };
+  }
+
+  private insertQueuedPromptOnRecord(
+    rec: ManagedSessionRecord,
+    item: QueuedPromptItem
+  ): void {
+    if (item.promoted) {
+      const firstNormalIdx = rec.queuedPrompts.findIndex((q) => !q.promoted);
+      if (firstNormalIdx === -1) {
+        rec.queuedPrompts.push(item);
+      } else {
+        rec.queuedPrompts.splice(firstNormalIdx, 0, item);
+      }
+      return;
+    }
+    rec.queuedPrompts.push(item);
+  }
+
+  private buildOutboundTextFromQueuedItem(item: QueuedPromptItem): string {
+    const trimmedDraft = item.rawInputText.trim();
+    if (item.selectedSkill) {
+      return trimmedDraft ? `/${item.selectedSkill} ${trimmedDraft}` : `/${item.selectedSkill}`;
+    }
+    return trimmedDraft || item.text;
+  }
+
+  private async flushPromotedSteersIfStreaming(rec: ManagedSessionRecord): Promise<void> {
+    if (!this.records.has(rec.sessionFile) || !rec.session.isStreaming) return;
+    while (rec.queuedPrompts.length > 0 && rec.queuedPrompts[0].promoted) {
+      const promotedItem = rec.queuedPrompts.shift()!;
+      await this.sendPromptForRecord(rec, {
+        text: this.buildOutboundTextFromQueuedItem(promotedItem),
+        rawInputText: promotedItem.rawInputText,
+        selectedSkill: promotedItem.selectedSkill,
+        attachments: promotedItem.attachments,
+        streamingBehavior: "steer",
+      });
+    }
+  }
+
+  private async drainNextQueuedPrompt(rec: ManagedSessionRecord): Promise<void> {
+    if (
+      !this.records.has(rec.sessionFile) ||
+      rec.abortRequestedByUser ||
+      rec.session.isStreaming ||
+      Boolean(rec.pendingUserPrompt) ||
+      rec.isCompacting ||
+      rec.queuedPrompts.length === 0
+    ) {
+      return;
+    }
+    const nextItem = rec.queuedPrompts.shift()!;
+    if (this.activeSessionFile === rec.sessionFile) {
+      this.callbacks.onSessionViewUpdated(this.serializeSessionView(rec));
+    }
+    await this.sendPromptForRecord(rec, {
+      text: this.buildOutboundTextFromQueuedItem(nextItem),
+      rawInputText: nextItem.rawInputText,
+      selectedSkill: nextItem.selectedSkill,
+      attachments: nextItem.attachments,
+    });
+  }
+
+  async enqueueQueuedPrompt(input: {
+    text: string;
+    rawInputText?: string;
+    selectedSkill?: string | null;
+    attachments?: ComposerAttachment[];
+    promoted?: boolean;
+  }): Promise<QueuedPromptItem> {
+    const rec = await this.getActiveRecord();
+    const raw = (input.text ?? "").trim();
+    const rawAttachments = Array.isArray(input.attachments) ? input.attachments : [];
+    if (!raw && rawAttachments.length === 0 && !input.selectedSkill) {
+      throw new Error("待发送消息内容不能为空");
+    }
+
+    if (rawAttachments.length > 0) {
+      const modelSupportsImage = Boolean(rec.session.model?.input?.includes("image"));
+      resolvePromptAttachments(rawAttachments, rec.projectWorkspaceDir, modelSupportsImage);
+    }
+
+    const draftMeta = this.parsePromptDraftMeta(
+      rec,
+      raw,
+      input.rawInputText,
+      input.selectedSkill
+    );
+    const effectiveRaw =
+      raw ||
+      (draftMeta.selectedSkill
+        ? `/${draftMeta.selectedSkill}`
+        : "请结合所附文件/截图进行分析与测试。");
+
+    const item: QueuedPromptItem = {
+      id: crypto.randomUUID(),
+      text: cleanUserDisplayText(effectiveRaw),
+      rawInputText: draftMeta.rawInputText,
+      selectedSkill: draftMeta.selectedSkill,
+      attachments: rawAttachments.length > 0 ? [...rawAttachments] : undefined,
+      createdAt: Date.now(),
+      promoted: Boolean(input.promoted),
+    };
+
+    this.insertQueuedPromptOnRecord(rec, item);
+    if (this.activeSessionFile === rec.sessionFile) {
+      this.callbacks.onSessionViewUpdated(this.serializeSessionView(rec));
+    }
+    return item;
+  }
+
+  async reorderQueuedPrompt(
+    id: string,
+    direction: "up" | "down"
+  ): Promise<{ ok: boolean; view?: ActiveSessionView; error?: string }> {
+    const rec = await this.getActiveRecord();
+    const idx = rec.queuedPrompts.findIndex((q) => q.id === id);
+    if (idx < 0) {
+      return { ok: false, error: "未找到该待发送消息" };
+    }
+    if (rec.queuedPrompts[idx].promoted) {
+      return { ok: false, error: "已提升优先发送的消息不可调整顺序" };
+    }
+
+    const swapIdx = direction === "up" ? idx - 1 : idx + 1;
+    if (
+      swapIdx < 0 ||
+      swapIdx >= rec.queuedPrompts.length ||
+      rec.queuedPrompts[swapIdx].promoted
+    ) {
+      const view = this.serializeSessionView(rec);
+      return { ok: true, view };
+    }
+
+    const tmp = rec.queuedPrompts[idx];
+    rec.queuedPrompts[idx] = rec.queuedPrompts[swapIdx];
+    rec.queuedPrompts[swapIdx] = tmp;
+
+    const view = this.serializeSessionView(rec);
+    if (this.activeSessionFile === rec.sessionFile) {
+      this.callbacks.onSessionViewUpdated(view);
+    }
+    return { ok: true, view };
+  }
+
+  async removeQueuedPrompt(
+    id: string
+  ): Promise<{ ok: boolean; view?: ActiveSessionView; error?: string }> {
+    const rec = await this.getActiveRecord();
+    const prevLen = rec.queuedPrompts.length;
+    rec.queuedPrompts = rec.queuedPrompts.filter((q) => q.id !== id);
+    if (rec.queuedPrompts.length === prevLen) {
+      return { ok: false, error: "该待发送消息已开始执行或不存在" };
+    }
+    const view = this.serializeSessionView(rec);
+    if (this.activeSessionFile === rec.sessionFile) {
+      this.callbacks.onSessionViewUpdated(view);
+    }
+    return { ok: true, view };
+  }
+
+  async editQueuedPrompt(id: string): Promise<{
+    ok: boolean;
+    draft?: QueuedPromptEditDraft;
+    view?: ActiveSessionView;
+    error?: string;
+  }> {
+    const rec = await this.getActiveRecord();
+    const idx = rec.queuedPrompts.findIndex((q) => q.id === id);
+    if (idx < 0) {
+      return { ok: false, error: "该待发送消息已开始执行或不存在" };
+    }
+    const [removed] = rec.queuedPrompts.splice(idx, 1);
+    const view = this.serializeSessionView(rec);
+    if (this.activeSessionFile === rec.sessionFile) {
+      this.callbacks.onSessionViewUpdated(view);
+    }
+    return {
+      ok: true,
+      draft: {
+        rawInputText: removed.rawInputText,
+        selectedSkill: removed.selectedSkill ?? null,
+        attachments: removed.attachments ? [...removed.attachments] : undefined,
+      },
+      view,
+    };
+  }
+
+  async sendQueuedPromptNow(
+    id: string
+  ): Promise<{ ok: boolean; view?: ActiveSessionView; error?: string }> {
+    const rec = await this.getActiveRecord();
+    const idx = rec.queuedPrompts.findIndex((q) => q.id === id);
+    if (idx < 0) {
+      return { ok: false, error: "该待发送消息已开始执行或不存在" };
+    }
+    const [target] = rec.queuedPrompts.splice(idx, 1);
+    target.promoted = true;
+
+    const sendRes = await this.sendPromptForRecord(rec, {
+      text: this.buildOutboundTextFromQueuedItem(target),
+      rawInputText: target.rawInputText,
+      selectedSkill: target.selectedSkill,
+      attachments: target.attachments,
+      streamingBehavior: "steer",
+    });
+
+    if (!sendRes.ok) {
+      // Restore item to front of queue if steering failed
+      this.insertQueuedPromptOnRecord(rec, target);
+      const view = this.serializeSessionView(rec);
+      if (this.activeSessionFile === rec.sessionFile) {
+        this.callbacks.onSessionViewUpdated(view);
+      }
+      return { ok: false, view, error: sendRes.error };
+    }
+
+    return { ok: true, view: this.serializeSessionView(rec) };
+  }
+
   async sendPrompt(input: {
     text: string;
+    rawInputText?: string;
+    selectedSkill?: string | null;
     attachments?: Array<ComposerAttachment | UiMessageAttachment>;
     streamingBehavior?: "steer" | "followUp";
-  }): Promise<{ ok: boolean; error?: string }> {
+  }): Promise<{ ok: boolean; queued?: boolean; error?: string }> {
     const rec = await this.getActiveRecord();
+    return this.sendPromptForRecord(rec, input);
+  }
+
+  private async sendPromptForRecord(
+    rec: ManagedSessionRecord,
+    input: {
+      text: string;
+      rawInputText?: string;
+      selectedSkill?: string | null;
+      attachments?: Array<ComposerAttachment | UiMessageAttachment>;
+      streamingBehavior?: "steer" | "followUp";
+    }
+  ): Promise<{ ok: boolean; queued?: boolean; error?: string }> {
     const raw = (input.text ?? "").trim();
     const rawAttachments = Array.isArray(input.attachments) ? input.attachments : [];
 
@@ -968,6 +1413,12 @@ export class PiSessionHost {
           : { images: [], trailerLines: [], uiAttachments: [] };
 
       const baseText = raw || "请结合所附文件/截图进行分析与测试。";
+      const draftMeta = this.parsePromptDraftMeta(
+        rec,
+        baseText,
+        input.rawInputText,
+        input.selectedSkill
+      );
       const normalizedBase = this.normalizeSlashSkillCommand(rec, baseText);
 
       let finalText = normalizedBase;
@@ -984,16 +1435,98 @@ export class PiSessionHost {
       const inlineImages =
         resolvedAtts.images.length > 0 ? resolvedAtts.images : undefined;
 
-      if (rec.session.isStreaming) {
-        const mode = input.streamingBehavior ?? "steer";
+      const isCurrentlyActiveRun =
+        rec.session.isStreaming || Boolean(rec.pendingUserPrompt);
+
+      if (isCurrentlyActiveRun) {
+        const mode = input.streamingBehavior ?? "followUp";
+        if (mode === "followUp") {
+          const queuedItem: QueuedPromptItem = {
+            id: crypto.randomUUID(),
+            text: cleanUserDisplayText(baseText),
+            rawInputText: draftMeta.rawInputText,
+            selectedSkill: draftMeta.selectedSkill,
+            attachments:
+              rawAttachments.length > 0
+                ? (rawAttachments as ComposerAttachment[])
+                : undefined,
+            createdAt: Date.now(),
+            promoted: false,
+          };
+          this.insertQueuedPromptOnRecord(rec, queuedItem);
+          if (this.activeSessionFile === rec.sessionFile) {
+            this.callbacks.onSessionViewUpdated(this.serializeSessionView(rec));
+          }
+          return { ok: true, queued: true };
+        }
+
+        // `mode === "steer"`: immediate steering turn + 0ms formal user bubble projection
+        rec.abortRequestedByUser = false;
+
+        if (!rec.session.isStreaming) {
+          // Preflight micro-window before `agent_start` sets `isStreaming = true`
+          this.insertQueuedPromptOnRecord(rec, {
+            id: crypto.randomUUID(),
+            text: cleanUserDisplayText(baseText),
+            rawInputText: draftMeta.rawInputText,
+            selectedSkill: draftMeta.selectedSkill,
+            attachments:
+              rawAttachments.length > 0
+                ? (rawAttachments as ComposerAttachment[])
+                : undefined,
+            createdAt: Date.now(),
+            promoted: true,
+          });
+          if (this.activeSessionFile === rec.sessionFile) {
+            this.callbacks.onSessionViewUpdated(this.serializeSessionView(rec));
+          }
+          return { ok: true, queued: true };
+        }
+
+        const ctx = this.getProjectContext(rec.projectId);
+        const currentProjected = projectSessionTranscript(
+          rec.session.sessionManager,
+          rec.session.messages,
+          ctx.sessionCwd,
+          path.join(ctx.projectWorkspaceDir, "reports"),
+          true,
+          ctx.projectWorkspaceDir
+        );
+        const baselineUserCount = currentProjected.filter((m) => m.role === "user").length;
+
+        rec.pendingSteeredMessages.push({
+          id: crypto.randomUUID(),
+          cleanText: cleanUserDisplayText(finalText),
+          rawInputText: draftMeta.rawInputText,
+          selectedSkill: draftMeta.selectedSkill,
+          composerAttachments:
+            rawAttachments.length > 0
+              ? (rawAttachments as ComposerAttachment[])
+              : undefined,
+          uiAttachments:
+            resolvedAtts.uiAttachments.length > 0
+              ? resolvedAtts.uiAttachments
+              : undefined,
+          baselineUserCount,
+          timestamp: Date.now(),
+        });
+
+        if (this.activeSessionFile === rec.sessionFile) {
+          this.callbacks.onSessionViewUpdated(this.serializeSessionView(rec));
+        }
+
         await rec.session.prompt(finalText, {
           images: inlineImages,
-          streamingBehavior: mode,
+          streamingBehavior: "steer",
         });
-        this.callbacks.onSessionViewUpdated(this.serializeSessionView(rec));
+
+        if (this.activeSessionFile === rec.sessionFile) {
+          this.callbacks.onSessionViewUpdated(this.serializeSessionView(rec));
+        }
         return { ok: true };
       }
 
+      rec.abortRequestedByUser = false;
       rec.pendingUserPrompt = {
         text: finalText,
         attachments:
@@ -1039,6 +1572,9 @@ export class PiSessionHost {
     if (!this.activeSessionFile) return;
     const rec = this.records.get(this.activeSessionFile);
     if (!rec) return;
+    rec.abortRequestedByUser = true;
+    rec.pendingSteeredMessages = [];
+    rec.session.clearQueue();
     rec.lastError = undefined;
     await rec.session.abort();
     this.callbacks.onSessionViewUpdated(this.serializeSessionView(rec));

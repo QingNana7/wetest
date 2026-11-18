@@ -136,6 +136,22 @@ export interface UiMessageAttachment {
   previewDataUrl?: string;
 }
 
+export interface QueuedPromptItem {
+  id: string;
+  text: string;
+  rawInputText: string;
+  selectedSkill?: string | null;
+  attachments?: ComposerAttachment[];
+  createdAt: number;
+  promoted?: boolean;
+}
+
+export interface QueuedPromptEditDraft {
+  rawInputText: string;
+  selectedSkill?: string | null;
+  attachments?: ComposerAttachment[];
+}
+
 export interface UiChatMessage {
   id: string;
   /** Underlying SessionManager entry id when backed by a persisted entry */
@@ -190,6 +206,7 @@ export interface ActiveSessionView {
   liveThinking: string;
   liveText: string;
   liveToolCards: UiToolCard[];
+  queuedPrompts: QueuedPromptItem[];
   queuedSteering: string[];
   queuedFollowUp: string[];
   contextUsage?: ContextUsageInfo;
@@ -439,9 +456,29 @@ export interface QaDesktopApi {
   pasteComposerFiles(files: ComposerPasteFileInput[]): Promise<ComposerAttachment[]>;
   sendPrompt(input: {
     text: string;
+    rawInputText?: string;
+    selectedSkill?: string | null;
     attachments?: ComposerAttachment[];
     streamingBehavior?: "steer" | "followUp";
-  }): Promise<{ ok: boolean; error?: string }>;
+  }): Promise<{ ok: boolean; queued?: boolean; error?: string }>;
+  reorderQueuedPrompt(
+    id: string,
+    direction: "up" | "down"
+  ): Promise<{ ok: boolean; view?: ActiveSessionView; error?: string }>;
+  removeQueuedPrompt(
+    id: string
+  ): Promise<{ ok: boolean; view?: ActiveSessionView; error?: string }>;
+  editQueuedPrompt(
+    id: string
+  ): Promise<{
+    ok: boolean;
+    draft?: QueuedPromptEditDraft;
+    view?: ActiveSessionView;
+    error?: string;
+  }>;
+  sendQueuedPromptNow(
+    id: string
+  ): Promise<{ ok: boolean; view?: ActiveSessionView; error?: string }>;
   editUserMessage(input: {
     entryId: string;
     text: string;

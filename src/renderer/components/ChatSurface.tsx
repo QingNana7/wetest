@@ -19,6 +19,8 @@ import type {
   ModelCatalogState,
   ProjectProfile,
   QaThinkingLevel,
+  QueuedPromptEditDraft,
+  QueuedPromptItem,
   RightDrawerTab,
   SkillItem,
   ToastNotice,
@@ -205,8 +207,13 @@ interface ChatSurfaceProps {
   onSendPrompt: (
     text: string,
     streamingBehavior?: "steer" | "followUp",
-    attachments?: ComposerAttachment[]
+    attachments?: ComposerAttachment[],
+    draftMeta?: { rawInputText: string; selectedSkill: string | null }
   ) => Promise<void>;
+  onReorderQueuedPrompt: (id: string, direction: "up" | "down") => Promise<void>;
+  onRemoveQueuedPrompt: (id: string) => Promise<void>;
+  onEditQueuedPrompt: (id: string) => Promise<QueuedPromptEditDraft | undefined>;
+  onSendQueuedNow: (item: QueuedPromptItem) => Promise<void>;
   onEditUserMessage: (entryId: string, text: string) => Promise<boolean>;
   onSwitchRevision: (targetEntryId: string) => Promise<void>;
   onDeleteUserTurn: (entryId: string) => Promise<string | undefined>;
@@ -548,6 +555,10 @@ export const ChatSurface: React.FC<ChatSurfaceProps> = ({
   onOpenModelSettings,
   onSelectModel,
   onSendPrompt,
+  onReorderQueuedPrompt,
+  onRemoveQueuedPrompt,
+  onEditQueuedPrompt,
+  onSendQueuedNow,
   onEditUserMessage,
   onSwitchRevision,
   onDeleteUserTurn,
@@ -568,10 +579,18 @@ export const ChatSurface: React.FC<ChatSurfaceProps> = ({
   const handleSendPromptWithScroll = async (
     text: string,
     streamingBehavior?: "steer" | "followUp",
-    attachments?: ComposerAttachment[]
+    attachments?: ComposerAttachment[],
+    draftMeta?: { rawInputText: string; selectedSkill: string | null }
   ) => {
+    if (streamingBehavior !== "followUp") {
+      setForceScrollSignal((n) => n + 1);
+    }
+    await onSendPrompt(text, streamingBehavior, attachments, draftMeta);
+  };
+
+  const handleSendQueuedNowWithScroll = async (item: QueuedPromptItem) => {
     setForceScrollSignal((n) => n + 1);
-    await onSendPrompt(text, streamingBehavior, attachments);
+    await onSendQueuedNow(item);
   };
 
   const handleEditUserMessageWithScroll = async (
@@ -736,6 +755,10 @@ export const ChatSurface: React.FC<ChatSurfaceProps> = ({
         onSelectModel={onSelectModel}
         onChangeThinkingLevel={onChangeThinkingLevel}
         onSendPrompt={handleSendPromptWithScroll}
+        onReorderQueuedPrompt={onReorderQueuedPrompt}
+        onRemoveQueuedPrompt={onRemoveQueuedPrompt}
+        onEditQueuedPrompt={onEditQueuedPrompt}
+        onSendQueuedNow={handleSendQueuedNowWithScroll}
         onAbort={onAbort}
         onCompact={onCompact}
         onToast={onToast}
