@@ -12,6 +12,8 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import type {
   ActiveSessionView,
+  ComposerAttachment,
+  ComposerPasteFileInput,
   ContextUsageInfo,
   CustomProviderConfig,
   DrawerAutoOpenEvent,
@@ -27,6 +29,7 @@ import type {
   SessionSummary,
   SkillItem,
   ToastNotice,
+  UiMessageAttachment,
   UiToolCard,
 } from "../shared/ipc-types.js";
 import type { ConfigStore } from "./config-store.js";
@@ -44,6 +47,13 @@ import {
   deleteUserTurnEntries,
 } from "./session-tree-ops.js";
 import type { BrowserCdpHub } from "./services/browser-cdp-hub.js";
+import {
+  type AttachmentImportOutcome,
+  importAttachmentsFromPastedBytes,
+  importAttachmentsFromPaths,
+  resolvePromptAttachments,
+  rewriteWorkspaceAliasInToolArgs,
+} from "./services/composer-attachments.js";
 import { createPlaywrightMcpExtensionFactories } from "./services/playwright-mcp-bridge.js";
 import { resolveBundledSkillsDir } from "./subprocess-env.js";
 import {
@@ -51,6 +61,7 @@ import {
   extractTextFromContent,
   formatToolArgsSummary,
   projectSessionTranscript,
+  projectUserContent,
 } from "./transcript-projector.js";
 
 interface ManagedSessionRecord {
@@ -67,7 +78,11 @@ interface ManagedSessionRecord {
   toolStartMsById: Map<string, number>;
   extensionStatuses: Map<string, string>;
   isCompacting: boolean;
-  pendingUserPrompt?: { text: string; timestamp: number };
+  pendingUserPrompt?: {
+    text: string;
+    attachments?: UiMessageAttachment[];
+    timestamp: number;
+  };
   lastError?: string;
 }
 
@@ -149,6 +164,7 @@ export class PiSessionHost {
     const suitesDir = path.join(projectWorkspaceDir, "suites");
     const reportsDir = path.join(projectWorkspaceDir, "reports");
     const evidenceDir = path.join(projectWorkspaceDir, "evidence");
+    const attachmentsDir = path.join(projectWorkspaceDir, "attachments");
     return [
       "## Pi QA Harness 工作区与边界契约",
       `- 被测项目名称：${project.name}`,
@@ -158,6 +174,7 @@ export class PiSessionHost {
       `- 测试套件可写目录（write/edit 放行）：${suitesDir}`,
       `- 测试报告可写目录（write/edit 放行）：${reportsDir}`,
       `- 宿主真实证据只读目录（禁止模型写入）：${evidenceDir}`,
+      `- 用户导入附件只读目录（消息尾注中的 qa-workspace/attachments/... 可直接传给 read 或浏览器上传工具）：${attachmentsDir}`,
       "",
       "### 核心测试准则",
       "1. **文档定预期，源码查结构**：以项目文档作为唯一预期标准（Oracle）；可只读使用 `find`/`grep`/`read`/`ls` 查看源码路由、参数、页面选择器或失败行号，严禁照抄错代码当正确预期。",
@@ -188,6 +205,7 @@ export class PiSessionHost {
     const guardrailExtension = (pi: ExtensionAPI) => {
       pi.on("tool_call", async (event) => {
         const inputObj = (event.input ?? {}) as Record<string, unknown>;
+        rewriteWorkspaceAliasInToolArgs(inputObj, sessionCwd, projectWorkspaceDir);
         const decision = evaluateToolCallGuard(event.toolName, inputObj, guardCtx);
         if (!decision.allowed) {
           return {
@@ -771,12 +789,14 @@ export class PiSessionHost {
 
     if (record.pendingUserPrompt) {
       const pendingText = cleanUserDisplayText(record.pendingUserPrompt.text);
+      const pendingAtts = record.pendingUserPrompt.attachments;
       const tail = msgs[msgs.length - 1];
       if (!tail || tail.role !== "user" || tail.text !== pendingText) {
         msgs.push({
           id: `pending-user-${record.pendingUserPrompt.timestamp}`,
           role: "user",
           text: pendingText,
+          attachments: pendingAtts,
           timestamp: new Date(record.pendingUserPrompt.timestamp).toISOString(),
         });
       }
@@ -878,38 +898,117 @@ export class PiSessionHost {
     return trimmed;
   }
 
+  importComposerFilesFromPaths(
+    filePaths: string[],
+    projectId?: string | null
+  ): AttachmentImportOutcome {
+    const ctx = this.getProjectContext(projectId ?? null);
+    return importAttachmentsFromPaths(filePaths, ctx.projectWorkspaceDir);
+  }
+
+  importComposerFilesFromBytes(
+    files: ComposerPasteFileInput[],
+    projectId?: string | null
+  ): AttachmentImportOutcome {
+    const ctx = this.getProjectContext(projectId ?? null);
+    return importAttachmentsFromPastedBytes(files, ctx.projectWorkspaceDir);
+  }
+
+  pickComposerAttachments(filePaths: string[]): ComposerAttachment[] {
+    const outcome = this.importComposerFilesFromPaths(filePaths, null);
+    for (const rej of outcome.rejected) {
+      this.callbacks.onToast({
+        id: crypto.randomUUID(),
+        level: "warning",
+        message: rej.reason,
+      });
+    }
+    return outcome.attachments;
+  }
+
+  pasteComposerAttachments(files: ComposerPasteFileInput[]): ComposerAttachment[] {
+    const outcome = this.importComposerFilesFromBytes(files, null);
+    for (const rej of outcome.rejected) {
+      this.callbacks.onToast({
+        id: crypto.randomUUID(),
+        level: "warning",
+        message: rej.reason,
+      });
+    }
+    return outcome.attachments;
+  }
+
   async sendPrompt(input: {
     text: string;
+    attachments?: Array<ComposerAttachment | UiMessageAttachment>;
     streamingBehavior?: "steer" | "followUp";
   }): Promise<{ ok: boolean; error?: string }> {
     const rec = await this.getActiveRecord();
-    const raw = input.text.trim();
-    if (!raw) return { ok: false, error: "输入内容不能为空" };
+    const raw = (input.text ?? "").trim();
+    const rawAttachments = Array.isArray(input.attachments) ? input.attachments : [];
 
-    if (raw === "/compact" || raw.startsWith("/compact ")) {
+    if (!raw && rawAttachments.length === 0) {
+      return { ok: false, error: "输入内容不能为空" };
+    }
+
+    if ((raw === "/compact" || raw.startsWith("/compact ")) && rawAttachments.length === 0) {
       const customInstr = raw.slice("/compact".length).trim() || undefined;
       return this.compactActiveSession(customInstr);
     }
 
-    const normalized = this.normalizeSlashSkillCommand(rec, raw);
-
     try {
+      const modelSupportsImage = Boolean(rec.session.model?.input?.includes("image"));
+      const resolvedAtts =
+        rawAttachments.length > 0
+          ? resolvePromptAttachments(
+              rawAttachments,
+              rec.projectWorkspaceDir,
+              modelSupportsImage
+            )
+          : { images: [], trailerLines: [], uiAttachments: [] };
+
+      const baseText = raw || "请结合所附文件/截图进行分析与测试。";
+      const normalizedBase = this.normalizeSlashSkillCommand(rec, baseText);
+
+      let finalText = normalizedBase;
+      if (resolvedAtts.trailerLines.length > 0) {
+        // Ensure a space follows `/skill:<name>` before newline so Pi SDK's `_expandSkillCommand`
+        // (`text.indexOf(" ")`) isolates the skill name accurately.
+        const sep =
+          normalizedBase.startsWith("/skill:") && !normalizedBase.includes(" ")
+            ? " \n\n"
+            : "\n\n";
+        finalText = `${normalizedBase}${sep}${resolvedAtts.trailerLines.join("\n")}`;
+      }
+
+      const inlineImages =
+        resolvedAtts.images.length > 0 ? resolvedAtts.images : undefined;
+
       if (rec.session.isStreaming) {
         const mode = input.streamingBehavior ?? "steer";
-        if (mode === "followUp") await rec.session.followUp(normalized);
-        else await rec.session.steer(normalized);
+        await rec.session.prompt(finalText, {
+          images: inlineImages,
+          streamingBehavior: mode,
+        });
         this.callbacks.onSessionViewUpdated(this.serializeSessionView(rec));
         return { ok: true };
       }
 
-      rec.pendingUserPrompt = { text: normalized, timestamp: Date.now() };
+      rec.pendingUserPrompt = {
+        text: finalText,
+        attachments:
+          resolvedAtts.uiAttachments.length > 0
+            ? resolvedAtts.uiAttachments
+            : undefined,
+        timestamp: Date.now(),
+      };
       rec.lastError = undefined;
       if (this.activeSessionFile === rec.sessionFile) {
         this.callbacks.onSessionViewUpdated(this.serializeSessionView(rec));
       }
 
       void rec.session
-        .prompt(normalized)
+        .prompt(finalText, { images: inlineImages })
         .catch((err: unknown) => {
           rec.pendingUserPrompt = undefined;
           const msg = err instanceof Error ? err.message : String(err);
@@ -948,16 +1047,33 @@ export class PiSessionHost {
   async editUserMessage(input: {
     entryId: string;
     text: string;
+    attachments?: UiMessageAttachment[];
   }): Promise<{ ok: boolean; error?: string }> {
     const rec = await this.getActiveRecord();
     const trimmed = input.text.trim();
-    if (!trimmed) return { ok: false, error: "编辑后的消息内容不能为空" };
     try {
+      const targetEntry = rec.session.sessionManager.getEntry(input.entryId);
+      const inheritedAttachments =
+        input.attachments ??
+        (targetEntry &&
+        targetEntry.type === "message" &&
+        targetEntry.message.role === "user"
+          ? projectUserContent(targetEntry.message.content, rec.projectWorkspaceDir)
+              .attachments?.filter((a) => Boolean(a.workspaceRelPath))
+          : undefined);
+
+      if (!trimmed && (!inheritedAttachments || inheritedAttachments.length === 0)) {
+        return { ok: false, error: "编辑后的消息内容不能为空" };
+      }
+
       branchBeforeUserEntry(rec.session, input.entryId);
       rec.lastError = undefined;
       this.metaCache.invalidate(rec.sessionFile);
       this.callbacks.onSessionViewUpdated(this.serializeSessionView(rec));
-      return await this.sendPrompt({ text: trimmed });
+      return await this.sendPrompt({
+        text: trimmed,
+        attachments: inheritedAttachments,
+      });
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }

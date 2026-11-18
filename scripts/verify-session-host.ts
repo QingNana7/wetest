@@ -10,6 +10,7 @@ import {
   computeUserRevisionMap,
   findLatestLeafForEntry,
 } from "../src/main/session-tree-ops.js";
+import { resolvePromptAttachments } from "../src/main/services/composer-attachments.js";
 import { buildNodeSubprocessEnv, buildTerminalSubprocessEnv } from "../src/main/subprocess-env.js";
 import { projectSessionTranscript } from "../src/main/transcript-projector.js";
 
@@ -289,8 +290,154 @@ try {
   assert.ok(mergedAbortedMsgs[1].thinkingText?.includes("先看根目录"));
   assert.ok(mergedAbortedMsgs[1].thinkingText?.includes("再读 api.md"));
 
+  // 6. Composer isolated attachment import (blocking .env / private keys) + transcript bubble restoration
+  const tmpAttachSrc = fs.mkdtempSync(path.join(os.tmpdir(), "pi-qa-attach-src-"));
+  try {
+    const tinyPngBytes = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+      "base64"
+    );
+    const pngSrcPath = path.join(tmpAttachSrc, "login-bug.png");
+    const mdSrcPath = path.join(tmpAttachSrc, "api-contract.md");
+    const envSrcPath = path.join(tmpAttachSrc, ".env");
+    const rsaSrcPath = path.join(tmpAttachSrc, "id_rsa");
+    const pemSrcPath = path.join(tmpAttachSrc, "cert.pem");
+
+    fs.writeFileSync(pngSrcPath, tinyPngBytes);
+    fs.writeFileSync(mdSrcPath, "# API Spec\nPOST /api/orders -> 201\n", "utf-8");
+    fs.writeFileSync(envSrcPath, "DB_PASSWORD=top-secret\n", "utf-8");
+    fs.writeFileSync(rsaSrcPath, "-----BEGIN OPENSSH PRIVATE KEY-----\n", "utf-8");
+    fs.writeFileSync(pemSrcPath, "-----BEGIN CERTIFICATE-----\n", "utf-8");
+
+    const importRes = host.importComposerFilesFromPaths(
+      [pngSrcPath, mdSrcPath, envSrcPath, rsaSrcPath, pemSrcPath],
+      "_unbound"
+    );
+    assert.equal(importRes.attachments.length, 2, "Only safe png + md should be imported");
+    assert.equal(importRes.rejected.length, 3, ".env, id_rsa, and cert.pem must be blocked");
+    assert.ok(
+      importRes.rejected.every((r) => r.reason.includes("敏感密钥保护拦截")),
+      "All secret files must be blocked by isBlockedSecretPath"
+    );
+
+    const unboundWsDir = path.join(tmpWs, "projects", "_unbound");
+    const unboundAttachmentsDir = path.join(unboundWsDir, "attachments");
+    const storedFiles = fs.readdirSync(unboundAttachmentsDir);
+    assert.equal(storedFiles.length, 2);
+    assert.ok(storedFiles.every((f) => !f.includes(".env") && !f.includes("id_rsa")));
+
+    const [imgAtt, mdAtt] = importRes.attachments;
+    assert.equal(imgAtt.kind, "image");
+    assert.equal(imgAtt.name, "login-bug.png");
+    assert.ok(imgAtt.previewDataUrl?.startsWith("data:image/png;base64,"));
+    assert.ok(imgAtt.workspaceRelPath.startsWith("qa-workspace/attachments/"));
+    assert.equal(mdAtt.kind, "file");
+    assert.equal(mdAtt.name, "api-contract.md");
+
+    // Verify clipboard paste import (anonymous screenshot + .env.local rejection)
+    const pasteRes = host.importComposerFilesFromBytes(
+      [
+        { mimeType: "image/png", dataBase64: tinyPngBytes.toString("base64") },
+        {
+          name: ".env.local",
+          mimeType: "text/plain",
+          dataBase64: Buffer.from("API_KEY=leak").toString("base64"),
+        },
+      ],
+      "_unbound"
+    );
+    assert.equal(pasteRes.attachments.length, 1);
+    assert.equal(pasteRes.attachments[0].kind, "image");
+    assert.equal(pasteRes.rejected.length, 1);
+    assert.ok(pasteRes.rejected[0].reason.includes("敏感密钥保护拦截"));
+
+    // Verify traversal outside `attachments/` is blocked on prompt resolution
+    assert.throws(
+      () =>
+        resolvePromptAttachments(
+          [
+            {
+              ...mdAtt,
+              workspaceRelPath: "qa-workspace/../projects.json",
+            },
+          ],
+          unboundWsDir,
+          true
+        ),
+      /安全拦截/
+    );
+
+    // Vision vs text-only modality resolution
+    const visionResolved = resolvePromptAttachments([imgAtt, mdAtt], unboundWsDir, true);
+    assert.equal(visionResolved.images.length, 1);
+    assert.equal(visionResolved.trailerLines.length, 2);
+    const textOnlyResolved = resolvePromptAttachments([imgAtt, mdAtt], unboundWsDir, false);
+    assert.equal(textOnlyResolved.images.length, 0);
+    assert.equal(textOnlyResolved.trailerLines.length, 2);
+
+    // Transcript projection: restore image thumbnail + file pill and strip trailing markers cleanly
+    const attachSm = SessionManager.inMemory(unboundWsDir);
+    attachSm.appendMessage({
+      role: "user",
+      content: [
+        {
+          type: "text",
+          text: [
+            `<skill name="e2e-testing" location="/mock/SKILL.md">\n# E2E\n</skill>`,
+            "",
+            "请排查登录按钮点击无响应问题",
+            "",
+            ...visionResolved.trailerLines,
+            "[Image: original 2560x1440 resized to 1280x720]",
+          ].join("\n"),
+        },
+        ...visionResolved.images,
+      ],
+      timestamp: Date.now(),
+    } as never);
+    // Second turn: text-only model fallback (no inline ImageContent block, restored from attachments/ disk)
+    attachSm.appendMessage({
+      role: "user",
+      content: [
+        {
+          type: "text",
+          text: `请结合所附文件/截图进行分析与测试。\n\n${textOnlyResolved.trailerLines.join("\n")}`,
+        },
+      ],
+      timestamp: Date.now() + 10,
+    } as never);
+
+    const projectedAttachMsgs = projectSessionTranscript(
+      attachSm,
+      [],
+      unboundWsDir,
+      path.join(unboundWsDir, "reports"),
+      false,
+      unboundWsDir
+    );
+    assert.equal(projectedAttachMsgs.length, 2);
+    assert.equal(projectedAttachMsgs[0].text, "/e2e-testing 请排查登录按钮点击无响应问题");
+    assert.equal(projectedAttachMsgs[0].attachments?.length, 2);
+    assert.equal(projectedAttachMsgs[0].attachments?.[0].kind, "image");
+    assert.equal(projectedAttachMsgs[0].attachments?.[0].name, "login-bug.png");
+    assert.ok(
+      projectedAttachMsgs[0].attachments?.[0].previewDataUrl?.startsWith("data:image/png;base64,")
+    );
+    assert.equal(projectedAttachMsgs[0].attachments?.[1].kind, "file");
+    assert.equal(projectedAttachMsgs[0].attachments?.[1].name, "api-contract.md");
+
+    // Verify disk fallback also restores previewDataUrl for non-vision model user turns
+    assert.equal(projectedAttachMsgs[1].text, "请结合所附文件/截图进行分析与测试。");
+    assert.equal(projectedAttachMsgs[1].attachments?.length, 2);
+    assert.ok(
+      projectedAttachMsgs[1].attachments?.[0].previewDataUrl?.startsWith("data:image/png;base64,")
+    );
+  } finally {
+    fs.rmSync(tmpAttachSrc, { recursive: true, force: true });
+  }
+
   console.log(
-    `✅ verify-session-host: MetaCache + Delete + TreeRevisions(<1/2>) + ToolAbortRecovery + CrossStepMerge + Skills=[${skillNames.join(", ")}] + Models=${catalog.models.length} PASSED.`
+    `✅ verify-session-host: MetaCache + Delete + TreeRevisions(<1/2>) + ToolAbortRecovery + CrossStepMerge + AttachmentsIsolation + Skills=[${skillNames.join(", ")}] + Models=${catalog.models.length} PASSED.`
   );
 
   await host.disposeAll();

@@ -3,7 +3,11 @@ import type {
   SessionEntry,
   SessionManager,
 } from "@earendil-works/pi-coding-agent";
-import { cleanUserDisplayText, extractTextFromContent } from "./transcript-projector.js";
+import {
+  cleanUserDisplayText,
+  extractImagesFromContent,
+  extractTextFromContent,
+} from "./transcript-projector.js";
 
 export interface UserRevisionInfo {
   activeRevision: number;
@@ -103,7 +107,8 @@ export function computeUserRevisionMap(
   for (const entry of allEntries) {
     if (entry.type !== "message" || entry.message.role !== "user") continue;
     const rawText = extractTextFromContent(entry.message.content);
-    if (!rawText.trim()) continue;
+    const hasImg = extractImagesFromContent(entry.message.content).length > 0;
+    if (!rawText.trim() && !hasImg) continue;
 
     // Skip user entries that were deleted (`context_edit` -> null) on their branch leaf
     const branchLeafId = findLeaf(entry.id);

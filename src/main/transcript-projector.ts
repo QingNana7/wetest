@@ -1,7 +1,13 @@
 import path from "node:path";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { parseSkillBlock, type SessionManager } from "@earendil-works/pi-coding-agent";
-import type { UiChatMessage, UiToolCard, UiWorkStep } from "../shared/ipc-types.js";
+import type {
+  UiChatMessage,
+  UiMessageAttachment,
+  UiToolCard,
+  UiWorkStep,
+} from "../shared/ipc-types.js";
+import { extractAttachmentsAndCleanText } from "./services/composer-attachments.js";
 import { computeUserRevisionMap, type UserRevisionInfo } from "./session-tree-ops.js";
 
 export function compactDisplayPath(
@@ -104,7 +110,30 @@ export function extractTextFromContent(content: unknown): string {
     .join("\n");
 }
 
-export function cleanUserDisplayText(rawText: string): string {
+export function extractImagesFromContent(
+  content: unknown
+): Array<{ mimeType: string; data: string }> {
+  if (!Array.isArray(content)) return [];
+  const images: Array<{ mimeType: string; data: string }> = [];
+  for (const part of content) {
+    if (part && typeof part === "object" && "type" in part) {
+      const typed = part as { type: string; mimeType?: string; data?: string };
+      if (
+        typed.type === "image" &&
+        typeof typed.data === "string" &&
+        typed.data.length > 0
+      ) {
+        images.push({
+          mimeType: typeof typed.mimeType === "string" ? typed.mimeType : "image/png",
+          data: typed.data,
+        });
+      }
+    }
+  }
+  return images;
+}
+
+function normalizeSkillDisplayPrefix(rawText: string): string {
   const skillParsed = parseSkillBlock(rawText);
   if (skillParsed) {
     const suffix = skillParsed.userMessage ? ` ${skillParsed.userMessage}` : "";
@@ -114,6 +143,29 @@ export function cleanUserDisplayText(rawText: string): string {
     return `/${rawText.slice("/skill:".length)}`;
   }
   return rawText;
+}
+
+export function cleanUserDisplayText(rawText: string): string {
+  const normalized = normalizeSkillDisplayPrefix(rawText);
+  return extractAttachmentsAndCleanText(normalized, []).cleanText;
+}
+
+export function projectUserContent(
+  content: unknown,
+  projectWorkspaceDir?: string
+): { cleanText: string; attachments?: UiMessageAttachment[] } {
+  const rawText = extractTextFromContent(content);
+  const rawImages = extractImagesFromContent(content);
+  const normalized = normalizeSkillDisplayPrefix(rawText);
+  const { cleanText, attachments } = extractAttachmentsAndCleanText(
+    normalized,
+    rawImages,
+    projectWorkspaceDir
+  );
+  return {
+    cleanText,
+    attachments: attachments.length > 0 ? attachments : undefined,
+  };
 }
 
 interface MessageWithEntryMeta {
@@ -262,9 +314,11 @@ export function projectSessionTranscript(
 
   items.forEach(({ msg, entryId, entryTimestamp }, idx) => {
     if (msg.role === "user") {
-      const rawText = extractTextFromContent((msg as { content: unknown }).content);
-      if (!rawText.trim()) return;
-      const cleanText = cleanUserDisplayText(rawText);
+      const { cleanText, attachments } = projectUserContent(
+        (msg as { content: unknown }).content,
+        projectWorkspaceDir
+      );
+      if (!cleanText.trim() && (!attachments || attachments.length === 0)) return;
       const rev = entryId ? revisionMap.get(entryId) : undefined;
       currentOwnerUserEntryId = entryId;
       currentOwnerUserText = cleanText;
@@ -281,6 +335,7 @@ export function projectSessionTranscript(
         entryId,
         role: "user",
         text: cleanText,
+        attachments,
         timestamp: isoTs,
         activeRevision: rev?.activeRevision,
         revisionCount: rev?.revisionCount,

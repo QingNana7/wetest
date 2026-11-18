@@ -174,17 +174,33 @@ export class ConfigStore {
     suitesDir: string;
     reportsDir: string;
     evidenceDir: string;
+    attachmentsDir: string;
   } {
     const projectWorkspaceDir = path.join(this.qaWorkspaceRoot, "projects", slug);
     const sessionsDir = path.join(projectWorkspaceDir, "sessions");
     const suitesDir = path.join(projectWorkspaceDir, "suites");
     const reportsDir = path.join(projectWorkspaceDir, "reports");
     const evidenceDir = path.join(projectWorkspaceDir, "evidence");
+    const attachmentsDir = path.join(projectWorkspaceDir, "attachments");
 
-    for (const d of [projectWorkspaceDir, sessionsDir, suitesDir, reportsDir, evidenceDir]) {
+    for (const d of [
+      projectWorkspaceDir,
+      sessionsDir,
+      suitesDir,
+      reportsDir,
+      evidenceDir,
+      attachmentsDir,
+    ]) {
       fs.mkdirSync(d, { recursive: true });
     }
-    return { projectWorkspaceDir, sessionsDir, suitesDir, reportsDir, evidenceDir };
+    return {
+      projectWorkspaceDir,
+      sessionsDir,
+      suitesDir,
+      reportsDir,
+      evidenceDir,
+      attachmentsDir,
+    };
   }
 
   loadProjectsRegistry(): ProjectsRegistryFile {

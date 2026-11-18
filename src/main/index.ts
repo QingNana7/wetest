@@ -6,14 +6,21 @@ import type {
   BrowserKeyInput,
   BrowserMouseInput,
   BrowserViewportMode,
+  ComposerAttachment,
+  ComposerPasteFileInput,
   CustomProviderConfig,
   ExtensionDialogResponse,
   ProviderDiscoverRequest,
   QaThinkingLevel,
+  UiMessageAttachment,
 } from "../shared/ipc-types.js";
 import { ConfigStore } from "./config-store.js";
 import { PiSessionHost } from "./pi-session-host.js";
 import { BrowserCdpHub } from "./services/browser-cdp-hub.js";
+import {
+  DIALOG_FILE_EXTENSIONS,
+  DIALOG_IMAGE_EXTENSIONS,
+} from "./services/composer-attachments.js";
 import { TerminalShellHub } from "./services/terminal-shell-hub.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -246,16 +253,51 @@ function registerIpcHandlers(): void {
     return sessionHost.ensureActiveSessionView(null);
   });
 
+  ipcMain.handle("composer:pick-files", async () => {
+    if (!mainWindow) return [];
+    const res = await dialog.showOpenDialog(mainWindow, {
+      title: "添加截图或测试参考文件（自动拷贝至项目隔离工作区）",
+      properties: ["openFile", "multiSelections"],
+      filters: [
+        {
+          name: "图片与测试参考文件",
+          extensions: [...DIALOG_IMAGE_EXTENSIONS, ...DIALOG_FILE_EXTENSIONS],
+        },
+        { name: "常见图片 (PNG / JPG / WebP / GIF)", extensions: DIALOG_IMAGE_EXTENSIONS },
+        { name: "测试参考文档与数据", extensions: DIALOG_FILE_EXTENSIONS },
+      ],
+    });
+    if (res.canceled || res.filePaths.length === 0) return [];
+    return sessionHost.pickComposerAttachments(res.filePaths);
+  });
+
+  ipcMain.handle(
+    "composer:paste-files",
+    async (_ev, files: ComposerPasteFileInput[]) => {
+      return sessionHost.pasteComposerAttachments(files);
+    }
+  );
+
   ipcMain.handle(
     "chat:send",
-    async (_ev, input: { text: string; streamingBehavior?: "steer" | "followUp" }) => {
+    async (
+      _ev,
+      input: {
+        text: string;
+        attachments?: ComposerAttachment[];
+        streamingBehavior?: "steer" | "followUp";
+      }
+    ) => {
       return sessionHost.sendPrompt(input);
     }
   );
 
   ipcMain.handle(
     "chat:edit-message",
-    async (_ev, input: { entryId: string; text: string }) => {
+    async (
+      _ev,
+      input: { entryId: string; text: string; attachments?: UiMessageAttachment[] }
+    ) => {
       return sessionHost.editUserMessage(input);
     }
   );

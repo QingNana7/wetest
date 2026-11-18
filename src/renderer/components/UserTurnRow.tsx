@@ -4,6 +4,8 @@ import {
   ChevronLeft,
   ChevronRight,
   Copy,
+  FileText,
+  Image as ImageIcon,
   Pencil,
   Send,
   Trash2,
@@ -43,7 +45,14 @@ export const UserTurnRow: React.FC<UserTurnRowProps> = ({
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(message.text);
   const [submitting, setSubmitting] = useState(false);
+  const [lightboxImage, setLightboxImage] = useState<{
+    name: string;
+    dataUrl: string;
+  } | null>(null);
   const editTextareaRef = useRef<HTMLTextAreaElement>(null);
+
+  const attachments = message.attachments ?? [];
+  const hasAttachments = attachments.length > 0;
 
   useEffect(() => {
     if (!editing) {
@@ -58,6 +67,18 @@ export const UserTurnRow: React.FC<UserTurnRowProps> = ({
       el.setSelectionRange(el.value.length, el.value.length);
     }
   }, [editing]);
+
+  useEffect(() => {
+    if (!lightboxImage) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setLightboxImage(null);
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [lightboxImage]);
 
   const revisionCount = message.revisionCount ?? 1;
   const activeRevision = message.activeRevision ?? 1;
@@ -76,7 +97,14 @@ export const UserTurnRow: React.FC<UserTurnRowProps> = ({
   };
 
   const handleSaveEdit = async () => {
-    if (!message.entryId || !draft.trim() || submitting || isStreaming) return;
+    if (
+      !message.entryId ||
+      (!draft.trim() && !hasAttachments) ||
+      submitting ||
+      isStreaming
+    ) {
+      return;
+    }
     setSubmitting(true);
     const ok = await onEditMessage(message.entryId, draft.trim());
     setSubmitting(false);
@@ -89,10 +117,11 @@ export const UserTurnRow: React.FC<UserTurnRowProps> = ({
   const renderBubbleContent = () => {
     const match = message.text.match(/^\/([a-zA-Z0-9_-]+)(\s+[\s\S]*)?$/);
     if (match && skills.some((s) => s.name === match[1])) {
+      const trailing = match[2] ? match[2].replace(/^\s/, "") : "";
       return (
         <>
           <code className="chat-command-chip">/{match[1]}</code>
-          {match[2] ? match[2].replace(/^\s/, "") : ""}
+          {trailing}
         </>
       );
     }
@@ -138,7 +167,7 @@ export const UserTurnRow: React.FC<UserTurnRowProps> = ({
               <button
                 type="button"
                 className="btn-primary"
-                disabled={!draft.trim() || submitting || isStreaming}
+                disabled={(!draft.trim() && !hasAttachments) || submitting || isStreaming}
                 onClick={() => void handleSaveEdit()}
               >
                 <Send size={12} /> 保存并重发
@@ -152,7 +181,51 @@ export const UserTurnRow: React.FC<UserTurnRowProps> = ({
 
   return (
     <div className="user-turn-row">
-      <div className="user-turn-bubble">{renderBubbleContent()}</div>
+      <div className="user-turn-bubble">
+        {hasAttachments && (
+          <div className="user-attachments-grid">
+            {attachments.map((att, idx) =>
+              att.kind === "image" && att.previewDataUrl ? (
+                <button
+                  key={`${att.workspaceRelPath || att.name}-${idx}`}
+                  type="button"
+                  className="user-attachment-thumb-btn"
+                  title={`点击放大查看：${att.name}`}
+                  onClick={() =>
+                    setLightboxImage({
+                      name: att.name,
+                      dataUrl: att.previewDataUrl!,
+                    })
+                  }
+                >
+                  <img
+                    src={att.previewDataUrl}
+                    alt={att.name}
+                    className="user-attachment-thumb-img"
+                  />
+                </button>
+              ) : (
+                <span
+                  key={`${att.workspaceRelPath || att.name}-${idx}`}
+                  className="user-attachment-file-pill"
+                  title={att.workspaceRelPath || att.name}
+                >
+                  {att.kind === "image" ? (
+                    <ImageIcon size={13} className="user-attachment-file-icon" />
+                  ) : (
+                    <FileText size={13} className="user-attachment-file-icon" />
+                  )}
+                  <span className="user-attachment-file-name">{att.name}</span>
+                </span>
+              )
+            )}
+          </div>
+        )}
+
+        {message.text.trim().length > 0 && (
+          <div className="user-turn-text">{renderBubbleContent()}</div>
+        )}
+      </div>
 
       <div
         className={`user-turn-footer ${
@@ -238,6 +311,33 @@ export const UserTurnRow: React.FC<UserTurnRowProps> = ({
           <Trash2 size={13} />
         </button>
       </div>
+
+      {lightboxImage && (
+        <div
+          className="attachment-lightbox-backdrop"
+          onClick={() => setLightboxImage(null)}
+        >
+          <div
+            className="attachment-lightbox-panel"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              className="attachment-lightbox-close"
+              aria-label="关闭原图预览"
+              onClick={() => setLightboxImage(null)}
+            >
+              <X size={16} />
+            </button>
+            <img
+              src={lightboxImage.dataUrl}
+              alt={lightboxImage.name}
+              className="attachment-lightbox-img"
+            />
+            <div className="attachment-lightbox-caption">{lightboxImage.name}</div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

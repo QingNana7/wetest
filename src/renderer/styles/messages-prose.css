@@ -81,6 +81,135 @@
   white-space: pre-wrap;
   word-break: break-word;
   line-height: 1.56;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.user-attachments-grid {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.user-attachment-thumb-btn {
+  padding: 0;
+  border: 1px solid var(--ds-border-default);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: var(--ds-bg-surface);
+  max-width: 196px;
+  max-height: 140px;
+  display: block;
+  cursor: zoom-in;
+  transition: border-color var(--motion-duration-fast) ease;
+}
+.user-attachment-thumb-btn:hover {
+  border-color: var(--ds-accent-border);
+}
+
+.user-attachment-thumb-img {
+  display: block;
+  max-width: 196px;
+  max-height: 140px;
+  width: auto;
+  height: auto;
+  object-fit: cover;
+}
+
+.user-attachment-file-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 260px;
+  padding: 4px 9px;
+  border-radius: var(--radius-sm);
+  background: var(--ds-bg-surface);
+  border: 1px solid var(--ds-border-default);
+  color: var(--ds-text-primary);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.user-attachment-file-icon {
+  color: var(--ds-accent);
+  flex-shrink: 0;
+}
+
+.user-attachment-file-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.user-turn-text {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* 原图点击放大预览浮层（输入舱与用户消息气泡共用） */
+.attachment-lightbox-backdrop {
+  position: fixed;
+  inset: 0;
+  background: var(--ds-bg-overlay);
+  z-index: 120;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 28px;
+}
+
+.attachment-lightbox-panel {
+  position: relative;
+  max-width: min(92vw, 1120px);
+  max-height: 88vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.attachment-lightbox-close {
+  position: absolute;
+  top: -12px;
+  right: -12px;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--ds-border-strong);
+  background: var(--ds-bg-elevated);
+  color: var(--ds-text-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: var(--ds-shadow-md);
+}
+.attachment-lightbox-close:hover {
+  background: var(--ds-bg-hover);
+}
+
+.attachment-lightbox-img {
+  max-width: min(90vw, 1080px);
+  max-height: 80vh;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--ds-border-default);
+  background: var(--ds-bg-elevated);
+  box-shadow: var(--ds-shadow-lg);
+}
+
+.attachment-lightbox-caption {
+  padding: 4px 12px;
+  border-radius: var(--radius-pill);
+  background: var(--ds-bg-elevated);
+  border: 1px solid var(--ds-border-subtle);
+  color: var(--ds-text-secondary);
+  font-size: 12px;
 }
 
 .chat-command-chip {

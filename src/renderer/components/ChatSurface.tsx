@@ -15,11 +15,13 @@ import {
 } from "lucide-react";
 import type {
   ActiveSessionView,
+  ComposerAttachment,
   ModelCatalogState,
   ProjectProfile,
   QaThinkingLevel,
   RightDrawerTab,
   SkillItem,
+  ToastNotice,
   UiChatMessage,
   UiToolCard,
   UiWorkStep,
@@ -200,13 +202,18 @@ interface ChatSurfaceProps {
     modelId: string,
     thinkingLevel: QaThinkingLevel
   ) => Promise<void>;
-  onSendPrompt: (text: string, streamingBehavior?: "steer" | "followUp") => Promise<void>;
+  onSendPrompt: (
+    text: string,
+    streamingBehavior?: "steer" | "followUp",
+    attachments?: ComposerAttachment[]
+  ) => Promise<void>;
   onEditUserMessage: (entryId: string, text: string) => Promise<boolean>;
   onSwitchRevision: (targetEntryId: string) => Promise<void>;
   onDeleteUserTurn: (entryId: string) => Promise<string | undefined>;
   onAbort: () => Promise<void>;
   onCompact: () => Promise<void>;
   onChangeThinkingLevel: (level: QaThinkingLevel) => Promise<void>;
+  onToast?: (message: string, level?: ToastNotice["level"]) => void;
 }
 
 const SingleSessionPane: React.FC<{
@@ -547,6 +554,7 @@ export const ChatSurface: React.FC<ChatSurfaceProps> = ({
   onAbort,
   onCompact,
   onChangeThinkingLevel,
+  onToast,
 }) => {
   const [input, setInput] = useState("");
   const [forceScrollSignal, setForceScrollSignal] = useState(0);
@@ -559,10 +567,11 @@ export const ChatSurface: React.FC<ChatSurfaceProps> = ({
 
   const handleSendPromptWithScroll = async (
     text: string,
-    streamingBehavior?: "steer" | "followUp"
+    streamingBehavior?: "steer" | "followUp",
+    attachments?: ComposerAttachment[]
   ) => {
     setForceScrollSignal((n) => n + 1);
-    await onSendPrompt(text, streamingBehavior);
+    await onSendPrompt(text, streamingBehavior, attachments);
   };
 
   const handleEditUserMessageWithScroll = async (
@@ -729,6 +738,7 @@ export const ChatSurface: React.FC<ChatSurfaceProps> = ({
         onSendPrompt={handleSendPromptWithScroll}
         onAbort={onAbort}
         onCompact={onCompact}
+        onToast={onToast}
       />
     </main>
   );

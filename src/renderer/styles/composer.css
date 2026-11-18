@@ -20,6 +20,10 @@
 .composer-capsule:focus-within {
   border-color: var(--ds-border-strong);
 }
+.composer-capsule.drag-over {
+  border-color: var(--ds-accent);
+  background: color-mix(in oklab, var(--ds-accent) 6%, var(--ds-bg-composer));
+}
 
 .queued-pills-bar {
   display: flex;
@@ -28,6 +32,151 @@
   margin-bottom: 7px;
   padding-bottom: 6px;
   border-bottom: 1px solid var(--ds-border-subtle);
+}
+
+.composer-attachments-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--ds-border-subtle);
+}
+
+.composer-skill-chip {
+  height: 28px;
+  padding: 0 5px 0 9px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--ds-accent-border);
+  background: var(--ds-accent-soft);
+  color: var(--ds-accent);
+  font-size: 12px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.composer-skill-chip-label {
+  font-family: var(--font-mono);
+}
+
+.composer-chip-remove-btn {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: inherit;
+  opacity: 0.72;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.composer-chip-remove-btn:hover {
+  opacity: 1;
+  background: var(--ds-bg-hover);
+}
+
+.composer-image-thumb-item {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--ds-border-default);
+  background: var(--ds-bg-surface);
+  flex-shrink: 0;
+}
+
+.composer-image-thumb-preview-btn {
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: none;
+  border-radius: inherit;
+  overflow: hidden;
+  background: transparent;
+  display: block;
+  cursor: zoom-in;
+}
+
+.composer-image-thumb-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.composer-image-thumb-fallback {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ds-text-muted);
+}
+
+.composer-thumb-remove-btn {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  width: 17px;
+  height: 17px;
+  padding: 0;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--ds-border-strong);
+  background: var(--ds-bg-elevated);
+  color: var(--ds-text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: var(--ds-shadow-sm);
+  opacity: 0.88;
+  transition: opacity var(--motion-duration-fast) ease, background var(--motion-duration-fast) ease;
+}
+.composer-thumb-remove-btn:hover {
+  opacity: 1;
+  background: var(--ds-status-fail);
+  border-color: var(--ds-status-fail);
+  color: var(--ds-text-inverse);
+}
+
+.composer-file-chip-item {
+  height: 30px;
+  max-width: 248px;
+  padding: 0 5px 0 9px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--ds-border-default);
+  background: var(--ds-bg-surface);
+  color: var(--ds-text-primary);
+  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.composer-file-chip-icon {
+  color: var(--ds-accent);
+  flex-shrink: 0;
+}
+
+.composer-file-chip-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.composer-file-chip-size {
+  font-size: 10.8px;
+  color: var(--ds-text-faint);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .composer-textarea {
@@ -62,8 +211,34 @@
   gap: 6px;
 }
 
+.composer-add-btn {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--ds-border-subtle);
+  background: var(--ds-bg-surface);
+  color: var(--ds-text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background var(--motion-duration-fast) ease, color var(--motion-duration-fast) ease,
+    border-color var(--motion-duration-fast) ease;
+}
+.composer-add-btn:hover:not(:disabled) {
+  background: var(--ds-bg-hover);
+  border-color: var(--ds-border-default);
+  color: var(--ds-text-primary);
+}
+.composer-add-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
 .composer-pill-btn {
-  height: 26px;
+  height: 28px;
   padding: 0 9px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--ds-border-subtle);
@@ -75,9 +250,25 @@
   gap: 5px;
   cursor: pointer;
 }
-.composer-pill-btn:hover {
+.composer-pill-btn:hover:not(:disabled) {
   background: var(--ds-bg-hover);
   color: var(--ds-text-primary);
+}
+.composer-pill-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.composer-skills-trigger.active {
+  border-color: var(--ds-accent-border);
+  background: var(--ds-accent-soft);
+  color: var(--ds-text-primary);
+}
+
+.composer-skills-slash {
+  font-family: var(--font-mono);
+  font-weight: 700;
+  color: var(--ds-accent);
 }
 
 .stop-run-btn {
@@ -156,6 +347,24 @@
   background: var(--ds-accent-soft);
 }
 
+.slash-menu-option-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.slash-menu-option-cmd {
+  font-family: var(--font-mono);
+  font-weight: 600;
+  color: var(--ds-accent);
+}
+
+.slash-menu-option-desc {
+  font-size: 11.8px;
+  color: var(--ds-text-secondary);
+}
+
 /* ContextUsageBadge — SVG 环形进度与悬浮账单检查器 */
 .context-usage-wrap {
   position: relative;
@@ -164,7 +373,7 @@
 }
 
 .context-ring-trigger {
-  height: 26px;
+  height: 28px;
   padding: 0 8px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--ds-border-subtle);
@@ -235,7 +444,8 @@
 
 .composer-model-popover {
   position: absolute;
-  left: 0;
+  right: 0;
+  left: auto;
   bottom: calc(100% + 10px);
   width: 336px;
   max-height: 410px;

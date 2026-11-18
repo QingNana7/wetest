@@ -41,6 +41,8 @@ const api: QaDesktopApi = {
     ipcRenderer.invoke("sessions:delete", projectId, sessionFile),
   getActiveSessionView: () => ipcRenderer.invoke("sessions:active-view"),
 
+  pickComposerFiles: () => ipcRenderer.invoke("composer:pick-files"),
+  pasteComposerFiles: (files) => ipcRenderer.invoke("composer:paste-files", files),
   sendPrompt: (input) => ipcRenderer.invoke("chat:send", input),
   editUserMessage: (input) => ipcRenderer.invoke("chat:edit-message", input),
   switchMessageRevision: (input) => ipcRenderer.invoke("chat:switch-revision", input),

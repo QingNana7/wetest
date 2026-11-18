@@ -112,6 +112,30 @@ export type UiWorkStep =
   | { id: string; kind: "commentary"; text: string; timestamp?: string }
   | { id: string; kind: "tool"; card: UiToolCard };
 
+export interface ComposerAttachment {
+  id: string;
+  name: string;
+  kind: "image" | "file";
+  mimeType: string;
+  sizeBytes: number;
+  workspaceRelPath: string;
+  previewDataUrl?: string;
+}
+
+export interface ComposerPasteFileInput {
+  name?: string;
+  mimeType?: string;
+  dataBase64: string;
+}
+
+export interface UiMessageAttachment {
+  name: string;
+  kind: "image" | "file";
+  mimeType: string;
+  workspaceRelPath: string;
+  previewDataUrl?: string;
+}
+
 export interface UiChatMessage {
   id: string;
   /** Underlying SessionManager entry id when backed by a persisted entry */
@@ -122,6 +146,7 @@ export interface UiChatMessage {
   ownerUserText?: string;
   role: "user" | "assistant" | "system";
   text: string;
+  attachments?: UiMessageAttachment[];
   thinkingText?: string;
   toolCards?: UiToolCard[];
   /** Unified chronological work process timeline (thinking + intermediate commentary + tools) */
@@ -410,13 +435,17 @@ export interface QaDesktopApi {
   getActiveSessionView(): Promise<ActiveSessionView | null>;
 
   // Conversation & Streaming Controls
+  pickComposerFiles(): Promise<ComposerAttachment[]>;
+  pasteComposerFiles(files: ComposerPasteFileInput[]): Promise<ComposerAttachment[]>;
   sendPrompt(input: {
     text: string;
+    attachments?: ComposerAttachment[];
     streamingBehavior?: "steer" | "followUp";
   }): Promise<{ ok: boolean; error?: string }>;
   editUserMessage(input: {
     entryId: string;
     text: string;
+    attachments?: UiMessageAttachment[];
   }): Promise<{ ok: boolean; error?: string }>;
   switchMessageRevision(input: {
     targetEntryId: string;

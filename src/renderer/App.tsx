@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   ActiveSessionView,
+  ComposerAttachment,
   ExtensionDialogRequest,
   ModelCatalogState,
   ProjectProfile,
@@ -339,23 +340,36 @@ export const App: React.FC = () => {
             const next = await window.qaDesktop.selectModel(provider, modelId, level);
             setCatalog(next);
           }}
-          onSendPrompt={async (text, streamingBehavior) => {
+          onSendPrompt={async (text, streamingBehavior, attachments) => {
             const trimmed = text.trim();
-            const isCompactCmd = trimmed === "/compact" || trimmed.startsWith("/compact ");
+            const hasAttachments = Boolean(attachments && attachments.length > 0);
+            const isCompactCmd =
+              !hasAttachments && (trimmed === "/compact" || trimmed.startsWith("/compact "));
 
             // 0ms optimistic user bubble insertion for idle follow-up / new prompts
             if (
-              trimmed &&
+              (trimmed || hasAttachments) &&
               !isCompactCmd &&
               !streamingBehavior &&
               sessionView &&
               !sessionView.isStreaming
             ) {
-              const displayUserText = normalizeOptimisticText(trimmed);
+              const displayUserText = trimmed
+                ? normalizeOptimisticText(trimmed)
+                : "请结合所附文件/截图进行分析与测试。";
               const optimisticMsg: UiChatMessage = {
                 id: `optimistic-user-${Date.now()}`,
                 role: "user",
                 text: displayUserText,
+                attachments: hasAttachments
+                  ? attachments!.map((a) => ({
+                      name: a.name,
+                      kind: a.kind,
+                      mimeType: a.mimeType,
+                      workspaceRelPath: a.workspaceRelPath,
+                      previewDataUrl: a.previewDataUrl,
+                    }))
+                  : undefined,
                 timestamp: new Date().toISOString(),
               };
               optimisticPromptRef.current = {
@@ -379,7 +393,11 @@ export const App: React.FC = () => {
               );
             }
 
-            const res = await window.qaDesktop.sendPrompt({ text, streamingBehavior });
+            const res = await window.qaDesktop.sendPrompt({
+              text,
+              attachments,
+              streamingBehavior,
+            });
             if (!res.ok) {
               optimisticPromptRef.current = null;
               const fresh = await window.qaDesktop.getActiveSessionView();
@@ -437,6 +455,7 @@ export const App: React.FC = () => {
               setCatalog(updated);
             }
           }}
+          onToast={(msg, level) => pushToast(msg, level ?? "info")}
         />
       }
       rightDrawer={
