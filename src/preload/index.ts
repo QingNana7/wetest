@@ -52,6 +52,10 @@ const api: QaDesktopApi = {
   saveProviderApiKey: (providerId, apiKey) =>
     ipcRenderer.invoke("models:save-key", providerId, apiKey),
   saveCustomProvider: (config) => ipcRenderer.invoke("models:save-custom", config),
+  deleteCustomProvider: (providerId) =>
+    ipcRenderer.invoke("models:deleteCustomProvider", providerId),
+  discoverProviderModels: (req) => ipcRenderer.invoke("models:discover", req),
+  testProviderConnection: (req) => ipcRenderer.invoke("models:testConnection", req),
   selectModel: (provider, modelId, thinkingLevel) =>
     ipcRenderer.invoke("models:select", provider, modelId, thinkingLevel),
   saveSkillEcosystemSettings: (input) => ipcRenderer.invoke("ecosystem:save", input),

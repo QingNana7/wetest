@@ -8,6 +8,7 @@ import type {
   BrowserViewportMode,
   CustomProviderConfig,
   ExtensionDialogResponse,
+  ProviderDiscoverRequest,
   QaThinkingLevel,
 } from "../shared/ipc-types.js";
 import { ConfigStore } from "./config-store.js";
@@ -289,6 +290,21 @@ function registerIpcHandlers(): void {
   ipcMain.handle("models:save-custom", async (_ev, config: CustomProviderConfig) => {
     return sessionHost.saveCustomProvider(config);
   });
+
+  ipcMain.handle("models:deleteCustomProvider", async (_ev, providerId: string) => {
+    return sessionHost.deleteCustomProvider(providerId);
+  });
+
+  ipcMain.handle("models:discover", async (_ev, req: ProviderDiscoverRequest) => {
+    return sessionHost.discoverProviderModels(req);
+  });
+
+  ipcMain.handle(
+    "models:testConnection",
+    async (_ev, req: ProviderDiscoverRequest & { modelId?: string }) => {
+      return sessionHost.testProviderConnection(req);
+    }
+  );
 
   ipcMain.handle(
     "models:select",

@@ -1,7 +1,7 @@
 import path from "node:path";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { parseSkillBlock, type SessionManager } from "@earendil-works/pi-coding-agent";
-import type { UiChatMessage, UiToolCard } from "../shared/ipc-types.js";
+import type { UiChatMessage, UiToolCard, UiWorkStep } from "../shared/ipc-types.js";
 import { computeUserRevisionMap, type UserRevisionInfo } from "./session-tree-ops.js";
 
 export function compactDisplayPath(
@@ -130,6 +130,25 @@ function messageSignature(m: AgentMessage): string {
   return `${role}|${ts}|${tcId}|${txt}`;
 }
 
+function isMeaningfulAssistantMessage(m: AgentMessage): boolean {
+  if (m.role !== "assistant") return false;
+  const aMsg = m as {
+    content?: Array<{ type: string; text?: string; thinking?: string }>;
+    stopReason?: string;
+    errorMessage?: string;
+  };
+  if (aMsg.errorMessage || aMsg.stopReason === "aborted" || aMsg.stopReason === "error") {
+    return true;
+  }
+  const arr = Array.isArray(aMsg.content) ? aMsg.content : [];
+  for (const b of arr) {
+    if (b.type === "toolCall") return true;
+    if (b.type === "text" && b.text?.trim()) return true;
+    if (b.type === "thinking" && b.thinking?.trim()) return true;
+  }
+  return false;
+}
+
 export function projectSessionTranscript(
   sessionManager: SessionManager,
   liveMessages: AgentMessage[],
@@ -209,7 +228,7 @@ export function projectSessionTranscript(
     }
   }
 
-  // Precompute whether each assistant item is the final assistant step of its user turn,
+  // Precompute whether each meaningful assistant item is the final assistant step of its user turn,
   // and whether it belongs to the final user turn of the transcript.
   const isLastAssistantInTurn = new Array<boolean>(items.length).fill(false);
   const isInFinalUserTurn = new Array<boolean>(items.length).fill(false);
@@ -217,14 +236,14 @@ export function projectSessionTranscript(
   let seenAnyUserFromTail = false;
 
   for (let i = items.length - 1; i >= 0; i--) {
-    const role = items[i].msg.role;
+    const m = items[i].msg;
     if (!seenAnyUserFromTail) {
       isInFinalUserTurn[i] = true;
     }
-    if (role === "user") {
+    if (m.role === "user") {
       seenAssistantSinceNextUser = false;
       seenAnyUserFromTail = true;
-    } else if (role === "assistant") {
+    } else if (isMeaningfulAssistantMessage(m)) {
       if (!seenAssistantSinceNextUser) {
         isLastAssistantInTurn[i] = true;
         seenAssistantSinceNextUser = true;
@@ -237,6 +256,9 @@ export function projectSessionTranscript(
   let currentOwnerUserText: string | undefined;
   let currentTurnKey = 0;
   let prevAssistantTurnKey = -1;
+  let currentTurnStartMs: number | undefined;
+  let currentTurnEndMs: number | undefined;
+  let currentTurnToolDurationSumMs = 0;
 
   items.forEach(({ msg, entryId, entryTimestamp }, idx) => {
     if (msg.role === "user") {
@@ -247,6 +269,9 @@ export function projectSessionTranscript(
       currentOwnerUserEntryId = entryId;
       currentOwnerUserText = cleanText;
       currentTurnKey += 1;
+      currentTurnStartMs = undefined;
+      currentTurnEndMs = undefined;
+      currentTurnToolDurationSumMs = 0;
 
       const tsMs = (msg as { timestamp?: number }).timestamp;
       const isoTs = tsMs ? new Date(tsMs).toISOString() : entryTimestamp ?? new Date().toISOString();
@@ -286,8 +311,14 @@ export function projectSessionTranscript(
 
       const turnSettled = !isInFinalUserTurn[idx] || !isSessionStreaming;
       const isTailStepOfTurn = isLastAssistantInTurn[idx];
+      const stepStartMs =
+        aMsg.timestamp ?? (entryTimestamp ? Date.parse(entryTimestamp) : Date.now());
+      const stepIsoTs = new Date(stepStartMs).toISOString();
 
       let sawAbortedToolResult = false;
+      let stepMaxToolEndMs = stepStartMs;
+      let stepToolDurSum = 0;
+
       const toolCards: UiToolCard[] = contentArr
         .filter(
           (
@@ -335,6 +366,14 @@ export function projectSessionTranscript(
             status = "done";
           }
 
+          if (tr?.durationMs !== undefined && tr.durationMs > 0) {
+            stepToolDurSum += tr.durationMs;
+          }
+          const tcEndMs = tr?.timestamp ?? (tr?.durationMs ? stepStartMs + tr.durationMs : stepStartMs);
+          if (tcEndMs > stepMaxToolEndMs) {
+            stepMaxToolEndMs = tcEndMs;
+          }
+
           return {
             toolCallId: tc.id,
             toolName: tc.name,
@@ -344,7 +383,8 @@ export function projectSessionTranscript(
             resultPreview: tr?.text.slice(0, 1200),
             reportFilePath,
             durationMs: tr?.durationMs,
-            startedAt: new Date(aMsg.timestamp ?? Date.now()).toISOString(),
+            startedAt: stepIsoTs,
+            completedAt: tr ? new Date(tcEndMs).toISOString() : undefined,
           };
         });
 
@@ -369,17 +409,73 @@ export function projectSessionTranscript(
         return;
       }
 
-      // Cross-step aggregation: merge consecutive prose-free tool/thinking steps within the same user turn
+      // Separate intermediate work process (`workSteps`) from final user-facing answer (`text`):
+      // - Every `thinkingBlocks` enters `workSteps` (`kind: "thinking"`).
+      // - If this sub-step calls tools OR is followed by further assistant sub-steps in the same turn,
+      //   any `textBlocks` is an intermediate commentary (`kind: "commentary"`), followed by `toolCards`.
+      // - ONLY when `isTailStepOfTurn && toolCards.length === 0` does `textBlocks` become `msg.text`.
+      const isIntermediateWorkStep = toolCards.length > 0 || !isTailStepOfTurn;
+      const stepWorkSteps: UiWorkStep[] = [];
+
+      if (thinkingBlocks) {
+        stepWorkSteps.push({
+          id: `think-${entryId ?? idx}`,
+          kind: "thinking",
+          text: thinkingBlocks,
+          isStreaming: !turnSettled && isTailStepOfTurn && !textBlocks && toolCards.length === 0,
+        });
+      }
+
+      let stepFinalText = "";
+      if (isIntermediateWorkStep) {
+        if (textBlocks) {
+          stepWorkSteps.push({
+            id: `comm-${entryId ?? idx}`,
+            kind: "commentary",
+            text: textBlocks,
+            timestamp: stepIsoTs,
+          });
+        }
+        for (const card of toolCards) {
+          stepWorkSteps.push({
+            id: `tool-${card.toolCallId}`,
+            kind: "tool",
+            card,
+          });
+        }
+      } else {
+        stepFinalText = textBlocks;
+      }
+
+      const stepEndMs = Math.max(stepMaxToolEndMs, stepStartMs + stepToolDurSum);
+      currentTurnToolDurationSumMs += stepToolDurSum;
+
+      // Whole-turn unification (`projectTurnProcess`): merge ALL assistant sub-steps within the
+      // same `currentTurnKey` into ONE `UiChatMessage (role: "assistant")`.
       const prev = uiMessages[uiMessages.length - 1];
-      const canMergeIntoPrev =
+      const isSameTurnAssistant =
         prev !== undefined &&
         prev.role === "assistant" &&
-        prevAssistantTurnKey === currentTurnKey &&
-        !prev.text &&
-        !prev.isAborted &&
-        !prev.isError;
+        prevAssistantTurnKey === currentTurnKey;
 
-      if (canMergeIntoPrev) {
+      if (isSameTurnAssistant) {
+        if (prev.text) {
+          prev.workSteps = [
+            ...(prev.workSteps ?? []),
+            {
+              id: `comm-demoted-${idx}`,
+              kind: "commentary",
+              text: prev.text,
+              timestamp: prev.timestamp,
+            },
+          ];
+          prev.text = "";
+        }
+
+        if (stepWorkSteps.length > 0) {
+          prev.workSteps = [...(prev.workSteps ?? []), ...stepWorkSteps];
+        }
+
         if (thinkingBlocks) {
           prev.thinkingText = prev.thinkingText
             ? `${prev.thinkingText}\n\n${thinkingBlocks}`
@@ -388,27 +484,53 @@ export function projectSessionTranscript(
         if (toolCards.length > 0) {
           prev.toolCards = [...(prev.toolCards ?? []), ...toolCards];
         }
-        if (textBlocks) {
-          prev.text = textBlocks;
+        if (stepFinalText) {
+          prev.text = stepFinalText;
         }
+
+        if (prev.workSteps && prev.workSteps.length > 0) {
+          if (currentTurnStartMs === undefined) {
+            currentTurnStartMs = stepStartMs;
+          }
+          currentTurnEndMs = Math.max(currentTurnEndMs ?? stepEndMs, stepEndMs);
+          prev.workStartedAt = new Date(currentTurnStartMs).toISOString();
+          prev.workEndedAt = new Date(currentTurnEndMs).toISOString();
+          prev.workDurationMs = Math.max(
+            currentTurnEndMs - currentTurnStartMs,
+            currentTurnToolDurationSumMs
+          );
+        }
+
         if (isAborted) prev.isAborted = true;
         if (isError) prev.isError = true;
         if (aMsg.errorMessage) prev.errorMessage = aMsg.errorMessage;
-        prev.timestamp = new Date(aMsg.timestamp ?? Date.now()).toISOString();
+        prev.timestamp = stepIsoTs;
         return;
       }
 
       prevAssistantTurnKey = currentTurnKey;
+      const hasWork = stepWorkSteps.length > 0;
+      if (hasWork) {
+        currentTurnStartMs = stepStartMs;
+        currentTurnEndMs = stepEndMs;
+      }
+
       uiMessages.push({
         id: entryId ?? `assistant-${idx}`,
         entryId,
         ownerUserEntryId: currentOwnerUserEntryId,
         ownerUserText: currentOwnerUserText,
         role: "assistant",
-        text: textBlocks,
+        text: stepFinalText,
         thinkingText: thinkingBlocks || undefined,
         toolCards: toolCards.length > 0 ? toolCards : undefined,
-        timestamp: new Date(aMsg.timestamp ?? Date.now()).toISOString(),
+        workSteps: hasWork ? stepWorkSteps : undefined,
+        workStartedAt: hasWork ? new Date(stepStartMs).toISOString() : undefined,
+        workEndedAt: hasWork ? new Date(stepEndMs).toISOString() : undefined,
+        workDurationMs: hasWork
+          ? Math.max(stepEndMs - stepStartMs, currentTurnToolDurationSumMs)
+          : undefined,
+        timestamp: stepIsoTs,
         isError,
         isAborted,
         errorMessage: aMsg.errorMessage,

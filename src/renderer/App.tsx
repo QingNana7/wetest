@@ -311,6 +311,7 @@ export const App: React.FC = () => {
           sidebarCollapsed={sidebarCollapsed}
           drawerOpen={drawerOpen}
           sessionView={sessionView}
+          catalog={catalog}
           existingSessionFiles={existingSessionFiles}
           activeProject={activeProject}
           skills={skills}
@@ -333,6 +334,10 @@ export const App: React.FC = () => {
             const latest = await window.qaDesktop.getModelCatalog();
             setCatalog(latest);
             setModelModalOpen(true);
+          }}
+          onSelectModel={async (provider, modelId, level) => {
+            const next = await window.qaDesktop.selectModel(provider, modelId, level);
+            setCatalog(next);
           }}
           onSendPrompt={async (text, streamingBehavior) => {
             const trimmed = text.trim();
@@ -424,12 +429,11 @@ export const App: React.FC = () => {
           }}
           onChangeThinkingLevel={async (level: QaThinkingLevel) => {
             const cat = catalog ?? (await window.qaDesktop.getModelCatalog());
-            if (cat.selectedProvider && cat.selectedModelId) {
-              const updated = await window.qaDesktop.selectModel(
-                cat.selectedProvider,
-                cat.selectedModelId,
-                level
-              );
+            const fallbackOpt = cat.models.find((m) => m.configured) ?? cat.models[0];
+            const provider = cat.selectedProvider ?? fallbackOpt?.provider;
+            const modelId = cat.selectedModelId ?? fallbackOpt?.modelId;
+            if (provider && modelId) {
+              const updated = await window.qaDesktop.selectModel(provider, modelId, level);
               setCatalog(updated);
             }
           }}
@@ -495,7 +499,15 @@ export const App: React.FC = () => {
               onSaveCustomProvider={async (config) => {
                 const next = await window.qaDesktop.saveCustomProvider(config);
                 setCatalog(next);
-                pushToast(`已启用自定义模型：${config.providerId}/${config.modelId}`, "info");
+                pushToast(
+                  `已启用模型服务：${config.displayName || config.providerId} (${config.modelId})`,
+                  "info"
+                );
+              }}
+              onDeleteCustomProvider={async (providerId) => {
+                const next = await window.qaDesktop.deleteCustomProvider(providerId);
+                setCatalog(next);
+                pushToast(`已移除模型服务端点：${providerId}`, "info");
               }}
               onSaveEcosystem={async (input) => {
                 const res = await window.qaDesktop.saveSkillEcosystemSettings(input);

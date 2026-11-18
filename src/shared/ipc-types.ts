@@ -1,3 +1,7 @@
+import type { CustomProviderApi } from "./provider-presets.js";
+
+export type { CustomProviderApi };
+
 export type QaThinkingLevel = "off" | "minimal" | "low" | "medium" | "high";
 
 export type RightDrawerTab = "browser" | "terminal" | "report";
@@ -13,6 +17,14 @@ export interface ProjectProfile {
   updatedAt: string;
 }
 
+export interface CustomProviderModelItem {
+  id: string;
+  name?: string;
+  contextWindow?: number;
+  maxTokens?: number;
+  reasoning?: boolean;
+}
+
 export interface CustomProviderConfig {
   providerId: string;
   displayName: string;
@@ -20,6 +32,41 @@ export interface CustomProviderConfig {
   apiKey: string;
   modelId: string;
   contextWindow?: number;
+  presetId?: string;
+  api?: CustomProviderApi;
+  models?: CustomProviderModelItem[];
+  headers?: Record<string, string>;
+  /** Optional explicit flag when user clears a previously saved API key on edit */
+  clearApiKey?: boolean;
+}
+
+export interface ProviderDiscoverRequest {
+  providerId?: string;
+  baseUrl: string;
+  apiKey?: string;
+  api: CustomProviderApi;
+  headers?: Record<string, string>;
+}
+
+export interface DiscoveredModelItem {
+  id: string;
+  name: string;
+  contextWindow?: number;
+  maxTokens?: number;
+}
+
+export interface ProviderDiscoverResult {
+  ok: boolean;
+  models: DiscoveredModelItem[];
+  resolvedBaseUrl?: string;
+  message?: string;
+  status?: number;
+}
+
+export interface ProviderTestResult {
+  ok: boolean;
+  latencyMs: number;
+  message: string;
 }
 
 export interface HarnessSettings {
@@ -56,6 +103,11 @@ export interface UiToolCard {
   completedAt?: string;
 }
 
+export type UiWorkStep =
+  | { id: string; kind: "thinking"; text: string; isStreaming?: boolean }
+  | { id: string; kind: "commentary"; text: string; timestamp?: string }
+  | { id: string; kind: "tool"; card: UiToolCard };
+
 export interface UiChatMessage {
   id: string;
   /** Underlying SessionManager entry id when backed by a persisted entry */
@@ -68,6 +120,11 @@ export interface UiChatMessage {
   text: string;
   thinkingText?: string;
   toolCards?: UiToolCard[];
+  /** Unified chronological work process timeline (thinking + intermediate commentary + tools) */
+  workSteps?: UiWorkStep[];
+  workStartedAt?: string;
+  workEndedAt?: string;
+  workDurationMs?: number;
   timestamp: string;
   isError?: boolean;
   isAborted?: boolean;
@@ -375,6 +432,11 @@ export interface QaDesktopApi {
   getModelCatalog(): Promise<ModelCatalogState>;
   saveProviderApiKey(providerId: string, apiKey: string): Promise<ModelCatalogState>;
   saveCustomProvider(config: CustomProviderConfig): Promise<ModelCatalogState>;
+  deleteCustomProvider(providerId: string): Promise<ModelCatalogState>;
+  discoverProviderModels(req: ProviderDiscoverRequest): Promise<ProviderDiscoverResult>;
+  testProviderConnection(
+    req: ProviderDiscoverRequest & { modelId?: string }
+  ): Promise<ProviderTestResult>;
   selectModel(provider: string, modelId: string, thinkingLevel: QaThinkingLevel): Promise<ModelCatalogState>;
   saveSkillEcosystemSettings(input: {
     communitySkillPaths: string[];

@@ -221,7 +221,143 @@
 .assistant-turn-block {
   display: flex;
   flex-direction: column;
-  gap: 9px;
+  gap: 10px;
+}
+
+/* TurnProcess — 对标 PI-Desktop Work 统一工作过程自动折叠容器 */
+.turn-process {
+  border-radius: var(--radius-md);
+  border: 1px solid var(--ds-border-subtle);
+  background: color-mix(in oklab, var(--ds-bg-surface) 76%, transparent);
+  overflow: hidden;
+  transition: border-color var(--motion-duration-fast) ease, background var(--motion-duration-fast) ease;
+}
+.turn-process.collapsed:hover {
+  border-color: var(--ds-border-default);
+}
+.turn-process.aborted {
+  border-color: color-mix(in oklab, var(--ds-status-warn) 42%, var(--ds-border-subtle));
+}
+.turn-process.error {
+  border-color: color-mix(in oklab, var(--ds-status-fail) 42%, var(--ds-border-subtle));
+}
+
+.turn-process-header {
+  min-height: 34px;
+  padding: 6px 11px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  user-select: none;
+}
+.turn-process-header.interactive {
+  cursor: pointer;
+}
+.turn-process-header.interactive:hover {
+  background: var(--ds-bg-hover);
+}
+
+.turn-process-header-left {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+}
+
+.turn-process-title {
+  font-size: 12.2px;
+  font-weight: 600;
+  color: var(--ds-text-secondary);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.turn-process-meta {
+  font-size: 11.6px;
+  color: var(--ds-text-faint);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.turn-process-header-right {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-shrink: 0;
+}
+
+.turn-process-report-pill {
+  cursor: pointer;
+}
+
+.turn-process-chevron {
+  color: var(--ds-text-faint);
+  display: inline-flex;
+  align-items: center;
+}
+
+.turn-process-body {
+  border-top: 1px solid var(--ds-border-subtle);
+  padding: 9px 11px 10px 4px;
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.turn-process-rail {
+  width: 14px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  display: flex;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.turn-process-rail-line {
+  width: 2px;
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--ds-border-default);
+  transition: background var(--motion-duration-fast) ease, width var(--motion-duration-fast) ease;
+}
+.turn-process-rail:hover .turn-process-rail-line {
+  background: var(--ds-accent);
+  width: 3px;
+}
+
+.turn-process-timeline {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.turn-process-commentary {
+  padding: 2px 4px;
+  font-size: 12.5px;
+  line-height: 1.54;
+  color: var(--ds-text-secondary);
+}
+.turn-process-commentary p {
+  margin: 0 0 4px;
+}
+.turn-process-commentary p:last-child {
+  margin-bottom: 0;
+}
+.turn-process-commentary code {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  padding: 1px 4px;
+  border-radius: var(--radius-xs);
+  background: var(--ds-bg-elevated);
+  border: 1px solid var(--ds-border-subtle);
 }
 
 /* 单行摘要可展开 Thinking 块 */

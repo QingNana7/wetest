@@ -1,19 +1,19 @@
-import React, { useState } from "react";
+import React, { useMemo } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
   AlertTriangle,
-  ChevronDown,
-  ChevronRight,
   RotateCcw,
-  Sparkles,
   Trash2,
   Undo2,
 } from "lucide-react";
-import type { UiToolCard } from "../../shared/ipc-types.js";
-import { ToolActivityGroup } from "./ToolActivityGroup.js";
+import type { UiToolCard, UiWorkStep } from "../../shared/ipc-types.js";
+import { TurnProcess } from "./TurnProcess.js";
 
 interface AssistantTurnProps {
+  workSteps?: UiWorkStep[];
+  workStartedAt?: string;
+  workDurationMs?: number;
   thinkingText?: string;
   toolCards?: UiToolCard[];
   text: string;
@@ -31,6 +31,9 @@ interface AssistantTurnProps {
 }
 
 export const AssistantTurn: React.FC<AssistantTurnProps> = ({
+  workSteps,
+  workStartedAt,
+  workDurationMs,
   thinkingText,
   toolCards,
   text,
@@ -46,64 +49,50 @@ export const AssistantTurn: React.FC<AssistantTurnProps> = ({
   onRetractToComposer,
   onDeleteTurn,
 }) => {
-  const [thinkingExpanded, setThinkingExpanded] = useState(false);
+  const resolvedSteps = useMemo<UiWorkStep[]>(() => {
+    if (workSteps) return workSteps;
+    const fallback: UiWorkStep[] = [];
+    if (thinkingText?.trim()) {
+      fallback.push({
+        id: "fallback-thinking",
+        kind: "thinking",
+        text: thinkingText.trim(),
+        isStreaming: isStreaming && !text && (!toolCards || toolCards.length === 0),
+      });
+    }
+    for (const card of toolCards ?? []) {
+      fallback.push({
+        id: `tool-${card.toolCallId}`,
+        kind: "tool",
+        card,
+      });
+    }
+    return fallback;
+  }, [isStreaming, text, thinkingText, toolCards, workSteps]);
 
-  const singleLinePreview = thinkingText
-    ? thinkingText.replace(/\s+/g, " ").trim().slice(-96)
-    : "";
-
+  const hasFinalAnswer = Boolean(text && text.trim().length > 0);
   const showInterruptedBar = !isStreaming && (isAborted || isError);
   const canActOnTurn = Boolean(ownerUserEntryId) && !sessionStreaming;
 
   return (
     <div className="assistant-turn-block">
-      {/* 单行摘要可点开的 Thinking 块 */}
-      {thinkingText && (
-        <div className="thinking-summary-box">
-          <button
-            type="button"
-            className="thinking-summary-trigger"
-            onClick={() => setThinkingExpanded((v) => !v)}
-          >
-            {thinkingExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-            <Sparkles size={12} style={{ flexShrink: 0 }} />
-            <span style={{ flexShrink: 0 }}>
-              {isStreaming && !text ? "正在推理思考" : `思考摘要 (${thinkingText.length} 字)`}
-            </span>
-            {!thinkingExpanded && (
-              <span className="thinking-one-line-preview">{singleLinePreview}</span>
-            )}
-          </button>
-          {thinkingExpanded && (
-            <div className="thinking-expanded-content">{thinkingText}</div>
-          )}
-        </div>
-      )}
+      {/* 统一 Work 过程时间轴（思考 / 中间过渡说明 / 探查与浏览器工具，答复生成时自动折叠） */}
+      <TurnProcess
+        steps={resolvedSteps}
+        isStreaming={isStreaming}
+        hasFinalAnswer={hasFinalAnswer}
+        isAborted={isAborted}
+        isError={isError}
+        workStartedAt={workStartedAt}
+        workDurationMs={workDurationMs}
+        onOpenReport={onOpenReport}
+      />
 
-      {/* 连续工具自动聚合与 QA 证据折叠卡 */}
-      {toolCards && toolCards.length > 0 && (
-        <ToolActivityGroup cards={toolCards} onOpenReport={onOpenReport} />
-      )}
-
-      {/* 助手无外框 Markdown 流式排版 */}
-      {text ? (
+      {/* 独立展示在 Work 容器正下方的最终回答 Markdown */}
+      {hasFinalAnswer && (
         <div className="prose-markdown">
           <ReactMarkdown remarkPlugins={[remarkGfm]}>{text}</ReactMarkdown>
         </div>
-      ) : (
-        isStreaming && (
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: 8,
-              color: "var(--ds-text-muted)",
-              fontSize: 12.5,
-            }}
-          >
-            <span className="pulse-dot" /> 正在处理工具调用与响应…
-          </div>
-        )
       )}
 
       {/* 中止 / 异常恢复操作栏（一键撤回输入框、重新生成或删除本轮） */}

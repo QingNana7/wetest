@@ -19,6 +19,9 @@ import type {
   ExtensionDialogResponse,
   ModelCatalogState,
   ProjectProfile,
+  ProviderDiscoverRequest,
+  ProviderDiscoverResult,
+  ProviderTestResult,
   QaThinkingLevel,
   ReportFileSummary,
   SessionSummary,
@@ -619,16 +622,26 @@ export class PiSessionHost {
         this.callbacks.onSessionsListChanged(record.projectId, list);
       });
     } else if (ev.type === "message_start") {
-      if ((ev.message as { role?: string } | undefined)?.role === "user") {
+      const startRole = (ev.message as { role?: string } | undefined)?.role;
+      if (startRole === "user") {
         record.pendingUserPrompt = undefined;
+      } else if (startRole === "assistant") {
+        record.liveThinking = "";
+        record.liveText = "";
       }
     } else if (ev.type === "message_end") {
-      if ((ev.message as { role?: string } | undefined)?.role === "user") {
+      const endRole = (ev.message as { role?: string } | undefined)?.role;
+      if (endRole === "user") {
         record.pendingUserPrompt = undefined;
       }
       // `AgentSession` emits `message_end` immediately BEFORE `sessionManager.appendMessage`;
-      // schedule a post-persist refresh so `entryId` is populated right after `appendMessage`.
+      // schedule a post-persist refresh so `entryId` is populated right after `appendMessage`,
+      // and clear `liveThinking` / `liveText` once the assistant message itself is committed.
       setImmediate(() => {
+        if (endRole === "assistant") {
+          record.liveThinking = "";
+          record.liveText = "";
+        }
         if (
           this.activeSessionFile === record.sessionFile &&
           this.records.has(record.sessionFile)
@@ -1050,12 +1063,48 @@ export class PiSessionHost {
   }
 
   async saveCustomProvider(config: CustomProviderConfig): Promise<ModelCatalogState> {
-    await this.catalogService.saveCustomProvider(config);
+    const saved = await this.catalogService.saveCustomProvider(config);
     return this.selectModel(
-      config.providerId,
-      config.modelId,
+      saved.providerId,
+      saved.modelId,
       this.configStore.loadSettings().thinkingLevel
     );
+  }
+
+  async discoverProviderModels(req: ProviderDiscoverRequest): Promise<ProviderDiscoverResult> {
+    return this.catalogService.discoverProviderModels(req);
+  }
+
+  async testProviderConnection(
+    req: ProviderDiscoverRequest & { modelId?: string }
+  ): Promise<ProviderTestResult> {
+    return this.catalogService.testProviderConnection(req);
+  }
+
+  async deleteCustomProvider(providerId: string): Promise<ModelCatalogState> {
+    await this.catalogService.deleteCustomProvider(providerId);
+    const fallback = await this.catalogService.pickEffectiveModel();
+    if (fallback) {
+      const settings = this.configStore.loadSettings();
+      if (!settings.selectedProvider || !settings.selectedModelId) {
+        settings.selectedProvider = fallback.provider;
+        settings.selectedModelId = fallback.id;
+        this.configStore.saveSettings(settings);
+      }
+      for (const rec of this.records.values()) {
+        if (!rec.session.isStreaming && rec.session.model?.provider === providerId) {
+          try {
+            await rec.session.setModel(fallback);
+          } catch {
+            // Ignore when fallback provider has no configured key yet
+          }
+          if (this.activeSessionFile === rec.sessionFile) {
+            this.callbacks.onSessionViewUpdated(this.serializeSessionView(rec));
+          }
+        }
+      }
+    }
+    return this.getModelCatalogState();
   }
 
   async selectModel(

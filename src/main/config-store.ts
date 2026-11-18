@@ -4,10 +4,87 @@ import os from "node:os";
 import path from "node:path";
 import type {
   CustomProviderConfig,
+  CustomProviderModelItem,
   HarnessSettings,
   ProjectProfile,
 } from "../shared/ipc-types.js";
+import {
+  normalizeProviderBaseUrl,
+  type CustomProviderApi,
+} from "../shared/provider-presets.js";
 import { resolveRepoRoot } from "./subprocess-env.js";
+
+function normalizeCustomProviderEntry(
+  raw: CustomProviderConfig,
+  fallbackApiKey = ""
+): CustomProviderConfig {
+  const api: CustomProviderApi = raw.api ?? "openai-completions";
+  const baseUrl = normalizeProviderBaseUrl(raw.baseUrl ?? "", api);
+  const seenIds = new Set<string>();
+  const models: CustomProviderModelItem[] = [];
+
+  for (const item of Array.isArray(raw.models) ? raw.models : []) {
+    const id = item?.id?.trim();
+    if (!id || seenIds.has(id)) continue;
+    seenIds.add(id);
+    models.push({
+      id,
+      name: item.name?.trim() || id,
+      contextWindow:
+        item.contextWindow && item.contextWindow > 0
+          ? item.contextWindow
+          : (raw.contextWindow ?? 128000),
+      maxTokens: item.maxTokens && item.maxTokens > 0 ? item.maxTokens : 16384,
+      reasoning: item.reasoning ?? true,
+    });
+  }
+
+  const rawPrimaryId = raw.modelId?.trim() || models[0]?.id || "";
+  if (rawPrimaryId && !seenIds.has(rawPrimaryId)) {
+    models.unshift({
+      id: rawPrimaryId,
+      name: rawPrimaryId,
+      contextWindow: raw.contextWindow ?? 128000,
+      maxTokens: 16384,
+      reasoning: true,
+    });
+  }
+
+  const effectivePrimaryId =
+    rawPrimaryId && models.some((m) => m.id === rawPrimaryId)
+      ? rawPrimaryId
+      : (models[0]?.id ?? "");
+
+  let cleanHeaders: Record<string, string> | undefined;
+  if (raw.headers && typeof raw.headers === "object") {
+    const entries = Object.entries(raw.headers)
+      .map(([k, v]) => [k.trim(), typeof v === "string" ? v.trim() : ""] as const)
+      .filter(([k, v]) => Boolean(k) && Boolean(v));
+    if (entries.length > 0) {
+      cleanHeaders = Object.fromEntries(entries);
+    }
+  }
+
+  const resolvedApiKey = raw.clearApiKey
+    ? ""
+    : (raw.apiKey?.trim() || fallbackApiKey.trim() || "");
+
+  return {
+    providerId: raw.providerId.trim(),
+    displayName: raw.displayName?.trim() || raw.providerId.trim(),
+    baseUrl,
+    apiKey: resolvedApiKey,
+    modelId: effectivePrimaryId,
+    contextWindow:
+      models.find((m) => m.id === effectivePrimaryId)?.contextWindow ??
+      raw.contextWindow ??
+      128000,
+    presetId: raw.presetId,
+    api,
+    models,
+    headers: cleanHeaders,
+  };
+}
 
 export interface ProjectsRegistryFile {
   activeProjectId: string | null;
@@ -233,11 +310,15 @@ export class ConfigStore {
 
     try {
       const parsed = JSON.parse(fs.readFileSync(this.settingsFilePath, "utf-8")) as Partial<HarnessSettings>;
+      const rawCustom = Array.isArray(parsed.customProviders) ? parsed.customProviders : [];
+      const normalizedCustom = rawCustom
+        .filter((cp) => Boolean(cp && typeof cp.providerId === "string" && cp.providerId.trim()))
+        .map((cp) => normalizeCustomProviderEntry(cp, this.readAuthFileApiKey(cp.providerId)));
       return {
         selectedProvider: parsed.selectedProvider ?? defaults.selectedProvider,
         selectedModelId: parsed.selectedModelId ?? defaults.selectedModelId,
         thinkingLevel: parsed.thinkingLevel ?? "medium",
-        customProviders: Array.isArray(parsed.customProviders) ? parsed.customProviders : [],
+        customProviders: normalizedCustom,
         communitySkillPaths: Array.isArray(parsed.communitySkillPaths) ? parsed.communitySkillPaths : [],
         communityPackages: Array.isArray(parsed.communityPackages) ? parsed.communityPackages : [],
         preferredBrowserChannel: parsed.preferredBrowserChannel ?? "auto",
@@ -249,6 +330,38 @@ export class ConfigStore {
 
   saveSettings(settings: HarnessSettings): void {
     fs.writeFileSync(this.settingsFilePath, JSON.stringify(settings, null, 2), "utf-8");
+  }
+
+  private readAuthFileApiKey(providerId: string): string {
+    const authPath = this.getAuthFilePath();
+    if (!fs.existsSync(authPath)) return "";
+    try {
+      const current = JSON.parse(fs.readFileSync(authPath, "utf-8")) as Record<
+        string,
+        { key?: string } | undefined
+      >;
+      const val = current[providerId]?.key;
+      return typeof val === "string" ? val.trim() : "";
+    } catch {
+      return "";
+    }
+  }
+
+  readStoredProviderApiKey(providerId: string): string {
+    const fromAuth = this.readAuthFileApiKey(providerId);
+    if (fromAuth) return fromAuth;
+    if (fs.existsSync(this.settingsFilePath)) {
+      try {
+        const parsed = JSON.parse(
+          fs.readFileSync(this.settingsFilePath, "utf-8")
+        ) as Partial<HarnessSettings>;
+        const match = parsed.customProviders?.find((c) => c.providerId === providerId);
+        if (match?.apiKey?.trim()) return match.apiKey.trim();
+      } catch {
+        // Ignore
+      }
+    }
+    return "";
   }
 
   /**
@@ -276,17 +389,38 @@ export class ConfigStore {
   upsertCustomProvider(custom: CustomProviderConfig): HarnessSettings {
     const settings = this.loadSettings();
     const idx = settings.customProviders.findIndex((c) => c.providerId === custom.providerId);
+    const fallbackKey =
+      (idx >= 0 ? settings.customProviders[idx].apiKey : "") ||
+      this.readAuthFileApiKey(custom.providerId);
+    const normalized = normalizeCustomProviderEntry(custom, fallbackKey);
+
     if (idx >= 0) {
-      settings.customProviders[idx] = custom;
+      settings.customProviders[idx] = normalized;
     } else {
-      settings.customProviders.push(custom);
+      settings.customProviders.push(normalized);
     }
-    settings.selectedProvider = custom.providerId;
-    settings.selectedModelId = custom.modelId;
+    settings.selectedProvider = normalized.providerId;
+    settings.selectedModelId = normalized.modelId;
     this.saveSettings(settings);
-    if (custom.apiKey.trim()) {
-      this.persistProviderApiKey(custom.providerId, custom.apiKey.trim());
+    if (normalized.apiKey.trim()) {
+      this.persistProviderApiKey(normalized.providerId, normalized.apiKey.trim());
+    } else if (custom.clearApiKey) {
+      this.persistProviderApiKey(normalized.providerId, "");
     }
+    return settings;
+  }
+
+  deleteCustomProvider(providerId: string): HarnessSettings {
+    const settings = this.loadSettings();
+    settings.customProviders = settings.customProviders.filter(
+      (c) => c.providerId !== providerId
+    );
+    this.persistProviderApiKey(providerId, "");
+    if (settings.selectedProvider === providerId) {
+      settings.selectedProvider = undefined;
+      settings.selectedModelId = undefined;
+    }
+    this.saveSettings(settings);
     return settings;
   }
 

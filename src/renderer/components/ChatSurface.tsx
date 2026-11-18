@@ -15,11 +15,14 @@ import {
 } from "lucide-react";
 import type {
   ActiveSessionView,
+  ModelCatalogState,
   ProjectProfile,
   QaThinkingLevel,
   RightDrawerTab,
   SkillItem,
+  UiChatMessage,
   UiToolCard,
+  UiWorkStep,
 } from "../../shared/ipc-types.js";
 import { AssistantTurn } from "./AssistantTurn.js";
 import { Composer } from "./Composer.js";
@@ -28,26 +31,153 @@ import { UserTurnRow } from "./UserTurnRow.js";
 /** Maximum number of recently visited session panes kept mounted in DOM (LRU = 5) */
 const MAX_KEEPALIVE_PANES = 5;
 
-function mergeToolCardsById(
-  persisted: UiToolCard[] | undefined,
-  live: UiToolCard[]
-): UiToolCard[] | undefined {
-  if (!persisted?.length && live.length === 0) return persisted;
-  const liveById = new Map(live.map((c) => [c.toolCallId, c]));
-  const merged: UiToolCard[] = [];
-  const seen = new Set<string>();
+function mergeLiveTurnProcess(
+  msg: UiChatMessage,
+  view: ActiveSessionView
+): { workSteps: UiWorkStep[]; text: string } {
+  const liveById = new Map<string, UiToolCard>(
+    view.liveToolCards.map((c) => [c.toolCallId, c])
+  );
+  const seenToolIds = new Set<string>();
+  const baseSteps: UiWorkStep[] = [];
 
-  for (const card of persisted ?? []) {
-    merged.push(liveById.get(card.toolCallId) ?? card);
-    seen.add(card.toolCallId);
-  }
-  for (const card of live) {
-    if (!seen.has(card.toolCallId)) {
-      merged.push(card);
-      seen.add(card.toolCallId);
+  if (msg.workSteps && msg.workSteps.length > 0) {
+    for (const step of msg.workSteps) {
+      if (step.kind === "tool") {
+        const updatedCard = liveById.get(step.card.toolCallId) ?? step.card;
+        seenToolIds.add(updatedCard.toolCallId);
+        baseSteps.push({ ...step, card: updatedCard });
+      } else {
+        baseSteps.push(step);
+      }
+    }
+  } else {
+    if (msg.thinkingText?.trim()) {
+      baseSteps.push({
+        id: `think-${msg.id}`,
+        kind: "thinking",
+        text: msg.thinkingText.trim(),
+      });
+    }
+    for (const card of msg.toolCards ?? []) {
+      const updatedCard = liveById.get(card.toolCallId) ?? card;
+      seenToolIds.add(updatedCard.toolCallId);
+      baseSteps.push({
+        id: `tool-${updatedCard.toolCallId}`,
+        kind: "tool",
+        card: updatedCard,
+      });
     }
   }
-  return merged;
+
+  const unseenLiveTools = view.liveToolCards.filter((c) => !seenToolIds.has(c.toolCallId));
+
+  let lastThinkingText = "";
+  let lastCommentaryText = "";
+  for (let i = baseSteps.length - 1; i >= 0; i--) {
+    const s = baseSteps[i];
+    if (!lastThinkingText && s.kind === "thinking") lastThinkingText = s.text.trim();
+    if (!lastCommentaryText && s.kind === "commentary") lastCommentaryText = s.text.trim();
+    if (lastThinkingText && lastCommentaryText) break;
+  }
+
+  const liveThink = view.liveThinking.trim();
+  const hasNewLiveThink = Boolean(liveThink && liveThink !== lastThinkingText);
+
+  const liveTextRaw = view.liveText;
+  const liveTextTrimmed = liveTextRaw.trim();
+  const persistedTrimmed = msg.text.trim();
+  const hasNewLiveText = Boolean(
+    liveTextTrimmed &&
+      liveTextTrimmed !== persistedTrimmed &&
+      liveTextTrimmed !== lastCommentaryText
+  );
+
+  // If `msg.text` already held prose from an earlier sub-step and a new sub-step now produces
+  // fresh thinking / tools / new text, demote `msg.text` into `workSteps` as `commentary`.
+  let effectivePersistedText = msg.text;
+  if (
+    persistedTrimmed &&
+    (hasNewLiveThink || unseenLiveTools.length > 0 || hasNewLiveText)
+  ) {
+    baseSteps.push({
+      id: `comm-demoted-${msg.id}`,
+      kind: "commentary",
+      text: persistedTrimmed,
+      timestamp: msg.timestamp,
+    });
+    effectivePersistedText = "";
+  }
+
+  if (hasNewLiveThink) {
+    baseSteps.push({
+      id: "live-thinking",
+      kind: "thinking",
+      text: liveThink,
+      isStreaming: !liveTextTrimmed && view.liveToolCards.length === 0,
+    });
+  }
+
+  if (view.liveToolCards.length > 0) {
+    if (hasNewLiveText) {
+      baseSteps.push({
+        id: "live-commentary",
+        kind: "commentary",
+        text: liveTextTrimmed,
+      });
+    }
+    for (const card of unseenLiveTools) {
+      baseSteps.push({
+        id: `tool-${card.toolCallId}`,
+        kind: "tool",
+        card,
+      });
+    }
+    return { workSteps: baseSteps, text: "" };
+  }
+
+  return {
+    workSteps: baseSteps,
+    text: hasNewLiveText ? liveTextRaw : effectivePersistedText,
+  };
+}
+
+function buildUncommittedLiveSteps(view: ActiveSessionView): {
+  workSteps: UiWorkStep[];
+  text: string;
+} {
+  const steps: UiWorkStep[] = [];
+  const liveThink = view.liveThinking.trim();
+  const liveTxtTrimmed = view.liveText.trim();
+
+  if (liveThink) {
+    steps.push({
+      id: "live-thinking",
+      kind: "thinking",
+      text: liveThink,
+      isStreaming: !liveTxtTrimmed && view.liveToolCards.length === 0,
+    });
+  }
+
+  if (view.liveToolCards.length > 0) {
+    if (liveTxtTrimmed) {
+      steps.push({
+        id: "live-commentary",
+        kind: "commentary",
+        text: liveTxtTrimmed,
+      });
+    }
+    for (const card of view.liveToolCards) {
+      steps.push({
+        id: `tool-${card.toolCallId}`,
+        kind: "tool",
+        card,
+      });
+    }
+    return { workSteps: steps, text: "" };
+  }
+
+  return { workSteps: steps, text: view.liveText };
 }
 
 interface ChatSurfaceProps {
@@ -56,6 +186,7 @@ interface ChatSurfaceProps {
   sidebarCollapsed: boolean;
   drawerOpen: boolean;
   sessionView: ActiveSessionView | null;
+  catalog: ModelCatalogState | null;
   existingSessionFiles: Set<string>;
   activeProject: ProjectProfile | null;
   skills: SkillItem[];
@@ -64,6 +195,11 @@ interface ChatSurfaceProps {
   onOpenReportInDrawer: (reportPath: string) => void;
   onOpenBindModal: () => void;
   onOpenModelSettings: () => void;
+  onSelectModel: (
+    provider: string,
+    modelId: string,
+    thinkingLevel: QaThinkingLevel
+  ) => Promise<void>;
   onSendPrompt: (text: string, streamingBehavior?: "steer" | "followUp") => Promise<void>;
   onEditUserMessage: (entryId: string, text: string) => Promise<boolean>;
   onSwitchRevision: (targetEntryId: string) => Promise<void>;
@@ -137,6 +273,7 @@ const SingleSessionPane: React.FC<{
     tailMsg?.text,
     tailMsg?.thinkingText,
     tailMsg?.toolCards?.length,
+    tailMsg?.workSteps?.length,
     view.liveText,
     view.liveThinking,
     view.liveToolCards.length,
@@ -162,16 +299,17 @@ const SingleSessionPane: React.FC<{
         ? lastUserMsg?.entryId
         : undefined;
 
-  // Smooth live tail-merging: if streaming continues on top of a prose-free tool step,
-  // merge live tool/thinking/text into that single AssistantTurn so there are no duplicate boxes.
+  // Whole-turn live tail-merging: absorb live deltas into the single AssistantTurn of the turn
   const tailAbsorbsLive = Boolean(
     view.isStreaming &&
       tailMsg &&
       tailMsg.role === "assistant" &&
-      !tailMsg.text &&
       !tailMsg.isAborted &&
       !tailMsg.isError
   );
+
+  const liveStandalone =
+    view.isStreaming && !tailAbsorbsLive ? buildUncommittedLiveSteps(view) : null;
 
   return (
     <div
@@ -296,20 +434,19 @@ const SingleSessionPane: React.FC<{
           }
 
           const isAbsorbingTail = tailAbsorbsLive && idx === view.messages.length - 1;
-          const combinedThinking = isAbsorbingTail
-            ? [msg.thinkingText, view.liveThinking].filter(Boolean).join("\n\n") || undefined
-            : msg.thinkingText;
-          const combinedCards = isAbsorbingTail
-            ? mergeToolCardsById(msg.toolCards, view.liveToolCards)
-            : msg.toolCards;
-          const combinedText = isAbsorbingTail ? view.liveText : msg.text;
+          const merged = isAbsorbingTail
+            ? mergeLiveTurnProcess(msg, view)
+            : { workSteps: msg.workSteps, text: msg.text };
 
           return (
             <AssistantTurn
               key={msg.id}
-              thinkingText={combinedThinking}
-              toolCards={combinedCards}
-              text={combinedText}
+              workSteps={merged.workSteps}
+              workStartedAt={msg.workStartedAt}
+              workDurationMs={msg.workDurationMs}
+              thinkingText={msg.thinkingText}
+              toolCards={msg.toolCards}
+              text={merged.text}
               isStreaming={isAbsorbingTail}
               sessionStreaming={view.isStreaming}
               isAborted={msg.isAborted}
@@ -334,11 +471,10 @@ const SingleSessionPane: React.FC<{
           );
         })}
 
-        {view.isStreaming && !tailAbsorbsLive && (
+        {liveStandalone && (
           <AssistantTurn
-            thinkingText={view.liveThinking || undefined}
-            toolCards={view.liveToolCards}
-            text={view.liveText}
+            workSteps={liveStandalone.workSteps}
+            text={liveStandalone.text}
             isStreaming
             sessionStreaming
             onOpenReport={onOpenReportInDrawer}
@@ -394,6 +530,7 @@ export const ChatSurface: React.FC<ChatSurfaceProps> = ({
   sidebarCollapsed,
   drawerOpen,
   sessionView,
+  catalog,
   existingSessionFiles,
   activeProject,
   skills,
@@ -402,6 +539,7 @@ export const ChatSurface: React.FC<ChatSurfaceProps> = ({
   onOpenReportInDrawer,
   onOpenBindModal,
   onOpenModelSettings,
+  onSelectModel,
   onSendPrompt,
   onEditUserMessage,
   onSwitchRevision,
@@ -583,8 +721,10 @@ export const ChatSurface: React.FC<ChatSurfaceProps> = ({
         onChangeInput={setInput}
         textareaRef={textareaRef}
         sessionView={sessionView}
+        catalog={catalog}
         skills={skills}
         onOpenModelSettings={onOpenModelSettings}
+        onSelectModel={onSelectModel}
         onChangeThinkingLevel={onChangeThinkingLevel}
         onSendPrompt={handleSendPromptWithScroll}
         onAbort={onAbort}

@@ -204,3 +204,202 @@
   font-size: 12px;
   color: var(--ds-text-secondary);
 }
+
+/* ComposerModelPicker — 向上弹出已就绪模型秒切与思考强度菜单 */
+.composer-model-picker-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.composer-model-trigger.active {
+  border-color: var(--ds-accent-border);
+  background: var(--ds-accent-soft);
+  color: var(--ds-text-primary);
+}
+
+.composer-model-trigger-name {
+  max-width: 196px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composer-model-thinking-chip {
+  font-size: 10.6px;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  background: var(--ds-bg-hover);
+  color: var(--ds-text-muted);
+}
+
+.composer-model-popover {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 10px);
+  width: 336px;
+  max-height: 410px;
+  border-radius: var(--radius-md);
+  background: var(--ds-bg-elevated);
+  border: 1px solid var(--ds-border-strong);
+  box-shadow: var(--ds-shadow-lg);
+  z-index: 68;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.composer-model-search-row {
+  padding: 8px 11px;
+  border-bottom: 1px solid var(--ds-border-subtle);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.composer-model-search-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  outline: none;
+  color: var(--ds-text-primary);
+  font-size: 12.4px;
+}
+.composer-model-search-input::placeholder {
+  color: var(--ds-text-faint);
+}
+
+.composer-model-groups-scroll {
+  max-height: 248px;
+  overflow-y: auto;
+  padding: 5px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.composer-model-empty {
+  padding: 16px 12px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--ds-text-muted);
+}
+
+.composer-model-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.composer-model-group-label {
+  padding: 3px 8px;
+  font-size: 10.6px;
+  font-weight: 600;
+  color: var(--ds-text-faint);
+  letter-spacing: 0.02em;
+}
+
+.composer-model-option {
+  width: 100%;
+  padding: 6px 9px;
+  border-radius: var(--radius-xs);
+  border: 1px solid transparent;
+  background: transparent;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  text-align: left;
+  color: var(--ds-text-primary);
+  font-size: 12.2px;
+}
+.composer-model-option:hover,
+.composer-model-option.highlighted {
+  background: var(--ds-bg-hover);
+}
+.composer-model-option.selected {
+  background: var(--ds-accent-soft);
+  border-color: var(--ds-accent-border);
+}
+
+.composer-model-option-id {
+  font-family: var(--font-mono);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composer-model-option-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--ds-text-faint);
+}
+
+.composer-model-thinking-bar {
+  padding: 7px 10px;
+  border-top: 1px solid var(--ds-border-subtle);
+  background: var(--ds-bg-surface);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.composer-model-thinking-label {
+  font-size: 11.4px;
+  color: var(--ds-text-muted);
+  white-space: nowrap;
+}
+
+.composer-model-thinking-seg {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: var(--radius-pill);
+  background: var(--ds-bg-primary);
+  border: 1px solid var(--ds-border-subtle);
+  gap: 2px;
+}
+
+.composer-thinking-seg-btn {
+  height: 21px;
+  padding: 0 8px;
+  border-radius: var(--radius-pill);
+  border: none;
+  background: transparent;
+  color: var(--ds-text-muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+.composer-thinking-seg-btn:hover {
+  color: var(--ds-text-primary);
+}
+.composer-thinking-seg-btn.active {
+  background: var(--ds-accent);
+  color: var(--ds-text-inverse);
+  font-weight: 600;
+}
+
+.composer-model-manage-btn {
+  width: 100%;
+  padding: 8px 11px;
+  border: none;
+  border-top: 1px solid var(--ds-border-subtle);
+  background: transparent;
+  color: var(--ds-text-secondary);
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+  text-align: left;
+}
+.composer-model-manage-btn:hover {
+  background: var(--ds-bg-hover);
+  color: var(--ds-text-primary);
+}

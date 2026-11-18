@@ -1,4 +1,4 @@
-# Pi QA Harness — 架构设计蓝图与实现规格（v2.6 权威母本）
+# Pi QA Harness — 架构设计蓝图与实现规格（v2.7 权威母本）
 
 本文档为仓库内权威架构与实现规格母本。任何模块拆分、会话状态机、样式令牌、安全护栏或跨里程碑契约变更，均须第一时间同步更新本文档，严防上下文失忆与实现跑偏。
 
@@ -27,10 +27,10 @@
 2. **`src/renderer/styles/shell-layout.css`**：无边框拖拽区 `.drag`/`.no-drag`、左栏折叠动画与拖拽调宽、中栏 `min-width: 450px` 保底、对话内容 `760px` 居中限宽、`.session-panes` 叠放保活（LRU 上限 5 个会话 DOM，删除后台会话时按存活列表即时过滤清理）。
 3. **`src/renderer/styles/messages-prose.css`**：
    - **用户气泡 1:1 对齐 `PI-Desktop` 无边框实心质感**：`.user-turn-bubble` 不设 `border`，采用 `background: color-mix(in oklab, var(--ds-text-primary) 8%, transparent)` + `--radius-lg-plus` 圆角，彻底消除浅色模式下白底套白框现象；底部 `.user-action-btn` 采用 `28×28` 无描边圆形软底悬停（`--radius-pill`），顶部悬浮提示采用胶囊圆角；
-   - **助手回合与折叠卡单行对齐**：单行摘要可展开 `Thinking`；`.activity-group-header` 固定单行对齐（图标与标题 `flex-shrink: 0; white-space: nowrap`，路径预览自动转项目相对路径并省略截断）；内置中止/异常恢复操作栏 `.turn-interrupted-bar` 与带恢复按钮的 `.turn-error-banner`。
-4. **`src/renderer/styles/composer.css`**：悬浮圆角输入舱 `--ds-bg-composer`、向上弹出的 `/` 斜杠菜单、模型与推理强度胶囊、**向上弹出防底边裁切**的上下文统计浮层 `.context-inspector-popover`（`bottom: calc(100% + 10px)`）。
-5. **`src/renderer/styles/work-panel.css`**：右栏独立停靠抽屉 `--ds-bg-dock`（默认宽 `480px`，首次打开后通过 `display: none` DOM 保活）、左边缘拖拽调宽（实时扣除左栏实际占宽 `sidebarCollapsed ? 0 : sidebarWidth` 并保底中栏 `450px`）+ **双击分割线重置回 `480px`** + 一键最大化切换、三 Tab 胶囊条，以及浏览器原生主题错误引导卡。
-6. **`src/renderer/styles/dialogs.css`**：统一遮罩、左导轨式（Left Rail）模型厂商/API Key/社区生态配置窗、项目绑定弹窗、FIFO 扩展交互确认框。
+   - **`TurnProcess` 统一 `Work` 自动折叠容器与时间轴**：`.turn-process` 单行紧凑顶栏（状态脉冲点 + 动态计时 + 工具调用总次数 + 折叠态常驻 `📄 右栏查看报告` 胶囊 + 折叠箭头）、左侧贯穿高度一键收起导轨 `.turn-process-rail`（悬停高亮 `--ds-accent`）、中间过渡说明 `.turn-process-commentary`、单行摘要可展开 `Thinking` 与 `.activity-group-header` 单行对齐；内置中止/异常恢复操作栏 `.turn-interrupted-bar` 与带恢复按钮的 `.turn-error-banner`。
+4. **`src/renderer/styles/composer.css`**：悬浮圆角输入舱 `--ds-bg-composer`、向上弹出的 `/` 斜杠菜单、**向上弹出的 `ComposerModelPicker` 已就绪模型秒切与思考强度菜单（`bottom: calc(100% + 10px)`）**、以及防底边裁切的上下文统计浮层 `.context-inspector-popover`。
+5. **`src/renderer/styles/work-panel.css`**：右栏独立停靠抽屉 `--ds-bg-dock`（默认宽 `480px`，首次打开后通过 `display: none` DOM 保活）、左边缘拖拽调宽（实时扣除左栏实际占宽 `sidebarCollapsed ? 0 : sidebarWidth` 并保底中栏 `450px`）+ **双击分割线重置回 `480px`** + 一键最大化切换、三 Tab 胶囊条，以及浏览器原生主题错误引导卡与画布外置 AI 操作动画层。
+6. **`src/renderer/styles/dialogs.css`**：统一遮罩、左导轨式（Left Rail）`Provider Studio` 设置窗（含 **`ServiceChooser` 3 列预设服务瓷砖网格** 与 **`ModelSelectionPanes` 双栏远程 `/models` 模型选择器**）、项目绑定弹窗、FIFO 扩展交互确认框。
 
 ### 规格二：前端核心 React 组件职责映射（`src/renderer/components/`）
 
@@ -38,27 +38,32 @@
 2. **`AppShell.tsx`**：三栏骨架编排、左栏折叠与拖拽调宽、全局快捷键（`Cmd/Ctrl+B` 切换左栏、`Cmd/Ctrl+J` 切换右栏抽屉）。
 3. **`SidebarLeft.tsx`**：当前绑定项目卡片、按项目分组的会话列表、运行中呼吸指示灯、右键重命名/删除会话、深浅主题与模型设置入口。
 4. **`ProjectBindDialog.tsx`**：原生目录选择绑定被测项目根目录（100% 只读保护）+ 配置前后端 URL。
-5. **`ChatSurface.tsx` + `App.tsx`**：会话顶栏、空会话快捷技能引导、**续聊发送第 0ms 乐观用户气泡上屏（`optimisticUserMessage` 无感衔接落盘消息）与发送强制贴底滚动重置**、5 格 LRU `.session-panes` 保活与删除即时回收、流式尾部平滑吸收合并（`mergeToolCardsById` 按 `toolCallId` 去重优先取实时状态防重影，自动滚底同时监听尾部 `toolCards.length`）、**按 `projectId` 记忆右栏 `{ activeTab, selectedReportPath }` 上下文**、底部报错横幅一键撤回/重试与“回到底部”悬浮钮。
+5. **`ChatSurface.tsx` + `App.tsx`**：会话顶栏、空会话快捷技能引导、**续聊发送第 0ms 乐观用户气泡上屏（`optimisticUserMessage` 无感衔接落盘消息）与发送强制贴底滚动重置**、5 格 LRU `.session-panes` 保活与删除即时回收、**整轮流式尾部 `mergeLiveTurnProcess` 无缝合并（支持将前序 `tailMsg.text` 自动降级为 `commentary` 并入 `workSteps`，杜绝多步工具调用拆碎成多个框）**、**按 `projectId` 记忆右栏 `{ activeTab, selectedReportPath }` 上下文**、底部报错横幅一键撤回/重试与“回到底部”悬浮钮。
 6. **`UserTurnRow.tsx`**：对标 `PI-Desktop` `MessageRow` 用户回合——首词 `/skill` 胶囊高亮、底部时间戳、**`< 1 / 2 >` 分支版本切换器**、复制、**原位编辑并基于父节点创建新分支重发**、整轮删除。
-7. **`AssistantTurn.tsx`**：助手无外框流式渲染、单行摘要折叠 `Thinking`、Markdown GFM 表格与代码块，以及覆盖流式中止 / 工具中止的中断恢复栏（一键「撤回至输入框 / 重新生成 / 删除本轮」）。
-8. **`ToolActivityGroup.tsx`**：连续只读探查工具（`read/grep/find/ls`）自动折叠为单张总探查卡片（展示总耗时与子项明细），内嵌 QA 证据卡与点击自动滑出右栏查看《测试报告》。
-9. **`Composer.tsx` + `SlashMenu.tsx`**：圆角输入舱、`/` 实时检索本地/社区 Skill 与提示词模板、运行中 `abort` 急停及打字触发 `steer`（插话纠偏）/ `followUp`（排队）。
+7. **`AssistantTurn.tsx` + `TurnProcess.tsx`**：
+   - **`TurnProcess.tsx`（对标 `PI-Desktop` `Work` 自动折叠时间轴）**：将同一用户提问下产生的所有思考、中间过渡进度话术（`commentary`）与工具调用包裹于唯一 `<section className="turn-process">`；思考与工具执行期间默认自动展开，一旦所有工具结束且模型开始在外部输出最终答复（或正常完成）自动平滑收起为单行摘要，同时支持用户手动点击接管（`manualOpen`）、内部文本选中/焦点阅读保护（`ownsReadingPosition`）、左侧竖线导轨一键收起防滚丢锚点，以及折叠态顶栏直达 `📄 右栏查看报告`；
+   - **`AssistantTurn.tsx`**：在 `TurnProcess` 正下方独立无外框渲染最终答复 GFM Markdown，并承载全场景中断恢复操作栏（一键「撤回至输入框 / 重新生成 / 删除本轮」）。
+8. **`ToolActivityGroup.tsx`**：导出 `ReadonlyBatchGroup` 与 `SingleCardRow`——连续只读探查工具（`read/grep/find/ls`）自动折叠为单张总探查卡片（展示总耗时与子项明细），单条浏览器/写文件操作展示紧凑状态与报告跳转胶囊。
+9. **`Composer.tsx` + `ComposerModelPicker.tsx` + `SlashMenu.tsx`**：圆角输入舱、`/` 实时检索本地/社区 Skill 与提示词模板、**左下角 `ComposerModelPicker` 向上弹出秒切菜单（实时搜索按 `provider` 分组的已就绪模型、支持键盘上下键与 `Enter` 秒切、内嵌 `Off / Low / Medium / High` 思考强度切换条与底部供应商管理入口）**、运行中 `abort` 急停及打字触发 `steer` / `followUp`。
 10. **`ContextUsageBadge.tsx`**：SVG 环形进度实时展示上下文占用百分比、累计 Token 与 API 费用估算，支持一键 `/compact` 压缩。
-11. **`WorkPanelRight.tsx` + `BrowserStageView.tsx` + `TerminalView.tsx`**：可收起/自动滑出停靠抽屉，承载 `🌐 浏览器`（`BrowserStageView.tsx` 实时 `<canvas>` 双向画布）、`⌨️ 终端`（`TerminalView.tsx` 纯 TS 彩色交互终端）、`📄 报告与脚本`（支持 `.md` / 独立 `.html` 导出）。
-12. **`ModelSettingsModal.tsx` + `ExtensionPromptHost.tsx`**：左导轨式厂商/自定义端点/社区生态设置窗 + 按会话维护 FIFO 队列且支持 `Escape` 自动取消防死锁的扩展交互宿主。
+11. **`WorkPanelRight.tsx` + `BrowserStageView.tsx` + `TerminalView.tsx`**：可收起/自动滑出停靠抽屉，承载 `🌐 浏览器`（`BrowserStageView.tsx` 按项目隔离实时画布与首帧同步对齐的 AI 光标轨迹）、`⌨️ 终端`（`TerminalView.tsx` 纯 TS 按项目隔离彩色交互终端）、`📄 报告与脚本`（支持 `.md` / 独立 `.html` 导出）。
+12. **`ModelSettingsModal.tsx` + `ExtensionPromptHost.tsx`**：
+    - **`ModelSettingsModal.tsx`**：左导轨顶部醒目「`+ 添加模型服务`」进入可搜索 `ServiceChooser` 预设服务瓷砖网格（含自定义兼容端点及 DeepSeek、OpenRouter、阿里云百炼 Qwen、智谱 GLM / Coding Plan、Kimi / Kimi For Coding、火山方舟 Ark、硅基流动、MiniMax Anthropic、Ollama 本地免密等 12 项预设），支持 4 种协议（`openai-completions` / `openai-responses` / `anthropic-messages` / `google-generative-ai`）、Base URL 自动裁齐与协议推断、连接测活、端点删除及双栏 `ModelSelectionPanes`（左栏 `/models` 防抖自动拉取与全选，右栏多模型启用、默认激活切换与手动输入 Model ID 兜底）；
+    - **`ExtensionPromptHost.tsx`**：按会话维护 FIFO 队列且支持 `Escape` 自动取消防死锁的扩展交互宿主。
 
 ### 规格三：Electron 主进程纯 TS 模块化架构（严格控制单文件体积，零 Rust）
 
-#### 1. Milestone 1 已落地主进程 9 个模块（`src/main/`）
-- **`index.ts`**：窗口生命周期（`#181818` 底色、跨平台无冲突标题栏）、原生目录/导出对话框与类型化 IPC 路由。
+#### 1. 主进程与共享契约核心模块（`src/shared/` + `src/main/`）
+- **`src/shared/provider-presets.ts`**：定义 `CustomProviderApi` 四协议类型、12 项国内外主流厂商预设 `PROVIDER_PRESETS`、自动裁除误粘贴操作后缀（保留 `/v1`）的 `normalizeProviderBaseUrl()` 与协议智能识别 `inferApiFromBaseUrl()`。
+- **`index.ts`**：窗口生命周期（`#181818` 底色、跨平台无冲突标题栏）、原生目录/导出对话框与类型化 IPC 路由（含 `models:discover`、`models:testConnection`、`models:deleteCustomProvider`）。
 - **`subprocess-env.ts`**：统一封装 `buildNodeSubprocessEnv()`（`ELECTRON_RUN_AS_NODE=1`）、`buildTerminalSubprocessEnv()`（`FORCE_COLOR=1`）、`detectPreferredBrowserChannel()`（系统 `msedge`/`chrome` 自动探测）与打包态 `extraResources/skills` 路径解析。
-- **`config-store.ts`**：管理 `qa-workspace/` 下项目注册表、全局设置、会话自定义标题、隔离 `agent-home/` 凭证及每项目 `{sessions,suites,reports,evidence}` 四大隔离目录。
+- **`config-store.ts`**：管理 `qa-workspace/` 下项目注册表、全局设置（100% 向后兼容旧版单 `modelId` `customProviders`，读取时自动归一化补齐 `models` 数组，编辑未重输密码时自动复用已存凭证，支持 `deleteCustomProvider` 同步清理 `auth.json`）、会话自定义标题及每项目 `{sessions,suites,reports,evidence}` 四大隔离目录。
 - **`session-meta-cache.ts`**：**严格以规范化 `path.resolve(sessionFile)` 为唯一缓存主键**，仅用 `(size, mtimeMs, ino)` 做变更失效校验（彻底规避 Windows 下 `fs.statSync` `ino=0` 导致的跨文件撞车），免 SQLite 秒级列出会话元数据。
 - **`session-tree-ops.ts`**：基于 Pi SDK `SessionManager` 原生有向树实现 `< activeRevision / revisionCount >` 兄弟分支归组、`branchBeforeUserEntry` 编辑分叉、`activateUserSiblingBranch` 分支叶节点跳转及 `deleteUserTurnEntries`（`appendContextEdit(id, null)` 整轮无损移除）。
-- **`transcript-projector.ts`**：纯函数消息投影——包含 `parseSkillBlock` 用户命令还原、**被测目录相对路径与 `qa-workspace/projects/<slug>/...` 工作区短路径（`qa-workspace/suites/...` 等）双层缩写**、**非空会话内存未落盘尾部消息（`liveMessages`）实时补齐投影**、**同一用户提问下连续多步无正文纯工具/思考步骤跨步聚合成单张探查卡**，以及 **LLM 流式中途与工具执行中途（`stopReason === "toolUse"` / `"Operation aborted"`）全场景中止识别**。
+- **`transcript-projector.ts`**：纯函数消息投影——包含 `parseSkillBlock` 用户命令还原、**被测目录相对路径与 `qa-workspace/projects/<slug>/...` 工作区短路径双层缩写**、**非空会话内存未落盘尾部消息（`liveMessages`）实时补齐投影**、**对标 `PI-Desktop` `projectTurnProcess` 的整轮合一投影（同一用户回合内所有 `assistant` 子步全部聚合成唯一一条 `UiChatMessage`，中间思考、过渡文本 `commentary` 与工具调用按序推入 `workSteps` 并汇总 `workStartedAt`/`workDurationMs`，仅最后一个无工具子步的正文作为外部最终答复 `msg.text`）**，以及全场景中止识别。
 - **`extension-ui-bridge.ts`**：桥接 Pi `ExtensionUIContext`（`select`/`confirm`/`input`/`notify`/`setStatus`）。
-- **`model-catalog-service.ts`**：封装 `ModelRuntime`、API Key 写入与自定义 OpenAI 兼容端点注册。
-- **`pi-session-host.ts`**：核心多会话宿主，内置 **`inFlightOpens` 单飞并发打开锁**（无论是否显式传入 `targetSessionFile` 均先解析 `.jsonl` 复用存活实例，杜绝并发创建双 `AgentSession`）、`sendPrompt` 启动第 0ms 视图推送与 `message_end` 落盘微任务刷新；开启 `noSkills: false` 与 `noPromptTemplates: false`，每次 `reload()` 自动把已发现技能与模板的真实目录同步进 `guardCtx.skillDirs`；提示词明确约束遇到 `ERR_CONNECTION_REFUSED` 时立即暂停并引导用户在右栏人工终端启动服务。
+- **`model-catalog-service.ts`**：封装 `ModelRuntime`、多模型多协议动态注册（先 `unregisterProvider` 防残留，免 Key 本地端点自动注入 `apiKey: "local-no-key", authHeader: false` 标记就绪且不发无效鉴权头）、纯 Node `fetch` 多协议 `/models` 自动发现 `discoverProviderModels`（兼容 `{ data }` / `{ models }` / 裸数组与 `/v1/models` 回退）、1-token 兜底连通测活 `testProviderConnection` 与 `deleteCustomProvider`。
+- **`pi-session-host.ts`**：核心多会话宿主，内置 **`inFlightOpens` 单飞并发打开锁**、`sendPrompt` 启动第 0ms 视图推送、助手子步 `message_end` 落盘后微任务清空 `liveThinking`/`liveText` 防重影、**后台非激活项目写完测试报告仅弹 Toast 不抢切前景抽屉**；开启 `noSkills: false` 与 `noPromptTemplates: false`，每次 `reload()` 自动同步 `guardCtx.skillDirs`。
 - **`guards/path-secret-guard.ts`**：工具调用前物理拦截越界、符号链接逃逸、敏感密钥读取与非允许目录写入，并对目录搜索结果脱敏。
 
 #### 2. Milestone 2 & Milestone 3 核心模块与三条防跑偏硬契约
@@ -80,20 +85,20 @@
 1. **`BrowserStageView.tsx`（右栏按项目隔离实时双向浏览器 + 零 DOM 污染 AI 光标动画层）**
    - **顶栏对标 `PI-Desktop` `browser.html`**：采用 `36px` 高紧凑工具栏，左侧 `28×28` 无描边圆角后退 / 前进 / 刷新（`isLoading` 时切换为停止加载 `browser:stop`）按钮 + 中间胶囊圆角 URL 地址栏（`--radius-pill`）+ **节奏开关胶囊（`👁️ 演示` 默认 `420ms` 视觉驻留 ↔ `⚡ 极速` `0ms` 全速）** + **视口切换胶囊（`自适应` 1:1 铺满 ↔ `1280×800` 桌面锁定）** + 右侧「保存登录态」胶囊按钮，全程严守零裸色值门禁；
    - **`ResizeObserver` 1:1 动态视口与原生错误覆盖层**：默认 `fit` 模式通过 `ResizeObserver`（`80ms` 防抖，隐藏或 `< 240×180` 自动跳过）驱动 CDP `Emulation.setDeviceMetricsOverride` 与 `Page.startScreencast` 实时 1:1 铺满消除黑边；发生 `loadError` 或未打开有效页面时隐藏 `<canvas>`（绝不暴露刺眼白底原生错误页），渲染基于 `tokens.css` 的原生状态引导卡（本地端口拒绝连接时提供一键 **「`>_ 去右栏终端启动服务`」** 按钮直达终端页签）；
-   - **画布外置 `pointer-events: none` AI 操作可视化层（对标 `computer-cursor.css`）**：在 `<canvas>` 实际渲染矩形上方建立 1:1 百分比对齐穿透层（兼容 `fit` 与 `1280×800` 双模式，100% 引用 `tokens.css` 语义变量），实时渲染 **`180ms` 贝塞尔平滑指针**、**目标控件高亮框**、**`600ms` 扩散消隐水波纹（Ripple）** 与 **防边缘裁切的动作胶囊提示牌**（如 `点击 · Submit Order`、`输入 · "-2"`，`1.6s` 自动柔和淡出）；
+   - **画布外置 `pointer-events: none` AI 操作可视化层（对标 `computer-cursor.css`）**：在 `<canvas>` 实际渲染矩形上方建立 1:1 百分比对齐穿透层（监听 `[isVisible, showCanvas]` 在首帧显隐切换时同步 `requestAnimationFrame` 对齐矩形，兼容 `fit` 与 `1280×800` 双模式，100% 引用 `tokens.css` 语义变量），实时渲染 **`180ms` 贝塞尔平滑指针**、**目标控件高亮框**、**`600ms` 扩散消隐水波纹（Ripple）** 与 **防边缘裁切的动作胶囊提示牌**（`1.6s` 自动柔和淡出）；
    - **全输入转发与跨项目 0ms 恢复**：精准换算坐标转发鼠标与键盘事件，支持 `Cmd/Ctrl+V` 粘贴与中文输入法（走 CDP `Input.insertText`）；随 `activeProject` 切换 **0ms 原位恢复对应项目的独立页面帧、已填表单与实时测试画面**。
 2. **`src/main/services/browser-cdp-hub.ts`（按项目物理分池的受控浏览器与零污染取证中枢）**
-   - **按项目独立浏览器池（`Map<projectId, ProjectBrowserInstance>`）+ 按需懒加载与空闲上限回收（`MAX_PROJECT_BROWSERS = 3`）**：废弃单实例切换清场，与 `TerminalShellHub` 完全对称地按 `projectId` 独立拥有临时 `userDataDir`、独立 `--remote-debugging-port=0` CDP 端口、独立 `RawCdpMultiplexer`、独立 `diagnostics` 计数、独立 `lastScreencastFrame` 与独立 `evidence/auth/storageState.json`（进程级天然物理隔离 Cookie 与登录态）；未用到浏览器的项目占 `0` 进程，实例数超 `3` 个时仅淘汰最早且 `!isProjectStreaming(projectId)` 的空闲项目（绝不打断后台正在跑测试的项目，被淘汰项目下次执行时由 `before_agent_start` 自动拉起热重连）；修改 `preferredBrowserChannel` 时仅立即重启空闲实例，流式运行中实例待本轮 `agent_settled` 后生效；
-   - **同项目多会话标签页亲和（`sessionTargetMap`）+ `about:blank` 不抢焦点**：`Target.targetCreated` 遇到初始空白页仅后台 `attach` 挂载监听，绝不抢走已有有效页面的 `activeTargetId`（仅实际发起非空白 `http(s)` 导航或交互时激活）；通过 `sessionTargetMap` 记录各会话操作的标签页，同项目切会话时有绑定有效页则自动切过去，纯文字会话则保留当前项目有效画面绝不闪白；
-   - **零 DOM 污染 CDP 动作探针与诊断去噪**：通过 `Runtime.addBinding({ name: "__piQaReportAction" })` + 捕获阶段被动事件监听提取 `mousedown`/`click`/`focusin`/`input`/`change` 的视口坐标、矩形框与可读标签（**被测页面 DOM 节点数 100% 零增加**，确保截图取证与断言绝对纯净），并在 `250ms` 人工 `<canvas>` 输入窗口内自动过滤人工自身操作；同时集成 `normalizeUrl()`、`--disable-auto-reload`、双通道 Console/Network `100` 条环形缓冲（过滤 `chrome-error://` 并对连续重复网络错误去重，异常落盘至只读 `evidence/browser/`）及 `Emulation.setFocusEmulationEnabled({ enabled: true })`。
+   - **按项目独立浏览器池（`Map<projectId, ProjectBrowserInstance>`）+ 按需懒加载与空闲上限回收（`MAX_PROJECT_BROWSERS = 3`）**：按 `projectId` 独立拥有临时 `userDataDir`、独立 `--remote-debugging-port=0` CDP 端口、独立 `RawCdpMultiplexer`、独立 `diagnostics` 计数、独立 `lastScreencastFrame` 与独立 `evidence/auth/storageState.json`（进程级天然物理隔离 Cookie 与登录态）；未用到浏览器的项目占 `0` 进程，实例数超 `3` 个时仅淘汰最早且 `!isProjectStreaming(projectId)` 的空闲项目；修改 `preferredBrowserChannel` 时仅立即重启空闲实例，流式运行中实例待本轮 `agent_settled` 后生效；
+   - **同项目多会话标签页亲和（`sessionTargetMap`）+ `about:blank` 不抢焦点**：`Target.targetCreated` 遇到初始空白页仅后台 `attach` 挂载监听，绝不抢走已有有效页面的 `activeTargetId`；通过 `sessionTargetMap` 记录各会话操作的标签页，同项目切会话平滑切换或保留有效画面；
+   - **零 DOM 污染 CDP 动作探针与诊断去噪**：通过 `Runtime.addBinding({ name: "__piQaReportAction" })` + 捕获阶段被动事件监听提取视口坐标、矩形框与可读标签（**被测页面 DOM 节点数 100% 零增加**），并在 `250ms` 人工 `<canvas>` 输入窗口内自动过滤人工自身操作；集成 `normalizeUrl()`、`--disable-auto-reload`、双通道 Console/Network `100` 条环形缓冲（异常落盘至只读 `evidence/browser/`）及 `Emulation.setFocusEmulationEnabled({ enabled: true })`。
 3. **`src/main/services/playwright-mcp-bridge.ts` + `pi-session-host.ts` + `path-secret-guard.ts`（AI 浏览器工具桥与演示节拍）**
-   - **按项目绑定直出 `@playwright/mcp`**：向 `DefaultResourceLoader` 注入 `createMcpExtension()`（锁定隔离 `loadConfig` 与 `mcp.log`），在 `before_agent_start` 按 `projectId` 懒启动或热重连项目专属 `--cdp-endpoint`；交互类 `mcp__playwright__*` 工具在 `visualPacing === true` 时自动施加前对焦 + 执行后 `420ms` 视觉驻留并抓取最新帧（**完整保留 `browser_type` 原生 `fill` 清空语义**，切至「极速」时 `0ms` 全速执行）；
+   - **按项目绑定直出 `@playwright/mcp`**：向 `DefaultResourceLoader` 注入 `createMcpExtension()`，在 `before_agent_start` 按 `projectId` 懒启动或热重连项目专属 `--cdp-endpoint`（轮询 `pi.getActiveTools().includes("mcp__playwright__browser_navigate")` 消除 `hideTools` 隐藏态假阳性）；交互类 `mcp__playwright__*` 工具在 `visualPacing === true` 时自动施加前对焦 + 执行后 `420ms` 视觉驻留并抓取最新帧（切至「极速」时 `0ms` 全速执行）；
    - **MCP 本地路径护栏覆盖**：在 `path-secret-guard.ts` 中对 `mcp__playwright__browser_file_upload` 等含本地路径参数的 MCP 工具施加密钥文件拉黑与绑定边界越界拦截。
 4. **`src/main/services/terminal-shell-hub.ts` + `TerminalView.tsx`（按项目隔离的人工彩色终端池，对模型物理隐藏）**
-   - **按项目分池隔离与回放缓冲（对标 `PI-Desktop` `terminal.ts`）**：`TerminalShellHub` 采用 `Map<projectId, ProjectTerminalInstance>` 按绑定项目独立管理 Shell 子进程、固定 `rootDir` `cwd` 与有界输出环形缓冲（`64KB` / `300` 条块，通过 `terminal:state` 无损回放），项目 A 挂着后台服务时切去项目 B 直接进入项目 B 根目录干净终端，切回项目 A 原服务与实时日志完好无损；探测本机可用 Shell 列表供切换（Windows `pwsh` / `powershell` / `cmd` / `git-bash`，macOS/Linux `$SHELL` / `zsh` / `bash` / `sh`），注入 `FORCE_COLOR=1`，对 AI 工具注册表 100% 物理不可见；
-   - **纯 TS ANSI 解析与进程树干净回收**：`TerminalView.tsx` 采用纯 TS 解析 ANSI SGR 色彩序列并严格映射至 `tokens.css` 语义变量（零裸色值），支持按项目记忆历史命令、中断、清屏与重启；中断、删除项目或退出应用时 Windows 调用 `taskkill /PID <pid> /T /F`、Unix 向负 PID 进程组发送信号，彻底清理整棵子进程树防端口残留。
+   - **按项目分池隔离与回放缓冲（对标 `PI-Desktop` `terminal.ts`）**：`TerminalShellHub` 采用 `Map<projectId, ProjectTerminalInstance>` 按绑定项目独立管理 Shell 子进程、固定 `rootDir` `cwd` 与有界输出环形缓冲（`64KB` / `300` 条块），探测本机可用 Shell 列表供切换，注入 `FORCE_COLOR=1`，对 AI 工具注册表 100% 物理不可见；
+   - **纯 TS ANSI 解析与进程树干净回收**：`TerminalView.tsx` 纯 TS 解析 ANSI SGR 色彩序列映射至 `tokens.css` 语义变量（零裸色值），退出或删除项目时跨平台干净回收整棵子进程树。
 5. **配套自动化门禁 `scripts/verify-m2.ts`（合入 `package.json` `verify:m2`）**
-   - 自动化覆盖：① 非空会话未落盘尾部消息投影、并发打开 `inFlightOpens` 单飞复用与 `qa-workspace` 短路径缩写；② 按项目独立浏览器池（独立 CDP 端口、跨项目保留页面 URL/DOM/帧缓存不跳 `about:blank`、跨项目 Cookie 严格 `0` 泄漏、空闲上限回收保护流式实例）与同项目新建 `about:blank` 不抢夺 `activeTargetId`；③ 零 DOM 污染 `onAgentAction` 坐标/标签上报（被测页面 DOM 节点数零增加 + 人工输入窗口自动过滤）；④ `TerminalShellHub` 按 `projectId` 多实例隔离与环形缓冲回放，以及 `check-style-tokens.mjs` 渲染层零裸色值检查。
+   - 自动化覆盖：① 非空会话未落盘尾部消息投影、并发打开 `inFlightOpens` 单飞复用与 `qa-workspace` 短路径缩写；② 按项目独立浏览器池（双独立 CDP 端口、零 Cookie 泄漏、跨项目保留 DOM/帧缓存）与 `about:blank` 不抢占；③ 零 DOM 污染 `onAgentAction` 坐标/标签上报与人工输入窗口过滤；④ `TerminalShellHub` 多项目隔离与环形缓冲回放；⑤ **`TurnProcess` 多步对话整轮合一投影（中间 `commentary`/工具进 `workSteps`，`msg.text` 仅保留最终结论，保留报告路径）**；⑥ **`normalizeProviderBaseUrl`、本地 Mock `/v1/models` 模型自动发现、多模型多协议（含 `anthropic-messages` 与免 Key 本地端点）注册及 `deleteCustomProvider` 清理**；以及 `check-style-tokens.mjs` 全仓渲染层零裸色值检查。
 
 ### 规格四：洁净室版权合规与自动化裸色值门禁
 
@@ -105,6 +110,6 @@
 ## 三、 四阶段路线图与 Git 分支封板节奏
 
 1. **Milestone 1（已完成封板 `v0.1.0-m1`）**：对齐四大规格的三栏桌面工作台、用户消息分支树与全场景中断恢复、跨步探查聚合、`path-secret-guard.ts`、原生 Skill/提示词模板生态打通与 `verify:m1` 自动化门禁。
-2. **Milestone 2（分支 `feat/milestone-2`）**：落地 `browser-cdp-hub.ts`（含活跃 Page 自动跟踪与 `storageState.json` 保存）+ `@playwright/mcp` 右栏实时双向浏览器直播 + 跨平台彩色人工终端。
+2. **Milestone 2（分支 `feat/milestone-2`）**：落地按项目隔离受控浏览器池 `browser-cdp-hub.ts`（含零 DOM 污染 AI 光标动画、演示/极速切换与 `storageState.json` 保存）+ `@playwright/mcp` 共享浏览器桥 + 按项目隔离彩色人工终端池 + 预设厂商瓷砖与多协议 `/models` 自动发现选模工作台 + `TurnProcess` 统一 `Work` 自动折叠时间轴。
 3. **Milestone 3（分支 `feat/milestone-3`）**：落地 `http_probe` 脱敏取证（复用 `storageState.json`）+ 放宽版 `ast-assertion-gate.ts` + 内置 `Vitest`/`Playwright` 运行器（右栏实时同步画面 + 被测目录前后快照校验）+ 带源码行号归因的测试报告预览与导出。
 4. **Milestone 4（分支 `feat/milestone-4`）**：外部独立被测项目端到端闭环验收 + Windows `.exe` / macOS `.dmg` 打包验证 + 一键替换参考项目 `tokens.css` 色系与 `BrandLogo`。

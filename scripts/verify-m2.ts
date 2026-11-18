@@ -28,6 +28,11 @@ import {
 } from "../src/main/transcript-projector.js";
 import { parseAnsiToSpans } from "../src/renderer/components/TerminalView.js";
 import type { BrowserAgentActionEvent } from "../src/shared/ipc-types.js";
+import {
+  inferApiFromBaseUrl,
+  normalizeProviderBaseUrl,
+  PROVIDER_PRESETS,
+} from "../src/shared/provider-presets.js";
 
 async function findClosedLocalPort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -56,6 +61,7 @@ async function main(): Promise<void> {
   fs.writeFileSync(path.join(outsideDir, "outside.txt"), "outside\n");
 
   let server: http.Server | null = null;
+  let mockModelsServer: http.Server | null = null;
   let browserHub: BrowserCdpHub | null = null;
   let terminalHub: TerminalShellHub | null = null;
   let host: PiSessionHost | null = null;
@@ -621,17 +627,265 @@ async function main(): Promise<void> {
     assert.ok(!activeToolNames.includes("bash"));
     assert.ok(!activeToolNames.some((n) => n.toLowerCase().includes("terminal")));
 
+    // -------------------------------------------------------------------------
+    // 6. Verify TurnProcess Whole-Turn Aggregation (`workSteps` vs final `msg.text`)
+    // -------------------------------------------------------------------------
+    const turnSm = SessionManager.inMemory(sutDir);
+    const zeroTurnUsage = {
+      input: 10,
+      output: 10,
+      cacheRead: 0,
+      cacheWrite: 0,
+      totalTokens: 20,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+    };
+    const baseTs = Date.now() - 12_000;
+    const mockReportPath = path.join(dirs.reportsDir, "qa-summary.md");
+
+    turnSm.appendMessage({
+      role: "user",
+      content: [{ type: "text", text: "/contract-review 审查契约并生成报告" }],
+      timestamp: baseTs,
+    } as never);
+
+    // Sub-step 1: thinking + intermediate transition text + readonly `read` tool
+    turnSm.appendMessage({
+      role: "assistant",
+      content: [
+        { type: "thinking", thinking: "先查找项目接口文档" },
+        { type: "text", text: "我先读取项目的接口文档核对字段契约…" },
+        {
+          type: "toolCall",
+          id: "tp-1",
+          name: "read",
+          arguments: { path: path.join(sutDir, ".env.example") },
+        },
+      ],
+      api: "openai-completions",
+      provider: "openai",
+      model: "gpt-4o",
+      usage: zeroTurnUsage,
+      stopReason: "toolUse",
+      timestamp: baseTs + 1000,
+    } as never);
+    turnSm.appendMessage({
+      role: "toolResult",
+      toolCallId: "tp-1",
+      toolName: "read",
+      content: [{ type: "text", text: "API_SECRET=placeholder" }],
+      isError: false,
+      durationMs: 40,
+      timestamp: baseTs + 1040,
+    } as never);
+
+    // Sub-step 2: intermediate transition text + `write` report tool
+    turnSm.appendMessage({
+      role: "assistant",
+      content: [
+        { type: "thinking", thinking: "整理审查结论写入测试报告" },
+        { type: "text", text: "已确认契约细节，正在落盘生成结构化测试报告…" },
+        {
+          type: "toolCall",
+          id: "tp-2",
+          name: "write",
+          arguments: { path: mockReportPath, content: "# QA Report\n" },
+        },
+      ],
+      api: "openai-completions",
+      provider: "openai",
+      model: "gpt-4o",
+      usage: zeroTurnUsage,
+      stopReason: "toolUse",
+      timestamp: baseTs + 4000,
+    } as never);
+    turnSm.appendMessage({
+      role: "toolResult",
+      toolCallId: "tp-2",
+      toolName: "write",
+      content: [{ type: "text", text: "Wrote report" }],
+      isError: false,
+      durationMs: 25,
+      timestamp: baseTs + 4025,
+    } as never);
+
+    // Sub-step 3: final user-facing conclusion (`toolCards.length === 0`)
+    turnSm.appendMessage({
+      role: "assistant",
+      content: [
+        { type: "thinking", thinking: "汇总最终结论返回给用户" },
+        { type: "text", text: "契约审查已完成，共发现 2 项边界风险，详见右栏测试报告。" },
+      ],
+      api: "openai-completions",
+      provider: "openai",
+      model: "gpt-4o",
+      usage: zeroTurnUsage,
+      stopReason: "stop",
+      timestamp: baseTs + 9000,
+    } as never);
+
+    const turnProjected = projectSessionTranscript(
+      turnSm,
+      [],
+      sutDir,
+      dirs.reportsDir,
+      false,
+      dirs.projectWorkspaceDir
+    );
+    assert.equal(
+      turnProjected.length,
+      2,
+      "All assistant sub-steps (including intermediate commentary) must unify into 1 assistant message"
+    );
+    const unifiedAssistant = turnProjected[1];
+    assert.equal(
+      unifiedAssistant.text,
+      "契约审查已完成，共发现 2 项边界风险，详见右栏测试报告。",
+      "msg.text must ONLY contain the final conclusion, excluding intermediate commentary"
+    );
+    assert.ok(unifiedAssistant.workSteps && unifiedAssistant.workSteps.length === 7);
+    assert.deepEqual(
+      unifiedAssistant.workSteps!.map((s) => s.kind),
+      ["thinking", "commentary", "tool", "thinking", "commentary", "tool", "thinking"]
+    );
+    const reportStep = unifiedAssistant.workSteps![5];
+    assert.equal(reportStep.kind, "tool");
+    if (reportStep.kind === "tool") {
+      assert.equal(reportStep.card.reportFilePath, mockReportPath);
+    }
+    assert.ok((unifiedAssistant.workDurationMs ?? 0) >= 8000);
+
+    // -------------------------------------------------------------------------
+    // 7. Verify Provider Presets, `normalizeProviderBaseUrl`, `/v1/models` Auto-Discovery,
+    //    Multi-Model + Multi-Protocol (`anthropic-messages` & Keyless Local) Registration & Delete
+    // -------------------------------------------------------------------------
+    assert.ok(PROVIDER_PRESETS.length >= 12);
+    assert.equal(
+      normalizeProviderBaseUrl("  https://api.openai.com/v1/chat/completions/  ", "openai-completions"),
+      "https://api.openai.com/v1"
+    );
+    assert.equal(
+      normalizeProviderBaseUrl("https://api.deepseek.com/chat/completions", "openai-completions"),
+      "https://api.deepseek.com"
+    );
+    assert.equal(
+      normalizeProviderBaseUrl("https://api.minimaxi.com/anthropic/v1/messages/", "anthropic-messages"),
+      "https://api.minimaxi.com/anthropic/v1"
+    );
+    assert.equal(
+      inferApiFromBaseUrl("https://api.minimaxi.com/anthropic/v1/messages"),
+      "anthropic-messages"
+    );
+    assert.equal(
+      inferApiFromBaseUrl("https://generativelanguage.googleapis.com/v1beta"),
+      "google-generative-ai"
+    );
+
+    let lastModelsAuthHeader = "";
+    mockModelsServer = http.createServer((req, res) => {
+      if (req.url === "/v1/models") {
+        lastModelsAuthHeader = String(req.headers.authorization ?? req.headers["x-api-key"] ?? "");
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            data: [
+              { id: "mock-coder-pro", name: "Mock Coder Pro", context_window: 200000 },
+              { id: "mock-reasoner-r1", name: "Mock Reasoner R1", context_length: 131072 },
+            ],
+          })
+        );
+        return;
+      }
+      res.writeHead(404, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "not_found" }));
+    });
+    await new Promise<void>((resolve) =>
+      mockModelsServer!.listen(0, "127.0.0.1", () => resolve())
+    );
+    const mockPort = (mockModelsServer.address() as net.AddressInfo).port;
+    const mockGatewayBase = `http://127.0.0.1:${mockPort}`;
+
+    // 7a. Discover models with base URL fallback (`${base}/models` -> 404 -> `${base}/v1/models` -> 200)
+    const discovered = await host.discoverProviderModels({
+      baseUrl: `${mockGatewayBase}/chat/completions`,
+      apiKey: "sk-mock-discover-123",
+      api: "openai-completions",
+    });
+    assert.equal(discovered.ok, true);
+    assert.equal(discovered.models.length, 2);
+    assert.equal(discovered.models[0].id, "mock-coder-pro");
+    assert.equal(discovered.models[0].contextWindow, 200000);
+    assert.equal(lastModelsAuthHeader, "Bearer sk-mock-discover-123");
+
+    const connTest = await host.testProviderConnection({
+      baseUrl: mockGatewayBase,
+      apiKey: "sk-mock-discover-123",
+      api: "openai-completions",
+    });
+    assert.equal(connTest.ok, true);
+    assert.ok(connTest.latencyMs >= 1);
+
+    // 7b. Register multi-model Anthropic-compatible provider + keyless local Ollama provider
+    const catAfterAnthropic = await host.saveCustomProvider({
+      providerId: "kimi-for-coding",
+      displayName: "Kimi For Coding",
+      presetId: "kimi-for-coding",
+      baseUrl: `${mockGatewayBase}/v1/messages`,
+      api: "anthropic-messages",
+      apiKey: "sk-kimi-secret",
+      modelId: "kimi-k2-coding",
+      models: [
+        { id: "kimi-k2-coding", name: "Kimi K2 Coding", contextWindow: 256000 },
+        { id: "kimi-k2-fast", name: "Kimi K2 Fast", contextWindow: 128000 },
+      ],
+    });
+    const kimiModels = catAfterAnthropic.models.filter((m) => m.provider === "kimi-for-coding");
+    assert.equal(kimiModels.length, 2, "Must register all selected models for custom provider");
+    assert.ok(kimiModels.every((m) => m.configured), "Registered custom models must be configured");
+    assert.equal(catAfterAnthropic.selectedProvider, "kimi-for-coding");
+    assert.equal(catAfterAnthropic.selectedModelId, "kimi-k2-coding");
+
+    const catAfterKeyless = await host.saveCustomProvider({
+      providerId: "ollama-local",
+      displayName: "Ollama Local",
+      presetId: "ollama",
+      baseUrl: `${mockGatewayBase}/v1`,
+      api: "openai-completions",
+      apiKey: "",
+      modelId: "qwen2.5-coder:32b",
+      models: [{ id: "qwen2.5-coder:32b", contextWindow: 65536 }],
+    });
+    const ollamaEntry = catAfterKeyless.models.find(
+      (m) => m.provider === "ollama-local" && m.modelId === "qwen2.5-coder:32b"
+    );
+    assert.ok(ollamaEntry?.configured, "Keyless local Ollama endpoint must be marked configured");
+
+    // 7c. Delete custom provider & verify clean removal
+    const catAfterDelete = await host.deleteCustomProvider("kimi-for-coding");
+    assert.equal(
+      catAfterDelete.customProviders.some((c) => c.providerId === "kimi-for-coding"),
+      false
+    );
+    assert.equal(
+      catAfterDelete.models.some((m) => m.provider === "kimi-for-coding"),
+      false,
+      "Deleted custom provider models must be unregistered from ModelRuntime"
+    );
+
     // Ensure both target SUT directories remained 100% untouched
     assert.deepEqual(fs.readdirSync(sutDir).sort(), [".env", ".env.example", "fixtures"]);
     assert.deepEqual(fs.readdirSync(sutDirB), []);
 
     console.log(
-      `✅ verify-m2: Per-Project Browser Pool (2 isolated CDP ports, 0-cookie leak, DOM/frame preserved) + about:blank Non-Preemption + Zero-DOM-Pollution AI Action Probe (${capturedAgentActions.length} events, +0 DOM nodes, human input filtered) + Multi-Project Terminal Pool (${termStateA.shellLabel}) + @playwright/mcp (${activeToolNames.filter((t) => t.startsWith("mcp__playwright__")).length} direct tools) ALL PASSED.`
+      `✅ verify-m2: Per-Project Browser Pool (2 isolated CDP ports, 0-cookie leak, DOM/frame preserved) + about:blank Non-Preemption + Zero-DOM-Pollution AI Action Probe (${capturedAgentActions.length} events, +0 DOM nodes, human input filtered) + Multi-Project Terminal Pool (${termStateA.shellLabel}) + @playwright/mcp (${activeToolNames.filter((t) => t.startsWith("mcp__playwright__")).length} direct tools) + TurnProcess Whole-Turn Timeline + Multi-Protocol /models Discovery (${discovered.models.length} models) ALL PASSED.`
     );
   } finally {
     await host?.disposeAll().catch(() => undefined);
     await browserHub?.dispose().catch(() => undefined);
     await terminalHub?.dispose().catch(() => undefined);
+    if (mockModelsServer) {
+      mockModelsServer.closeAllConnections?.();
+      await new Promise<void>((resolve) => mockModelsServer!.close(() => resolve()));
+    }
     if (server) {
       server.closeAllConnections?.();
       await new Promise<void>((resolve) => server!.close(() => resolve()));

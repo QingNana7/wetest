@@ -10,7 +10,7 @@ import {
 } from "lucide-react";
 import type { UiToolCard } from "../../shared/ipc-types.js";
 
-const READONLY_PROBE_TOOLS = new Set(["read", "grep", "find", "ls"]);
+export const READONLY_PROBE_TOOLS = new Set(["read", "grep", "find", "ls"]);
 
 type GroupedBucket =
   | { kind: "readonly-batch"; cards: UiToolCard[] }
@@ -22,7 +22,7 @@ function formatMs(ms?: number): string {
   return `${(ms / 1000).toFixed(1)}s`;
 }
 
-const SingleCardRow: React.FC<{
+export const SingleCardRow: React.FC<{
   card: UiToolCard;
   onOpenReport: (reportPath: string) => void;
 }> = ({ card, onOpenReport }) => {
@@ -87,7 +87,7 @@ const SingleCardRow: React.FC<{
   );
 };
 
-const ReadonlyBatchGroup: React.FC<{ cards: UiToolCard[] }> = ({ cards }) => {
+export const ReadonlyBatchGroup: React.FC<{ cards: UiToolCard[] }> = ({ cards }) => {
   const [expanded, setExpanded] = useState(false);
   const [openSubId, setOpenSubId] = useState<string | null>(null);
 

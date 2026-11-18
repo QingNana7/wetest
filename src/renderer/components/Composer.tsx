@@ -1,10 +1,12 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { Clock, Cpu, Send, Square, Zap } from "lucide-react";
+import { Clock, Send, Square, Zap } from "lucide-react";
 import type {
   ActiveSessionView,
+  ModelCatalogState,
   QaThinkingLevel,
   SkillItem,
 } from "../../shared/ipc-types.js";
+import { ComposerModelPicker } from "./ComposerModelPicker.js";
 import { ContextUsageBadge } from "./ContextUsageBadge.js";
 import { SlashMenu, type SlashCandidateItem } from "./SlashMenu.js";
 
@@ -13,8 +15,14 @@ interface ComposerProps {
   onChangeInput: (val: string) => void;
   textareaRef: React.RefObject<HTMLTextAreaElement | null>;
   sessionView: ActiveSessionView | null;
+  catalog: ModelCatalogState | null;
   skills: SkillItem[];
   onOpenModelSettings: () => void;
+  onSelectModel: (
+    provider: string,
+    modelId: string,
+    thinkingLevel: QaThinkingLevel
+  ) => Promise<void>;
   onChangeThinkingLevel: (level: QaThinkingLevel) => Promise<void>;
   onSendPrompt: (text: string, streamingBehavior?: "steer" | "followUp") => Promise<void>;
   onAbort: () => Promise<void>;
@@ -26,8 +34,10 @@ export const Composer: React.FC<ComposerProps> = ({
   onChangeInput,
   textareaRef,
   sessionView,
+  catalog,
   skills,
   onOpenModelSettings,
+  onSelectModel,
   onChangeThinkingLevel,
   onSendPrompt,
   onAbort,
@@ -152,27 +162,15 @@ export const Composer: React.FC<ComposerProps> = ({
               <span>Skills ({skills.length})</span>
             </button>
 
-            <button
-              type="button"
-              className="composer-pill-btn"
-              onClick={onOpenModelSettings}
-              title="点击切换模型或配置厂商 API Key"
-            >
-              <Cpu size={12} />
-              <span>{sessionView?.activeModelLabel ?? "配置模型"}</span>
-            </button>
-
-            <select
-              className="composer-pill-btn"
-              value={sessionView?.thinkingLevel ?? "medium"}
-              onChange={(e) => void onChangeThinkingLevel(e.target.value as QaThinkingLevel)}
-              title="推理思考强度"
-            >
-              <option value="off">思考: Off</option>
-              <option value="low">思考: Low</option>
-              <option value="medium">思考: Medium</option>
-              <option value="high">思考: High</option>
-            </select>
+            <ComposerModelPicker
+              catalog={catalog}
+              activeModelLabel={sessionView?.activeModelLabel ?? "配置模型"}
+              thinkingLevel={sessionView?.thinkingLevel ?? catalog?.thinkingLevel ?? "medium"}
+              onSelectModel={onSelectModel}
+              onChangeThinkingLevel={onChangeThinkingLevel}
+              onOpenModelSettings={onOpenModelSettings}
+              onAfterSelectFocus={() => textareaRef.current?.focus()}
+            />
           </div>
 
           <div className="composer-right-controls">
