@@ -121,8 +121,22 @@ try {
     "Should discover community pi-package prompt template"
   );
 
-  const catalog = await host.getModelCatalogState();
+  const initialCatalog = await host.getModelCatalogState();
+  // Converged catalog invariant: `providers` and `models` strictly equal configured `customProviders`
+  assert.equal(initialCatalog.providers.length, initialCatalog.customProviders.length);
+
+  const catalog = await host.saveCustomProvider({
+    providerId: "ollama-unit-check",
+    displayName: "Ollama Unit",
+    presetId: "ollama",
+    baseUrl: "http://127.0.0.1:11434/v1",
+    api: "openai-completions",
+    apiKey: "",
+    modelId: "qwen2.5-coder:32b",
+    models: [{ id: "qwen2.5-coder:32b", contextWindow: 65536 }],
+  });
   assert.ok(catalog.models.length > 0);
+  assert.ok(catalog.providers.every((p) => p.configured === true));
 
   // 4. SessionManager tree revisions (< 1 / 2 >) + aborted turn projection + turn deletion
   const treeSm = SessionManager.inMemory(tmpWs);

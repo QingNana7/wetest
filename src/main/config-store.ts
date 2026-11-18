@@ -299,6 +299,7 @@ export class ConfigStore {
       selectedModelId: hint.model,
       thinkingLevel: "medium",
       customProviders: [],
+      migratedBuiltinProviders: [],
       communitySkillPaths: [],
       communityPackages: [],
       preferredBrowserChannel: "auto",
@@ -319,6 +320,9 @@ export class ConfigStore {
         selectedModelId: parsed.selectedModelId ?? defaults.selectedModelId,
         thinkingLevel: parsed.thinkingLevel ?? "medium",
         customProviders: normalizedCustom,
+        migratedBuiltinProviders: Array.isArray(parsed.migratedBuiltinProviders)
+          ? parsed.migratedBuiltinProviders.filter((id): id is string => typeof id === "string")
+          : [],
         communitySkillPaths: Array.isArray(parsed.communitySkillPaths) ? parsed.communitySkillPaths : [],
         communityPackages: Array.isArray(parsed.communityPackages) ? parsed.communityPackages : [],
         preferredBrowserChannel: parsed.preferredBrowserChannel ?? "auto",
@@ -389,6 +393,7 @@ export class ConfigStore {
   upsertCustomProvider(custom: CustomProviderConfig): HarnessSettings {
     const settings = this.loadSettings();
     const idx = settings.customProviders.findIndex((c) => c.providerId === custom.providerId);
+    const isNewService = idx < 0;
     const fallbackKey =
       (idx >= 0 ? settings.customProviders[idx].apiKey : "") ||
       this.readAuthFileApiKey(custom.providerId);
@@ -399,8 +404,19 @@ export class ConfigStore {
     } else {
       settings.customProviders.push(normalized);
     }
-    settings.selectedProvider = normalized.providerId;
-    settings.selectedModelId = normalized.modelId;
+
+    const activeValid = settings.customProviders.some(
+      (c) => c.providerId === settings.selectedProvider
+    );
+    if (
+      isNewService ||
+      !activeValid ||
+      settings.selectedProvider === normalized.providerId
+    ) {
+      settings.selectedProvider = normalized.providerId;
+      settings.selectedModelId = normalized.modelId;
+    }
+
     this.saveSettings(settings);
     if (normalized.apiKey.trim()) {
       this.persistProviderApiKey(normalized.providerId, normalized.apiKey.trim());
@@ -415,10 +431,14 @@ export class ConfigStore {
     settings.customProviders = settings.customProviders.filter(
       (c) => c.providerId !== providerId
     );
+    const migrated = new Set(settings.migratedBuiltinProviders ?? []);
+    migrated.add(providerId);
+    settings.migratedBuiltinProviders = [...migrated];
     this.persistProviderApiKey(providerId, "");
     if (settings.selectedProvider === providerId) {
-      settings.selectedProvider = undefined;
-      settings.selectedModelId = undefined;
+      const nextFallback = settings.customProviders[0];
+      settings.selectedProvider = nextFallback?.providerId;
+      settings.selectedModelId = nextFallback?.modelId;
     }
     this.saveSettings(settings);
     return settings;

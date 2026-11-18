@@ -31,6 +31,7 @@ import type { BrowserAgentActionEvent } from "../src/shared/ipc-types.js";
 import {
   inferApiFromBaseUrl,
   normalizeProviderBaseUrl,
+  pickRecommendedModels,
   PROVIDER_PRESETS,
 } from "../src/shared/provider-presets.js";
 
@@ -758,7 +759,21 @@ async function main(): Promise<void> {
     // 7. Verify Provider Presets, `normalizeProviderBaseUrl`, `/v1/models` Auto-Discovery,
     //    Multi-Model + Multi-Protocol (`anthropic-messages` & Keyless Local) Registration & Delete
     // -------------------------------------------------------------------------
-    assert.ok(PROVIDER_PRESETS.length >= 12);
+    assert.equal(PROVIDER_PRESETS.length, 30, "Must provide 30 unified API-key/local presets");
+    assert.equal(PROVIDER_PRESETS[0].id, "custom");
+    assert.equal(PROVIDER_PRESETS[0].monogram, "+");
+
+    const recPicked = pickRecommendedModels([
+      { id: "text-embedding-3-large", name: "Embedding" },
+      { id: "whisper-large-v3", name: "Whisper" },
+      { id: "deepseek-chat", name: "DeepSeek Chat" },
+      { id: "deepseek-reasoner", name: "DeepSeek Reasoner" },
+      { id: "other-misc-model", name: "Other" },
+    ]);
+    assert.deepEqual(
+      recPicked.map((m) => m.id),
+      ["deepseek-chat", "deepseek-reasoner"]
+    );
     assert.equal(
       normalizeProviderBaseUrl("  https://api.openai.com/v1/chat/completions/  ", "openai-completions"),
       "https://api.openai.com/v1"
@@ -811,10 +826,22 @@ async function main(): Promise<void> {
       api: "openai-completions",
     });
     assert.equal(discovered.ok, true);
+    assert.equal(discovered.source, "live");
     assert.equal(discovered.models.length, 2);
     assert.equal(discovered.models[0].id, "mock-coder-pro");
     assert.equal(discovered.models[0].contextWindow, 200000);
     assert.equal(lastModelsAuthHeader, "Bearer sk-mock-discover-123");
+
+    // Verify 404 `/models` static catalog fallback (`source === "catalog"`)
+    const catalogFallback = await host.discoverProviderModels({
+      presetId: "anthropic",
+      baseUrl: `${mockGatewayBase}/no-models-route/v1`,
+      apiKey: "sk-ant-test",
+      api: "anthropic-messages",
+    });
+    assert.equal(catalogFallback.ok, true);
+    assert.equal(catalogFallback.source, "catalog");
+    assert.ok(catalogFallback.models.length > 0, "Static built-in catalog fallback must return models");
 
     const connTest = await host.testProviderConnection({
       baseUrl: mockGatewayBase,
@@ -859,7 +886,7 @@ async function main(): Promise<void> {
     );
     assert.ok(ollamaEntry?.configured, "Keyless local Ollama endpoint must be marked configured");
 
-    // 7c. Delete custom provider & verify clean removal
+    // 7c. Delete custom provider & verify clean removal + strict catalog convergence
     const catAfterDelete = await host.deleteCustomProvider("kimi-for-coding");
     assert.equal(
       catAfterDelete.customProviders.some((c) => c.providerId === "kimi-for-coding"),
@@ -869,6 +896,11 @@ async function main(): Promise<void> {
       catAfterDelete.models.some((m) => m.provider === "kimi-for-coding"),
       false,
       "Deleted custom provider models must be unregistered from ModelRuntime"
+    );
+    assert.equal(
+      catAfterDelete.providers.length,
+      catAfterDelete.customProviders.length,
+      "Converged catalog must NEVER output unconfigured built-in static vendors"
     );
 
     // Ensure both target SUT directories remained 100% untouched

@@ -30,7 +30,7 @@
    - **`TurnProcess` 统一 `Work` 自动折叠容器与时间轴**：`.turn-process` 单行紧凑顶栏（状态脉冲点 + 动态计时 + 工具调用总次数 + 折叠态常驻 `📄 右栏查看报告` 胶囊 + 折叠箭头）、左侧贯穿高度一键收起导轨 `.turn-process-rail`（悬停高亮 `--ds-accent`）、中间过渡说明 `.turn-process-commentary`、单行摘要可展开 `Thinking` 与 `.activity-group-header` 单行对齐；内置中止/异常恢复操作栏 `.turn-interrupted-bar` 与带恢复按钮的 `.turn-error-banner`。
 4. **`src/renderer/styles/composer.css`**：悬浮圆角输入舱 `--ds-bg-composer`、向上弹出的 `/` 斜杠菜单、**向上弹出的 `ComposerModelPicker` 已就绪模型秒切与思考强度菜单（`bottom: calc(100% + 10px)`）**、以及防底边裁切的上下文统计浮层 `.context-inspector-popover`。
 5. **`src/renderer/styles/work-panel.css`**：右栏独立停靠抽屉 `--ds-bg-dock`（默认宽 `480px`，首次打开后通过 `display: none` DOM 保活）、左边缘拖拽调宽（实时扣除左栏实际占宽 `sidebarCollapsed ? 0 : sidebarWidth` 并保底中栏 `450px`）+ **双击分割线重置回 `480px`** + 一键最大化切换、三 Tab 胶囊条，以及浏览器原生主题错误引导卡与画布外置 AI 操作动画层。
-6. **`src/renderer/styles/dialogs.css`**：统一遮罩、左导轨式（Left Rail）`Provider Studio` 设置窗（含 **`ServiceChooser` 3 列预设服务瓷砖网格** 与 **`ModelSelectionPanes` 双栏远程 `/models` 模型选择器**）、项目绑定弹窗、FIFO 扩展交互确认框。
+6. **`src/renderer/styles/dialogs.css`**：统一遮罩、`min(1040px, 95vw) × min(720px, 90vh)` 的统一模型服务设置工作台（极简三段式左导轨 `settings-rail`、带 `ServiceMonogram` 单字徽标的 **4 列响应式预设服务瓷砖网格**、以及纵向撑满的双栏模型选择面板）、项目绑定弹窗、FIFO 扩展交互确认框。
 
 ### 规格二：前端核心 React 组件职责映射（`src/renderer/components/`）
 
@@ -48,21 +48,21 @@
 10. **`ContextUsageBadge.tsx`**：SVG 环形进度实时展示上下文占用百分比、累计 Token 与 API 费用估算，支持一键 `/compact` 压缩。
 11. **`WorkPanelRight.tsx` + `BrowserStageView.tsx` + `TerminalView.tsx`**：可收起/自动滑出停靠抽屉，承载 `🌐 浏览器`（`BrowserStageView.tsx` 按项目隔离实时画布与首帧同步对齐的 AI 光标轨迹）、`⌨️ 终端`（`TerminalView.tsx` 纯 TS 按项目隔离彩色交互终端）、`📄 报告与脚本`（支持 `.md` / 独立 `.html` 导出）。
 12. **`ModelSettingsModal.tsx` + `ExtensionPromptHost.tsx`**：
-    - **`ModelSettingsModal.tsx`**：左导轨顶部醒目「`+ 添加模型服务`」进入可搜索 `ServiceChooser` 预设服务瓷砖网格（含自定义兼容端点及 DeepSeek、OpenRouter、阿里云百炼 Qwen、智谱 GLM / Coding Plan、Kimi / Kimi For Coding、火山方舟 Ark、硅基流动、MiniMax Anthropic、Ollama 本地免密等 12 项预设），支持 4 种协议（`openai-completions` / `openai-responses` / `anthropic-messages` / `google-generative-ai`）、Base URL 自动裁齐与协议推断、连接测活、端点删除及双栏 `ModelSelectionPanes`（左栏 `/models` 防抖自动拉取与全选，右栏多模型启用、默认激活切换与手动输入 Model ID 兜底）；
+    - **`ModelSettingsModal.tsx`（统一单一模型服务体系）**：左导轨彻底移除未配置内置静态厂商干扰，仅保留「`+ 添加模型服务`」+「`已就绪供应商 (N)`」（带 `ServiceMonogram` 圆角方徽标）+「`Skills 与浏览器`」；添加视图采用 4 列预设瓷砖选择器（覆盖自定义端点及 29 项国内外主流 API Key / 本地免密服务），编辑视图自适应命名预设与自定义端点，配备纵向撑满的双栏面板（左栏「该服务的模型」支持智能防抖获取、静态目录兜底与新建首次自动调用 `pickRecommendedModels` 推荐勾选；右栏分为上方「模型设置」已选列表与底部「自定义」模型添加栏）；
     - **`ExtensionPromptHost.tsx`**：按会话维护 FIFO 队列且支持 `Escape` 自动取消防死锁的扩展交互宿主。
 
 ### 规格三：Electron 主进程纯 TS 模块化架构（严格控制单文件体积，零 Rust）
 
 #### 1. 主进程与共享契约核心模块（`src/shared/` + `src/main/`）
-- **`src/shared/provider-presets.ts`**：定义 `CustomProviderApi` 四协议类型、12 项国内外主流厂商预设 `PROVIDER_PRESETS`、自动裁除误粘贴操作后缀（保留 `/v1`）的 `normalizeProviderBaseUrl()` 与协议智能识别 `inferApiFromBaseUrl()`。
+- **`src/shared/provider-presets.ts`**：定义 `CustomProviderApi` 四协议类型、包含 `monogram` 单字徽标与 `cleanEndpoint` 域名的 30 项国内外 API Key / 本地免密预设 `PROVIDER_PRESETS`、自动过滤非对话模型并优选主力模型的 `pickRecommendedModels()`、自动裁除误粘贴操作后缀（保留 `/v1`）的 `normalizeProviderBaseUrl()` 与协议智能识别 `inferApiFromBaseUrl()`。
 - **`index.ts`**：窗口生命周期（`#181818` 底色、跨平台无冲突标题栏）、原生目录/导出对话框与类型化 IPC 路由（含 `models:discover`、`models:testConnection`、`models:deleteCustomProvider`）。
 - **`subprocess-env.ts`**：统一封装 `buildNodeSubprocessEnv()`（`ELECTRON_RUN_AS_NODE=1`）、`buildTerminalSubprocessEnv()`（`FORCE_COLOR=1`）、`detectPreferredBrowserChannel()`（系统 `msedge`/`chrome` 自动探测）与打包态 `extraResources/skills` 路径解析。
-- **`config-store.ts`**：管理 `qa-workspace/` 下项目注册表、全局设置（100% 向后兼容旧版单 `modelId` `customProviders`，读取时自动归一化补齐 `models` 数组，编辑未重输密码时自动复用已存凭证，支持 `deleteCustomProvider` 同步清理 `auth.json`）、会话自定义标题及每项目 `{sessions,suites,reports,evidence}` 四大隔离目录。
+- **`config-store.ts`**：管理 `qa-workspace/` 下项目注册表、全局设置（含 `migratedBuiltinProviders` 记录存量 `auth.json` 一次性纳管状态，防止用户删除后重启复活；向后兼容旧版单 `modelId` 归一化，支持 `deleteCustomProvider` 同步清理 `auth.json`）、会话自定义标题及每项目 `{sessions,suites,reports,evidence}` 四大隔离目录。
 - **`session-meta-cache.ts`**：**严格以规范化 `path.resolve(sessionFile)` 为唯一缓存主键**，仅用 `(size, mtimeMs, ino)` 做变更失效校验（彻底规避 Windows 下 `fs.statSync` `ino=0` 导致的跨文件撞车），免 SQLite 秒级列出会话元数据。
 - **`session-tree-ops.ts`**：基于 Pi SDK `SessionManager` 原生有向树实现 `< activeRevision / revisionCount >` 兄弟分支归组、`branchBeforeUserEntry` 编辑分叉、`activateUserSiblingBranch` 分支叶节点跳转及 `deleteUserTurnEntries`（`appendContextEdit(id, null)` 整轮无损移除）。
 - **`transcript-projector.ts`**：纯函数消息投影——包含 `parseSkillBlock` 用户命令还原、**被测目录相对路径与 `qa-workspace/projects/<slug>/...` 工作区短路径双层缩写**、**非空会话内存未落盘尾部消息（`liveMessages`）实时补齐投影**、**对标 `PI-Desktop` `projectTurnProcess` 的整轮合一投影（同一用户回合内所有 `assistant` 子步全部聚合成唯一一条 `UiChatMessage`，中间思考、过渡文本 `commentary` 与工具调用按序推入 `workSteps` 并汇总 `workStartedAt`/`workDurationMs`，仅最后一个无工具子步的正文作为外部最终答复 `msg.text`）**，以及全场景中止识别。
 - **`extension-ui-bridge.ts`**：桥接 Pi `ExtensionUIContext`（`select`/`confirm`/`input`/`notify`/`setStatus`）。
-- **`model-catalog-service.ts`**：封装 `ModelRuntime`、多模型多协议动态注册（先 `unregisterProvider` 防残留，免 Key 本地端点自动注入 `apiKey: "local-no-key", authHeader: false` 标记就绪且不发无效鉴权头）、纯 Node `fetch` 多协议 `/models` 自动发现 `discoverProviderModels`（兼容 `{ data }` / `{ models }` / 裸数组与 `/v1/models` 回退）、1-token 兜底连通测活 `testProviderConnection` 与 `deleteCustomProvider`。
+- **`model-catalog-service.ts`**：收敛为单一统一供应商模型——启动时先拍下内置静态目录快照 `builtinCatalogByVendor` 并一次性平滑纳管存量 `auth.json` 已就绪凭证；`registerCustomProvider` 三路区分显式 Key、底层继承凭证与本地免密端点；`discoverProviderModels` 在 `/models` 返回 404/405 时自动回退内置静态目录（`source: "catalog"`）；`buildCatalogState()` 与 `pickEffectiveModel()` 严格仅输出用户已在 `customProviders` 中配置并勾选的模型，使 `ComposerModelPicker` 绝对纯净。
 - **`pi-session-host.ts`**：核心多会话宿主，内置 **`inFlightOpens` 单飞并发打开锁**、`sendPrompt` 启动第 0ms 视图推送、助手子步 `message_end` 落盘后微任务清空 `liveThinking`/`liveText` 防重影、**后台非激活项目写完测试报告仅弹 Toast 不抢切前景抽屉**；开启 `noSkills: false` 与 `noPromptTemplates: false`，每次 `reload()` 自动同步 `guardCtx.skillDirs`。
 - **`guards/path-secret-guard.ts`**：工具调用前物理拦截越界、符号链接逃逸、敏感密钥读取与非允许目录写入，并对目录搜索结果脱敏。
 
@@ -110,6 +110,6 @@
 ## 三、 四阶段路线图与 Git 分支封板节奏
 
 1. **Milestone 1（已完成封板 `v0.1.0-m1`）**：对齐四大规格的三栏桌面工作台、用户消息分支树与全场景中断恢复、跨步探查聚合、`path-secret-guard.ts`、原生 Skill/提示词模板生态打通与 `verify:m1` 自动化门禁。
-2. **Milestone 2（分支 `feat/milestone-2`）**：落地按项目隔离受控浏览器池 `browser-cdp-hub.ts`（含零 DOM 污染 AI 光标动画、演示/极速切换与 `storageState.json` 保存）+ `@playwright/mcp` 共享浏览器桥 + 按项目隔离彩色人工终端池 + 预设厂商瓷砖与多协议 `/models` 自动发现选模工作台 + `TurnProcess` 统一 `Work` 自动折叠时间轴。
+2. **Milestone 2（已完成封板 `v0.2.0-m2`）**：落地按项目隔离受控浏览器池 `browser-cdp-hub.ts`（含零 DOM 污染 AI 光标动画、演示/极速切换与 `storageState.json` 保存）+ `@playwright/mcp` 共享浏览器桥 + 按项目隔离彩色人工终端池 + 预设厂商瓷砖与多协议 `/models` 自动发现选模工作台 + `TurnProcess` 统一 `Work` 自动折叠时间轴。
 3. **Milestone 3（分支 `feat/milestone-3`）**：落地 `http_probe` 脱敏取证（复用 `storageState.json`）+ 放宽版 `ast-assertion-gate.ts` + 内置 `Vitest`/`Playwright` 运行器（右栏实时同步画面 + 被测目录前后快照校验）+ 带源码行号归因的测试报告预览与导出。
 4. **Milestone 4（分支 `feat/milestone-4`）**：外部独立被测项目端到端闭环验收 + Windows `.exe` / macOS `.dmg` 打包验证 + 一键替换参考项目 `tokens.css` 色系与 `BrandLogo`。

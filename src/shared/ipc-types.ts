@@ -42,6 +42,7 @@ export interface CustomProviderConfig {
 
 export interface ProviderDiscoverRequest {
   providerId?: string;
+  presetId?: string;
   baseUrl: string;
   apiKey?: string;
   api: CustomProviderApi;
@@ -53,10 +54,12 @@ export interface DiscoveredModelItem {
   name: string;
   contextWindow?: number;
   maxTokens?: number;
+  source?: "live" | "catalog";
 }
 
 export interface ProviderDiscoverResult {
   ok: boolean;
+  source?: "live" | "catalog";
   models: DiscoveredModelItem[];
   resolvedBaseUrl?: string;
   message?: string;
@@ -74,6 +77,7 @@ export interface HarnessSettings {
   selectedModelId?: string;
   thinkingLevel: QaThinkingLevel;
   customProviders: CustomProviderConfig[];
+  migratedBuiltinProviders?: string[];
   communitySkillPaths: string[];
   communityPackages: string[];
   preferredBrowserChannel: "auto" | "msedge" | "chrome" | "chromium";

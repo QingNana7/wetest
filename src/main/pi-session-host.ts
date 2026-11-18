@@ -735,8 +735,28 @@ export class PiSessionHost {
       : undefined;
 
     const stats = record.session.getSessionStats();
+    const settings = this.configStore.loadSettings();
+    const configuredMap = new Map(
+      settings.customProviders.map((cp) => [cp.providerId, cp])
+    );
     const model = record.session.model;
-    const activeModelLabel = model ? `${model.provider}/${model.id}` : "未配置模型（点击左下角设置）";
+    let activeModelLabel = "配置模型";
+    if (model && configuredMap.has(model.provider)) {
+      const cp = configuredMap.get(model.provider)!;
+      const inEnabled =
+        !cp.models?.length || cp.models.some((m) => m.id === model.id);
+      activeModelLabel = inEnabled
+        ? `${model.provider}/${model.id}`
+        : `${cp.providerId}/${cp.modelId}`;
+    } else if (
+      settings.selectedProvider &&
+      settings.selectedModelId &&
+      configuredMap.has(settings.selectedProvider)
+    ) {
+      activeModelLabel = `${settings.selectedProvider}/${settings.selectedModelId}`;
+    } else if (settings.customProviders[0]) {
+      activeModelLabel = `${settings.customProviders[0].providerId}/${settings.customProviders[0].modelId}`;
+    }
 
     const isStreamingNow = record.session.isStreaming || Boolean(record.pendingUserPrompt);
 
@@ -1063,12 +1083,30 @@ export class PiSessionHost {
   }
 
   async saveCustomProvider(config: CustomProviderConfig): Promise<ModelCatalogState> {
-    const saved = await this.catalogService.saveCustomProvider(config);
-    return this.selectModel(
-      saved.providerId,
-      saved.modelId,
-      this.configStore.loadSettings().thinkingLevel
+    const prevSettings = this.configStore.loadSettings();
+    const targetPid = config.providerId.trim();
+    const isNewService = !prevSettings.customProviders.some((c) => c.providerId === targetPid);
+    const hadValidActive = prevSettings.customProviders.some(
+      (c) => c.providerId === prevSettings.selectedProvider
     );
+    const shouldActivatePrimary =
+      isNewService || !hadValidActive || prevSettings.selectedProvider === targetPid;
+
+    const saved = await this.catalogService.saveCustomProvider(config);
+    if (shouldActivatePrimary) {
+      return this.selectModel(
+        saved.providerId,
+        saved.modelId,
+        this.configStore.loadSettings().thinkingLevel
+      );
+    }
+    if (this.activeSessionFile) {
+      const rec = this.records.get(this.activeSessionFile);
+      if (rec) {
+        this.callbacks.onSessionViewUpdated(this.serializeSessionView(rec));
+      }
+    }
+    return this.getModelCatalogState();
   }
 
   async discoverProviderModels(req: ProviderDiscoverRequest): Promise<ProviderDiscoverResult> {
@@ -1083,10 +1121,13 @@ export class PiSessionHost {
 
   async deleteCustomProvider(providerId: string): Promise<ModelCatalogState> {
     await this.catalogService.deleteCustomProvider(providerId);
+    const settings = this.configStore.loadSettings();
     const fallback = await this.catalogService.pickEffectiveModel();
     if (fallback) {
-      const settings = this.configStore.loadSettings();
-      if (!settings.selectedProvider || !settings.selectedModelId) {
+      const isConfiguredFallback = settings.customProviders.some(
+        (c) => c.providerId === fallback.provider
+      );
+      if (isConfiguredFallback && (!settings.selectedProvider || !settings.selectedModelId)) {
         settings.selectedProvider = fallback.provider;
         settings.selectedModelId = fallback.id;
         this.configStore.saveSettings(settings);
