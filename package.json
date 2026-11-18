@@ -14,13 +14,16 @@
     "verify:guards": "tsx scripts/verify-guards.ts",
     "verify:host": "tsx scripts/verify-session-host.ts",
     "verify:m1": "npm run typecheck && npm run lint:tokens && npm run verify:guards && npm run verify:host && npm run build",
+    "verify:m2": "npm run verify:m1 && tsx scripts/verify-m2.ts",
     "pack:dir": "npm run build && electron-builder --dir",
     "dist:win": "npm run build && electron-builder --win --x64",
     "dist:mac": "npm run build && electron-builder --mac"
   },
   "dependencies": {
     "@earendil-works/pi-coding-agent": "^1.5.2",
+    "@playwright/mcp": "^0.0.85",
     "lucide-react": "^0.511.0",
+    "playwright": "^1.66.0-alpha-2026-11-09",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "react-markdown": "^10.1.0",
@@ -57,22 +60,31 @@
     ],
     "asarUnpack": [
       "node_modules/@earendil-works/**",
-      "node_modules/@playwright/**"
+      "node_modules/@playwright/**",
+      "node_modules/playwright/**",
+      "node_modules/playwright-core/**"
     ],
     "win": {
       "target": [
         {
           "target": "nsis",
-          "arch": ["x64"]
+          "arch": [
+            "x64"
+          ]
         },
         {
           "target": "portable",
-          "arch": ["x64"]
+          "arch": [
+            "x64"
+          ]
         }
       ]
     },
     "mac": {
-      "target": ["dmg", "zip"],
+      "target": [
+        "dmg",
+        "zip"
+      ],
       "category": "public.app-category.developer-tools"
     }
   }

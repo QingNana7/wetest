@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   ActiveSessionView,
   ExtensionDialogRequest,
@@ -9,6 +9,7 @@ import type {
   SessionSummary,
   SkillItem,
   ToastNotice,
+  UiChatMessage,
 } from "../shared/ipc-types.js";
 import { AppShell } from "./components/AppShell.js";
 import { ChatSurface } from "./components/ChatSurface.js";
@@ -16,7 +17,27 @@ import { ExtensionPromptHost } from "./components/ExtensionPromptHost.js";
 import { ModelSettingsModal } from "./components/ModelSettingsModal.js";
 import { ProjectBindDialog } from "./components/ProjectBindDialog.js";
 import { SidebarLeft } from "./components/SidebarLeft.js";
-import { WorkPanelRight } from "./components/WorkPanelRight.js";
+import { DEFAULT_DRAWER_WIDTH, WorkPanelRight } from "./components/WorkPanelRight.js";
+
+interface ProjectDrawerMemory {
+  activeTab: RightDrawerTab;
+  selectedReportPath: string | null;
+}
+
+interface PendingOptimisticPrompt {
+  sessionFile: string;
+  baseMessageCount: number;
+  message: UiChatMessage;
+  createdAt: number;
+}
+
+function normalizeOptimisticText(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed.startsWith("/skill:")) {
+    return `/${trimmed.slice("/skill:".length)}`;
+  }
+  return trimmed;
+}
 
 export const App: React.FC = () => {
   const [theme, setTheme] = useState<"dark" | "light">("dark");
@@ -37,12 +58,17 @@ export const App: React.FC = () => {
   const [catalog, setCatalog] = useState<ModelCatalogState | null>(null);
   const [skills, setSkills] = useState<SkillItem[]>([]);
 
-  // Right slide-out dock state
+  // Right slide-out dock state + per-project memory (`ADR 0028`)
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerMaximized, setDrawerMaximized] = useState(false);
   const [drawerTab, setDrawerTab] = useState<RightDrawerTab>("browser");
-  const [drawerWidth, setDrawerWidth] = useState(440);
+  const [drawerWidth, setDrawerWidth] = useState(DEFAULT_DRAWER_WIDTH);
   const [selectedReportPath, setSelectedReportPath] = useState<string | null>(null);
+
+  const activeProjectIdRef = useRef<string | null>(null);
+  activeProjectIdRef.current = activeProjectId;
+  const drawerMemoryByProjectRef = useRef<Record<string, ProjectDrawerMemory>>({});
+  const optimisticPromptRef = useRef<PendingOptimisticPrompt | null>(null);
 
   // Modals, FIFO extension prompts & toasts
   const [bindModalState, setBindModalState] = useState<{
@@ -60,6 +86,74 @@ export const App: React.FC = () => {
       setTimeout(() => {
         setToasts((prev) => prev.filter((t) => t.id !== id));
       }, 4200);
+    },
+    []
+  );
+
+  const updateDrawerTab = useCallback((nextTab: RightDrawerTab, targetProjectId?: string | null) => {
+    const key = (targetProjectId !== undefined ? targetProjectId : activeProjectIdRef.current) ?? "_unbound";
+    setDrawerTab(nextTab);
+    const prevMem = drawerMemoryByProjectRef.current[key] ?? {
+      activeTab: "browser",
+      selectedReportPath: null,
+    };
+    drawerMemoryByProjectRef.current[key] = { ...prevMem, activeTab: nextTab };
+  }, []);
+
+  const updateSelectedReportPath = useCallback(
+    (nextPath: string | null, targetProjectId?: string | null) => {
+      const key =
+        (targetProjectId !== undefined ? targetProjectId : activeProjectIdRef.current) ?? "_unbound";
+      setSelectedReportPath(nextPath);
+      const prevMem = drawerMemoryByProjectRef.current[key] ?? {
+        activeTab: "browser",
+        selectedReportPath: null,
+      };
+      drawerMemoryByProjectRef.current[key] = { ...prevMem, selectedReportPath: nextPath };
+    },
+    []
+  );
+
+  const applyProjectSwitchMemory = useCallback(
+    (nextProjectId: string | null) => {
+      const prevKey = activeProjectIdRef.current ?? "_unbound";
+      drawerMemoryByProjectRef.current[prevKey] = {
+        activeTab: drawerTab,
+        selectedReportPath,
+      };
+
+      const nextKey = nextProjectId ?? "_unbound";
+      const restored = drawerMemoryByProjectRef.current[nextKey];
+      setActiveProjectId(nextProjectId);
+      setDrawerTab(restored?.activeTab ?? "browser");
+      setSelectedReportPath(restored?.selectedReportPath ?? null);
+    },
+    [drawerTab, selectedReportPath]
+  );
+
+  // Merge 0ms optimistic user message until main process `session:updated` delivers the persisted message
+  const reconcileIncomingSessionView = useCallback(
+    (incoming: ActiveSessionView | null): ActiveSessionView | null => {
+      if (!incoming) return null;
+      const pending = optimisticPromptRef.current;
+      if (!pending || pending.sessionFile !== incoming.sessionFile) {
+        return incoming;
+      }
+
+      const tailSlice = incoming.messages.slice(Math.max(0, pending.baseMessageCount));
+      const matchedInMain = tailSlice.some(
+        (m) => m.role === "user" && m.text.trim() === pending.message.text.trim()
+      );
+      if (matchedInMain || Date.now() - pending.createdAt > 8000) {
+        optimisticPromptRef.current = null;
+        return incoming;
+      }
+
+      return {
+        ...incoming,
+        isStreaming: true,
+        messages: [...incoming.messages, pending.message],
+      };
     },
     []
   );
@@ -83,7 +177,7 @@ export const App: React.FC = () => {
       setIsWindowMaximized(winInfo.isMaximized);
       setProjects(projRes.projects);
       setActiveProjectId(projRes.activeProjectId);
-      setSessionView(view);
+      setSessionView(reconcileIncomingSessionView(view));
       setSessionsByProject(allSessions);
       setCatalog(cat);
       setSkills(sk);
@@ -95,7 +189,7 @@ export const App: React.FC = () => {
       setIsWindowMaximized(isMax);
     });
     const unsubSession = window.qaDesktop.onSessionUpdate((view) => {
-      setSessionView(view);
+      setSessionView(reconcileIncomingSessionView(view));
     });
     const unsubList = window.qaDesktop.onSessionsListChanged(({ projectId, sessions }) => {
       setSessionsByProject((prev) => ({ ...prev, [projectId]: sessions }));
@@ -110,9 +204,9 @@ export const App: React.FC = () => {
       }, 4500);
     });
     const unsubDrawer = window.qaDesktop.onDrawerAutoOpen((ev) => {
-      setDrawerTab(ev.tab);
+      updateDrawerTab(ev.tab);
       if (ev.reportFilePath) {
-        setSelectedReportPath(ev.reportFilePath);
+        updateSelectedReportPath(ev.reportFilePath);
       }
       setDrawerOpen(true);
     });
@@ -125,7 +219,7 @@ export const App: React.FC = () => {
       unsubToast();
       unsubDrawer();
     };
-  }, []);
+  }, [reconcileIncomingSessionView, updateDrawerTab, updateSelectedReportPath]);
 
   const activeProject = useMemo(
     () => projects.find((p) => p.id === activeProjectId) ?? null,
@@ -165,7 +259,8 @@ export const App: React.FC = () => {
           onCollapseSidebar={() => setSidebarCollapsed(true)}
           onOpenBindModal={(editProject) => setBindModalState({ open: true, editProject })}
           onSelectProject={async (projectId) => {
-            setActiveProjectId(projectId);
+            optimisticPromptRef.current = null;
+            applyProjectSwitchMemory(projectId);
             const view = await window.qaDesktop.selectProject(projectId);
             setSessionView(view);
             const [allSess, sk] = await Promise.all([
@@ -176,13 +271,15 @@ export const App: React.FC = () => {
             setSkills(sk);
           }}
           onCreateSession={async () => {
+            optimisticPromptRef.current = null;
             const pid = activeProjectId ?? "_unbound";
             const view = await window.qaDesktop.createSession(pid);
             setSessionView(view);
           }}
           onSwitchSession={async (projectId, sessionFile) => {
+            optimisticPromptRef.current = null;
             if (projectId !== "_unbound" && projectId !== activeProjectId) {
-              setActiveProjectId(projectId);
+              applyProjectSwitchMemory(projectId);
               await window.qaDesktop.selectProject(projectId);
             }
             const view = await window.qaDesktop.switchSession(projectId, sessionFile);
@@ -196,6 +293,7 @@ export const App: React.FC = () => {
             }
           }}
           onDeleteSession={async (projectId, sessionFile) => {
+            optimisticPromptRef.current = null;
             const res = await window.qaDesktop.deleteSession(projectId, sessionFile);
             setSessionsByProject((prev) => ({ ...prev, [projectId]: res.sessions }));
             setSessionView(res.activeView);
@@ -221,15 +319,15 @@ export const App: React.FC = () => {
           onExpandSidebar={() => setSidebarCollapsed(false)}
           onToggleDrawer={(tab) => {
             if (tab) {
-              setDrawerTab(tab);
+              updateDrawerTab(tab);
               setDrawerOpen(true);
             } else {
               setDrawerOpen((v) => !v);
             }
           }}
           onOpenReportInDrawer={(reportPath) => {
-            setSelectedReportPath(reportPath);
-            setDrawerTab("report");
+            updateSelectedReportPath(reportPath);
+            updateDrawerTab("report");
             setDrawerOpen(true);
           }}
           onOpenBindModal={() => setBindModalState({ open: true })}
@@ -239,12 +337,55 @@ export const App: React.FC = () => {
             setModelModalOpen(true);
           }}
           onSendPrompt={async (text, streamingBehavior) => {
+            const trimmed = text.trim();
+            const isCompactCmd = trimmed === "/compact" || trimmed.startsWith("/compact ");
+
+            // 0ms optimistic user bubble insertion for idle follow-up / new prompts
+            if (
+              trimmed &&
+              !isCompactCmd &&
+              !streamingBehavior &&
+              sessionView &&
+              !sessionView.isStreaming
+            ) {
+              const displayUserText = normalizeOptimisticText(trimmed);
+              const optimisticMsg: UiChatMessage = {
+                id: `optimistic-user-${Date.now()}`,
+                role: "user",
+                text: displayUserText,
+                timestamp: new Date().toISOString(),
+              };
+              optimisticPromptRef.current = {
+                sessionFile: sessionView.sessionFile,
+                baseMessageCount: sessionView.messages.length,
+                message: optimisticMsg,
+                createdAt: Date.now(),
+              };
+              setSessionView((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      messages: [...prev.messages, optimisticMsg],
+                      isStreaming: true,
+                      liveThinking: "",
+                      liveText: "",
+                      liveToolCards: [],
+                      lastError: undefined,
+                    }
+                  : prev
+              );
+            }
+
             const res = await window.qaDesktop.sendPrompt({ text, streamingBehavior });
-            if (!res.ok && res.error) {
-              pushToast(res.error, "error");
+            if (!res.ok) {
+              optimisticPromptRef.current = null;
+              const fresh = await window.qaDesktop.getActiveSessionView();
+              if (fresh) setSessionView(fresh);
+              if (res.error) pushToast(res.error, "error");
             }
           }}
           onEditUserMessage={async (entryId, text) => {
+            optimisticPromptRef.current = null;
             const res = await window.qaDesktop.editUserMessage({ entryId, text });
             if (!res.ok && res.error) {
               pushToast(res.error, "error");
@@ -253,6 +394,7 @@ export const App: React.FC = () => {
             return true;
           }}
           onSwitchRevision={async (targetEntryId) => {
+            optimisticPromptRef.current = null;
             const res = await window.qaDesktop.switchMessageRevision({ targetEntryId });
             if (!res.ok && res.error) {
               pushToast(res.error, "error");
@@ -261,6 +403,7 @@ export const App: React.FC = () => {
             }
           }}
           onDeleteUserTurn={async (entryId) => {
+            optimisticPromptRef.current = null;
             const res = await window.qaDesktop.deleteUserTurn({ entryId });
             if (!res.ok) {
               if (res.error) pushToast(res.error, "error");
@@ -272,6 +415,7 @@ export const App: React.FC = () => {
             return res.retractedText;
           }}
           onAbort={async () => {
+            optimisticPromptRef.current = null;
             await window.qaDesktop.abortRun();
           }}
           onCompact={async () => {
@@ -304,7 +448,8 @@ export const App: React.FC = () => {
           width={drawerWidth}
           activeProject={activeProject}
           selectedReportPath={selectedReportPath}
-          onChangeTab={setDrawerTab}
+          onChangeTab={(tab) => updateDrawerTab(tab)}
+          onSelectReportPath={(p) => updateSelectedReportPath(p)}
           onResizeWidth={setDrawerWidth}
           onToggleMaximize={() => setDrawerMaximized((v) => !v)}
           onClose={() => {
@@ -321,9 +466,10 @@ export const App: React.FC = () => {
               initialProject={bindModalState.editProject}
               onClose={() => setBindModalState({ open: false })}
               onSave={async (input) => {
+                optimisticPromptRef.current = null;
                 const res = await window.qaDesktop.saveProject(input);
                 setProjects(res.projects);
-                setActiveProjectId(res.activeProjectId);
+                applyProjectSwitchMemory(res.activeProjectId);
                 const [allSess, sk] = await Promise.all([
                   window.qaDesktop.listAllSessionsByProject(),
                   window.qaDesktop.listSkills(),

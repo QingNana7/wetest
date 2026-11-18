@@ -19,6 +19,12 @@ import type {
   ReportFileSummary,
   RightDrawerTab,
 } from "../../shared/ipc-types.js";
+import { BrowserStageView } from "./BrowserStageView.js";
+import { TerminalView } from "./TerminalView.js";
+
+export const DEFAULT_DRAWER_WIDTH = 480;
+const MIN_DRAWER_WIDTH = 340;
+const CENTER_PANE_MIN_WIDTH = 450;
 
 interface WorkPanelRightProps {
   isMac: boolean;
@@ -31,6 +37,7 @@ interface WorkPanelRightProps {
   activeProject: ProjectProfile | null;
   selectedReportPath: string | null;
   onChangeTab: (tab: RightDrawerTab) => void;
+  onSelectReportPath: (reportPath: string | null) => void;
   onResizeWidth: (newWidth: number) => void;
   onToggleMaximize: () => void;
   onClose: () => void;
@@ -48,31 +55,64 @@ export const WorkPanelRight: React.FC<WorkPanelRightProps> = ({
   activeProject,
   selectedReportPath,
   onChangeTab,
+  onSelectReportPath,
   onResizeWidth,
   onToggleMaximize,
   onClose,
   onToast,
 }) => {
+  const [hasOpenedOnce, setHasOpenedOnce] = useState(open);
   const [reports, setReports] = useState<ReportFileSummary[]>([]);
   const [currentReportPath, setCurrentReportPath] = useState<string | null>(null);
   const [reportContent, setReportContent] = useState<string>("");
+  const [visitedBrowser, setVisitedBrowser] = useState(false);
+  const [visitedTerminal, setVisitedTerminal] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    setHasOpenedOnce(true);
+    if (activeTab === "browser") setVisitedBrowser(true);
+    if (activeTab === "terminal") setVisitedTerminal(true);
+  }, [open, activeTab]);
+
+  // Clear local report content immediately when switching projects so previous project's report never lingers
+  useEffect(() => {
+    setReports([]);
+    setCurrentReportPath(selectedReportPath);
+    setReportContent("");
+  }, [activeProject?.id]);
 
   const refreshReports = async () => {
     const pid = activeProject?.id ?? "_unbound";
     const list = await window.qaDesktop.listReports(pid);
     setReports(list);
-    const target = selectedReportPath ?? currentReportPath ?? list[0]?.filePath ?? null;
+
+    const validSelected =
+      selectedReportPath && list.some((r) => r.filePath === selectedReportPath)
+        ? selectedReportPath
+        : selectedReportPath && list.length === 0
+          ? null
+          : selectedReportPath;
+
+    const target = validSelected ?? list[0]?.filePath ?? null;
     if (target) {
       try {
         const loaded = await window.qaDesktop.readReport(target);
         setCurrentReportPath(loaded.filePath);
         setReportContent(loaded.content);
+        if (selectedReportPath !== loaded.filePath) {
+          onSelectReportPath(loaded.filePath);
+        }
       } catch {
+        setCurrentReportPath(null);
         setReportContent("");
       }
     } else {
       setCurrentReportPath(null);
       setReportContent("");
+      if (selectedReportPath !== null) {
+        onSelectReportPath(null);
+      }
     }
   };
 
@@ -82,7 +122,11 @@ export const WorkPanelRight: React.FC<WorkPanelRightProps> = ({
     }
   }, [open, activeTab, activeProject?.id, selectedReportPath]);
 
-  if (!open) return null;
+  // Before first open, keep unmounted for zero startup overhead; once opened, keep alive via display: none
+  if (!open && !hasOpenedOnce) return null;
+
+  const computeMaxAllowedWidth = () =>
+    Math.max(MIN_DRAWER_WIDTH, window.innerWidth - leftOccupiedWidth - CENTER_PANE_MIN_WIDTH);
 
   const startDragResize = (e: React.MouseEvent) => {
     if (maximized) return;
@@ -91,10 +135,9 @@ export const WorkPanelRight: React.FC<WorkPanelRightProps> = ({
     const startWidth = width;
 
     const onMove = (moveEv: MouseEvent) => {
-      // Subtract both left sidebar's actual occupied width and center column's 450px floor
-      const maxAllowed = Math.max(340, window.innerWidth - leftOccupiedWidth - 460);
+      const maxAllowed = computeMaxAllowedWidth();
       const delta = startX - moveEv.clientX;
-      const clamped = Math.max(340, Math.min(maxAllowed, startWidth + delta));
+      const clamped = Math.max(MIN_DRAWER_WIDTH, Math.min(maxAllowed, startWidth + delta));
       onResizeWidth(clamped);
     };
 
@@ -105,6 +148,12 @@ export const WorkPanelRight: React.FC<WorkPanelRightProps> = ({
 
     window.addEventListener("mousemove", onMove);
     window.addEventListener("mouseup", onUp);
+  };
+
+  const handleResetWidth = () => {
+    if (maximized) return;
+    const maxAllowed = computeMaxAllowedWidth();
+    onResizeWidth(Math.max(MIN_DRAWER_WIDTH, Math.min(maxAllowed, DEFAULT_DRAWER_WIDTH)));
   };
 
   const handleExport = async (format: "md" | "html") => {
@@ -123,10 +172,11 @@ export const WorkPanelRight: React.FC<WorkPanelRightProps> = ({
       className={`work-panel-dock ${maximized ? "maximized" : ""}`}
       style={
         maximized
-          ? undefined
+          ? { display: open ? "flex" : "none" }
           : {
+              display: open ? "flex" : "none",
               width,
-              maxWidth: `calc(100vw - ${leftOccupiedWidth + 455}px)`,
+              maxWidth: `calc(100vw - ${leftOccupiedWidth + CENTER_PANE_MIN_WIDTH}px)`,
             }
       }
     >
@@ -134,7 +184,8 @@ export const WorkPanelRight: React.FC<WorkPanelRightProps> = ({
         <div
           className="work-panel-resize-handle"
           onMouseDown={startDragResize}
-          title="拖拽调整抽屉宽度"
+          onDoubleClick={handleResetWidth}
+          title={`拖拽调整抽屉宽度（双击重置为 ${DEFAULT_DRAWER_WIDTH}px）`}
         />
       )}
 
@@ -212,35 +263,34 @@ export const WorkPanelRight: React.FC<WorkPanelRightProps> = ({
         </div>
       </div>
 
-      <div className="work-panel-body">
-        {activeTab === "browser" && (
-          <>
-            <div className="work-panel-url-bar">
-              <span style={{ fontFamily: "var(--font-mono)", color: "var(--ds-text-secondary)" }}>
-                {activeProject?.frontendUrl || "未配置前端 URL"}
-              </span>
-              <span className="badge-pill brand">Milestone 2 接入实时流</span>
-            </div>
-
-            <div className="work-panel-stage-placeholder">
-              <Globe size={28} style={{ color: "var(--ds-accent)" }} />
-              <div style={{ fontWeight: 600, fontSize: 14 }}>右侧实时受控浏览器画布</div>
-              <div style={{ fontSize: 12.5, color: "var(--ds-text-secondary)", lineHeight: 1.6 }}>
-                Milestone 2 将在此面板接入系统 Edge/Chrome 受控实例 + <code>@playwright/mcp</code>（
-                <code>--cdp-endpoint</code> 共享实例 + CDP <code>Page.startScreencast</code> 帧流），实时展示点击过程并支持手动登录保存{" "}
-                <code>storageState.json</code>。
-              </div>
-            </div>
-          </>
+      <div className={`work-panel-body ${activeTab !== "report" ? "flush" : ""}`}>
+        {(visitedBrowser || activeTab === "browser") && (
+          <div
+            style={{
+              display: activeTab === "browser" ? "flex" : "none",
+              flex: 1,
+              minHeight: 0,
+              flexDirection: "column",
+            }}
+          >
+            <BrowserStageView
+              activeProject={activeProject}
+              onSwitchToTerminal={() => onChangeTab("terminal")}
+              onToast={onToast}
+            />
+          </div>
         )}
 
-        {activeTab === "terminal" && (
-          <div className="work-panel-stage-placeholder">
-            <Terminal size={28} style={{ color: "var(--ds-accent)" }} />
-            <div style={{ fontWeight: 600, fontSize: 14 }}>跨平台彩色交互终端</div>
-            <div style={{ fontSize: 12.5, color: "var(--ds-text-secondary)", lineHeight: 1.6 }}>
-              零 C++ 原生编译负担（默认注入 <code>FORCE_COLOR=1</code>，自动适配 Windows PowerShell 与 macOS zsh），对测试模型物理隐藏，将在 Milestone 2 激活。
-            </div>
+        {(visitedTerminal || activeTab === "terminal") && (
+          <div
+            style={{
+              display: activeTab === "terminal" ? "flex" : "none",
+              flex: 1,
+              minHeight: 0,
+              flexDirection: "column",
+            }}
+          >
+            <TerminalView activeProject={activeProject} onToast={onToast} />
           </div>
         )}
 
@@ -257,6 +307,7 @@ export const WorkPanelRight: React.FC<WorkPanelRightProps> = ({
                   const loaded = await window.qaDesktop.readReport(p);
                   setCurrentReportPath(loaded.filePath);
                   setReportContent(loaded.content);
+                  onSelectReportPath(loaded.filePath);
                 }}
               >
                 {reports.length === 0 ? (

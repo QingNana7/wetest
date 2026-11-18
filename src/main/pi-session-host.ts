@@ -40,8 +40,11 @@ import {
   branchBeforeUserEntry,
   deleteUserTurnEntries,
 } from "./session-tree-ops.js";
+import type { BrowserCdpHub } from "./services/browser-cdp-hub.js";
+import { createPlaywrightMcpExtensionFactories } from "./services/playwright-mcp-bridge.js";
 import { resolveBundledSkillsDir } from "./subprocess-env.js";
 import {
+  cleanUserDisplayText,
   extractTextFromContent,
   formatToolArgsSummary,
   projectSessionTranscript,
@@ -49,6 +52,7 @@ import {
 
 interface ManagedSessionRecord {
   projectId: string;
+  projectWorkspaceDir: string;
   sessionFile: string;
   session: AgentSession;
   resourceLoader: DefaultResourceLoader;
@@ -60,6 +64,7 @@ interface ManagedSessionRecord {
   toolStartMsById: Map<string, number>;
   extensionStatuses: Map<string, string>;
   isCompacting: boolean;
+  pendingUserPrompt?: { text: string; timestamp: number };
   lastError?: string;
 }
 
@@ -76,12 +81,14 @@ export class PiSessionHost {
   private readonly uiBridge: ExtensionUiBridgeManager;
   private readonly metaCache = new SessionMetaCache();
   private readonly records = new Map<string, ManagedSessionRecord>();
+  private readonly inFlightOpens = new Map<string, Promise<ManagedSessionRecord>>();
   private activeSessionFile: string | null = null;
 
   constructor(
     private readonly configStore: ConfigStore,
     private readonly callbacks: SessionHostCallbacks,
-    private readonly isPackaged = false
+    private readonly isPackaged = false,
+    private readonly browserHub?: BrowserCdpHub
   ) {
     this.catalogService = new ModelCatalogService(configStore);
     this.uiBridge = new ExtensionUiBridgeManager(
@@ -129,7 +136,9 @@ export class PiSessionHost {
       "### 核心测试准则",
       "1. **文档定预期，源码查结构**：以项目文档作为唯一预期标准（Oracle）；可只读使用 `find`/`grep`/`read`/`ls` 查看源码路由、参数、页面选择器或失败行号，严禁照抄错代码当正确预期。",
       "2. **先确认清单，再执行固化**：开测前先整理《待测用例清单》请用户确认；既有测试跑红且疑似缺陷时，严禁私自改松断言抹绿。",
-      "3. **按需加载技能**：按 `<available_skills>` 提示用 `read` 读取所需 `SKILL.md`。",
+      "3. **共享受控浏览器探路**：执行前端 E2E 探路时直接使用 `mcp__playwright__*` 工具（与右侧浏览器画布实时同步并共享已保存的 `storageState.json` 登录态）；若遇扫码/图形验证码可提示用户在右栏浏览器人工完成后点击「保存登录态」继续。",
+      "4. **被测服务未启动时立即暂停并引导右栏终端**：右栏工作抽屉配有供用户人工启停服务的「`>_ 终端`」页签（默认位于被测项目根目录，对模型物理隐藏）。当访问前端页面或后端入口遇到 `ERR_CONNECTION_REFUSED` 等服务未启动错误时，**必须立即暂停继续刷屏编写套件或直接输出全量 `NOT_VERIFIED` 终版报告**——先根据已只读查看的项目目录结构给出建议启动命令，主动提示用户在右栏「终端」页签启动服务并等待用户确认（除非用户明确要求仅做纯静态审查）。",
+      "5. **按需加载技能**：按 `<available_skills>` 提示用 `read` 读取所需 `SKILL.md`。",
     ].join("\n");
   }
 
@@ -203,6 +212,30 @@ export class PiSessionHost {
       packages: settings.communityPackages,
     });
 
+    let initialCdpEndpoint: string | undefined;
+    if (this.browserHub) {
+      await this.browserHub.configureContext({
+        projectWorkspaceDir,
+        frontendUrl: project?.frontendUrl,
+        preferredBrowserChannel: settings.preferredBrowserChannel,
+      });
+      try {
+        const st = await this.browserHub.ensureStarted();
+        initialCdpEndpoint = st.cdpEndpoint;
+      } catch {
+        initialCdpEndpoint = undefined;
+      }
+    }
+
+    const mcpFactories = this.browserHub
+      ? createPlaywrightMcpExtensionFactories({
+          agentHomeDir: this.configStore.agentHomeDir,
+          projectWorkspaceDir,
+          initialCdpEndpoint,
+          browserHub: this.browserHub,
+        })
+      : [];
+
     const loader = new DefaultResourceLoader({
       cwd: sessionCwd,
       agentDir: this.configStore.agentHomeDir,
@@ -213,7 +246,7 @@ export class PiSessionHost {
       noThemes: true,
       noContextFiles: true,
       additionalSkillPaths: skillDirs,
-      extensionFactories: [guardrailExtension],
+      extensionFactories: [guardrailExtension, ...mcpFactories],
       appendSystemPromptOverride: (base) => [
         ...base,
         this.buildQaAppendPrompt(project, projectWorkspaceDir),
@@ -337,20 +370,73 @@ export class PiSessionHost {
     forceNew = false
   ): Promise<ManagedSessionRecord> {
     const ctx = this.getProjectContext(projectId);
-    if (targetSessionFile) {
-      const resolvedTarget = path.resolve(targetSessionFile);
-      const cached = this.records.get(resolvedTarget);
-      if (cached) {
-        this.activeSessionFile = resolvedTarget;
-        return cached;
-      }
+    if (this.browserHub) {
+      void this.browserHub.configureContext({
+        projectWorkspaceDir: ctx.projectWorkspaceDir,
+        frontendUrl: ctx.project?.frontendUrl,
+        preferredBrowserChannel: this.configStore.loadSettings().preferredBrowserChannel,
+      });
     }
 
+    if (!forceNew) {
+      let candidatePath: string | undefined;
+      if (targetSessionFile) {
+        candidatePath = path.resolve(targetSessionFile);
+      } else {
+        const activeRec = this.activeSessionFile ? this.records.get(this.activeSessionFile) : undefined;
+        if (activeRec && activeRec.projectId === ctx.effectiveProjectId) {
+          return activeRec;
+        }
+        const existing = this.metaCache.listDirectorySessions(ctx.sessionsDir);
+        if (existing.length > 0) {
+          existing.sort((a, b) => b.meta.updatedAt.localeCompare(a.meta.updatedAt));
+          candidatePath = path.resolve(existing[0].filePath);
+        } else {
+          for (const rec of this.records.values()) {
+            if (rec.projectId === ctx.effectiveProjectId) {
+              candidatePath = rec.sessionFile;
+              break;
+            }
+          }
+        }
+      }
+
+      if (candidatePath) {
+        const cached = this.records.get(candidatePath);
+        if (cached) {
+          this.activeSessionFile = candidatePath;
+          return cached;
+        }
+      }
+
+      const singleFlightKey = candidatePath ?? `__default__:${ctx.effectiveProjectId}`;
+      const inflight = this.inFlightOpens.get(singleFlightKey);
+      if (inflight) {
+        const rec = await inflight;
+        this.activeSessionFile = rec.sessionFile;
+        return rec;
+      }
+
+      const openPromise = this.instantiateManagedSession(ctx, candidatePath, false).finally(() => {
+        this.inFlightOpens.delete(singleFlightKey);
+      });
+      this.inFlightOpens.set(singleFlightKey, openPromise);
+      return openPromise;
+    }
+
+    return this.instantiateManagedSession(ctx, undefined, true);
+  }
+
+  private async instantiateManagedSession(
+    ctx: ReturnType<PiSessionHost["getProjectContext"]>,
+    resolvedTargetFile: string | undefined,
+    forceNew: boolean
+  ): Promise<ManagedSessionRecord> {
     let sessionManager: SessionManager;
     if (forceNew) {
       sessionManager = SessionManager.create(ctx.sessionCwd, ctx.sessionsDir);
-    } else if (targetSessionFile && fs.existsSync(targetSessionFile)) {
-      sessionManager = SessionManager.open(targetSessionFile, ctx.sessionsDir);
+    } else if (resolvedTargetFile && fs.existsSync(resolvedTargetFile)) {
+      sessionManager = SessionManager.open(resolvedTargetFile, ctx.sessionsDir);
     } else {
       const existing = this.metaCache.listDirectorySessions(ctx.sessionsDir);
       if (existing.length > 0) {
@@ -390,8 +476,13 @@ export class PiSessionHost {
       modelRuntime: this.catalogService.modelRuntime,
       model: selectedModel,
       thinkingLevel: settings.thinkingLevel,
-      tools: ["read", "grep", "find", "ls", "write", "edit"],
-      excludeTools: ["bash", "powershell"],
+      tools: ["read", "grep", "find", "ls", "write", "edit", "mcp__playwright__*"],
+      excludeTools: [
+        "bash",
+        "powershell",
+        "mcp__playwright__browser_run_code_unsafe",
+        "mcp__playwright__browser_run_code",
+      ],
       resourceLoader,
       sessionManager,
       settingsManager: settingsMgr,
@@ -418,6 +509,7 @@ export class PiSessionHost {
 
     const record: ManagedSessionRecord = {
       projectId: ctx.effectiveProjectId,
+      projectWorkspaceDir: ctx.projectWorkspaceDir,
       sessionFile,
       session,
       resourceLoader,
@@ -455,6 +547,24 @@ export class PiSessionHost {
       void this.listSessionsForProject(record.projectId).then((list) => {
         this.callbacks.onSessionsListChanged(record.projectId, list);
       });
+    } else if (ev.type === "message_start") {
+      if ((ev.message as { role?: string } | undefined)?.role === "user") {
+        record.pendingUserPrompt = undefined;
+      }
+    } else if (ev.type === "message_end") {
+      if ((ev.message as { role?: string } | undefined)?.role === "user") {
+        record.pendingUserPrompt = undefined;
+      }
+      // `AgentSession` emits `message_end` immediately BEFORE `sessionManager.appendMessage`;
+      // schedule a post-persist refresh so `entryId` is populated right after `appendMessage`.
+      setImmediate(() => {
+        if (
+          this.activeSessionFile === record.sessionFile &&
+          this.records.has(record.sessionFile)
+        ) {
+          this.callbacks.onSessionViewUpdated(this.serializeSessionView(record));
+        }
+      });
     } else if (ev.type === "message_update") {
       const sub = ev.assistantMessageEvent;
       if (sub.type === "thinking_delta") record.liveThinking += sub.delta;
@@ -474,7 +584,8 @@ export class PiSessionHost {
           summary: formatToolArgsSummary(
             ev.toolName,
             argsObj,
-            record.session.sessionManager.getCwd()
+            record.session.sessionManager.getCwd(),
+            record.projectWorkspaceDir
           ),
           argsPreview: JSON.stringify(argsObj, null, 2),
           startedAt: new Date().toISOString(),
@@ -515,6 +626,7 @@ export class PiSessionHost {
       this.metaCache.invalidate(record.sessionFile);
       if (ev.errorMessage) record.lastError = ev.errorMessage;
     } else if (ev.type === "agent_settled") {
+      record.pendingUserPrompt = undefined;
       record.liveThinking = "";
       record.liveText = "";
       record.liveToolCards = [];
@@ -541,13 +653,30 @@ export class PiSessionHost {
     const model = record.session.model;
     const activeModelLabel = model ? `${model.provider}/${model.id}` : "未配置模型（点击左下角设置）";
 
+    const isStreamingNow = record.session.isStreaming || Boolean(record.pendingUserPrompt);
+
     const msgs = projectSessionTranscript(
       record.session.sessionManager,
       record.session.messages,
       ctx.sessionCwd,
       reportsDir,
-      record.session.isStreaming
+      isStreamingNow,
+      ctx.projectWorkspaceDir
     );
+
+    if (record.pendingUserPrompt) {
+      const pendingText = cleanUserDisplayText(record.pendingUserPrompt.text);
+      const tail = msgs[msgs.length - 1];
+      if (!tail || tail.role !== "user" || tail.text !== pendingText) {
+        msgs.push({
+          id: `pending-user-${record.pendingUserPrompt.timestamp}`,
+          role: "user",
+          text: pendingText,
+          timestamp: new Date(record.pendingUserPrompt.timestamp).toISOString(),
+        });
+      }
+    }
+
     const customTitle = this.configStore.getCustomSessionTitle(record.sessionFile);
     const firstUser = msgs.find((m) => m.role === "user")?.text;
     const title =
@@ -565,7 +694,7 @@ export class PiSessionHost {
       projectId: record.projectId,
       title,
       messages: msgs,
-      isStreaming: record.session.isStreaming,
+      isStreaming: isStreamingNow,
       isCompacting: record.isCompacting || record.session.isCompacting,
       liveThinking: record.liveThinking,
       liveText: record.liveText,
@@ -612,11 +741,7 @@ export class PiSessionHost {
 
     const existing = this.records.get(resolved);
     if (existing) {
-      if (existing.session.isStreaming) {
-        await existing.session.abort();
-      }
-      existing.unsubscribe();
-      existing.session.dispose();
+      await this.teardownRecord(existing);
       this.records.delete(resolved);
     }
 
@@ -672,9 +797,16 @@ export class PiSessionHost {
         return { ok: true };
       }
 
+      rec.pendingUserPrompt = { text: normalized, timestamp: Date.now() };
+      rec.lastError = undefined;
+      if (this.activeSessionFile === rec.sessionFile) {
+        this.callbacks.onSessionViewUpdated(this.serializeSessionView(rec));
+      }
+
       void rec.session
         .prompt(normalized)
         .catch((err: unknown) => {
+          rec.pendingUserPrompt = undefined;
           const msg = err instanceof Error ? err.message : String(err);
           rec.lastError = msg;
           this.callbacks.onToast({ id: crypto.randomUUID(), level: "error", message: msg });
@@ -683,6 +815,7 @@ export class PiSessionHost {
           }
         })
         .finally(async () => {
+          rec.pendingUserPrompt = undefined;
           this.metaCache.invalidate(rec.sessionFile);
           const list = await this.listSessionsForProject(rec.projectId);
           this.callbacks.onSessionsListChanged(rec.projectId, list);
@@ -693,6 +826,7 @@ export class PiSessionHost {
 
       return { ok: true };
     } catch (err) {
+      rec.pendingUserPrompt = undefined;
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
   }
@@ -882,8 +1016,7 @@ export class PiSessionHost {
   async reloadSkillEcosystem(): Promise<SkillItem[]> {
     for (const [key, rec] of this.records.entries()) {
       if (!rec.session.isStreaming) {
-        rec.unsubscribe();
-        rec.session.dispose();
+        await this.teardownRecord(rec);
         this.records.delete(key);
       }
     }
@@ -916,12 +1049,26 @@ export class PiSessionHost {
     return { filePath: resolved, content: fs.readFileSync(resolved, "utf-8") };
   }
 
-  async disposeAll(): Promise<void> {
-    for (const rec of this.records.values()) {
-      rec.unsubscribe();
-      rec.session.dispose();
+  private async teardownRecord(rec: ManagedSessionRecord): Promise<void> {
+    rec.unsubscribe();
+    if (rec.session.isStreaming) {
+      await rec.session.abort().catch(() => undefined);
     }
+    try {
+      await rec.session.extensionRunner?.emit({
+        type: "session_shutdown",
+        reason: "exit",
+      } as any);
+    } catch {
+      // Ignore extension teardown errors
+    }
+    rec.session.dispose();
+  }
+
+  async disposeAll(): Promise<void> {
+    const records = [...this.records.values()];
     this.records.clear();
+    await Promise.all(records.map((rec) => this.teardownRecord(rec)));
     await this.catalogService.modelRuntime.settleCredentialWrites();
   }
 }

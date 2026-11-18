@@ -74,6 +74,24 @@
   --ds-status-warn: var(--amber-500);
   --ds-status-warn-soft: color-mix(in oklab, var(--amber-500) 16%, transparent);
 
+  /* 终端 ANSI 16 色语义映射令牌 (深色主题) */
+  --ds-ansi-black: #52525b;
+  --ds-ansi-red: #f87171;
+  --ds-ansi-green: #4ade80;
+  --ds-ansi-yellow: #facc15;
+  --ds-ansi-blue: #60a5fa;
+  --ds-ansi-magenta: #c084fc;
+  --ds-ansi-cyan: #22d3ee;
+  --ds-ansi-white: #e4e4e7;
+  --ds-ansi-bright-black: #71717a;
+  --ds-ansi-bright-red: #fca5a5;
+  --ds-ansi-bright-green: #86efac;
+  --ds-ansi-bright-yellow: #fde047;
+  --ds-ansi-bright-blue: #93c5fd;
+  --ds-ansi-bright-magenta: #d8b4fe;
+  --ds-ansi-bright-cyan: #67e8f9;
+  --ds-ansi-bright-white: #ffffff;
+
   /* 几何尺寸、阴影与动效令牌 */
   --ds-main-pane-min-width: 450px;
   --chat-content-max-width: 760px;
@@ -129,6 +147,24 @@
   --ds-border-subtle: color-mix(in oklab, var(--gray-0) 7%, transparent);
   --ds-border-default: color-mix(in oklab, var(--gray-0) 12%, transparent);
   --ds-border-strong: color-mix(in oklab, var(--gray-0) 20%, transparent);
+
+  /* 终端 ANSI 16 色语义映射令牌 (浅色主题高对比度) */
+  --ds-ansi-black: #27272a;
+  --ds-ansi-red: #dc2626;
+  --ds-ansi-green: #16a34a;
+  --ds-ansi-yellow: #b45309;
+  --ds-ansi-blue: #2563eb;
+  --ds-ansi-magenta: #9333ea;
+  --ds-ansi-cyan: #0891b2;
+  --ds-ansi-white: #52525b;
+  --ds-ansi-bright-black: #71717a;
+  --ds-ansi-bright-red: #ef4444;
+  --ds-ansi-bright-green: #15803d;
+  --ds-ansi-bright-yellow: #d97706;
+  --ds-ansi-bright-blue: #1d4ed8;
+  --ds-ansi-bright-magenta: #7e22ce;
+  --ds-ansi-bright-cyan: #0e7490;
+  --ds-ansi-bright-white: #18181b;
 
   --ds-shadow-sm: 0 2px 6px rgba(15, 23, 42, 0.06);
   --ds-shadow-md: 0 10px 26px rgba(15, 23, 42, 0.11);

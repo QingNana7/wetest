@@ -76,6 +76,7 @@ interface ChatSurfaceProps {
 const SingleSessionPane: React.FC<{
   view: ActiveSessionView;
   isActive: boolean;
+  forceScrollSignal: number;
   activeProject: ProjectProfile | null;
   skills: SkillItem[];
   onOpenBindModal: () => void;
@@ -88,6 +89,7 @@ const SingleSessionPane: React.FC<{
 }> = ({
   view,
   isActive,
+  forceScrollSignal,
   activeProject,
   skills,
   onOpenBindModal,
@@ -101,6 +103,8 @@ const SingleSessionPane: React.FC<{
   const paneRef = useRef<HTMLDivElement>(null);
   const stickToBottomRef = useRef(true);
 
+  const tailMsg = view.messages[view.messages.length - 1];
+
   const scrollToEnd = () => {
     const el = paneRef.current;
     if (el) {
@@ -110,6 +114,17 @@ const SingleSessionPane: React.FC<{
     }
   };
 
+  // Unconditionally reset stick-to-bottom and jump to bottom when user sends or edits a message
+  useEffect(() => {
+    if (!isActive || forceScrollSignal === 0) return;
+    stickToBottomRef.current = true;
+    const el = paneRef.current;
+    if (el) {
+      el.scrollTop = el.scrollHeight;
+      onScrollStateChange(false, scrollToEnd);
+    }
+  }, [forceScrollSignal, isActive]);
+
   useEffect(() => {
     const el = paneRef.current;
     if (!el) return;
@@ -118,6 +133,10 @@ const SingleSessionPane: React.FC<{
     }
   }, [
     view.messages.length,
+    tailMsg?.id,
+    tailMsg?.text,
+    tailMsg?.thinkingText,
+    tailMsg?.toolCards?.length,
     view.liveText,
     view.liveThinking,
     view.liveToolCards.length,
@@ -132,7 +151,6 @@ const SingleSessionPane: React.FC<{
   }, [isActive]);
 
   // Identify if the very last turn was interrupted or errored so its owning user row keeps actions visible
-  const tailMsg = view.messages[view.messages.length - 1];
   const lastUserMsg = [...view.messages]
     .reverse()
     .find((m) => m.role === "user" && Boolean(m.entryId));
@@ -393,12 +411,29 @@ export const ChatSurface: React.FC<ChatSurfaceProps> = ({
   onChangeThinkingLevel,
 }) => {
   const [input, setInput] = useState("");
+  const [forceScrollSignal, setForceScrollSignal] = useState(0);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   // LRU cache of up to 5 recent ActiveSessionViews for scroll-position keepalive
   const [lruViews, setLruViews] = useState<ActiveSessionView[]>([]);
   const [showScrollFab, setShowScrollFab] = useState(false);
   const scrollActiveFnRef = useRef<() => void>(() => {});
+
+  const handleSendPromptWithScroll = async (
+    text: string,
+    streamingBehavior?: "steer" | "followUp"
+  ) => {
+    setForceScrollSignal((n) => n + 1);
+    await onSendPrompt(text, streamingBehavior);
+  };
+
+  const handleEditUserMessageWithScroll = async (
+    entryId: string,
+    text: string
+  ): Promise<boolean> => {
+    setForceScrollSignal((n) => n + 1);
+    return onEditUserMessage(entryId, text);
+  };
 
   useEffect(() => {
     if (!sessionView) return;
@@ -501,6 +536,7 @@ export const ChatSurface: React.FC<ChatSurfaceProps> = ({
             key={v.sessionFile}
             view={v}
             isActive={v.sessionFile === sessionView?.sessionFile}
+            forceScrollSignal={forceScrollSignal}
             activeProject={activeProject}
             skills={skills}
             onOpenBindModal={onOpenBindModal}
@@ -509,7 +545,7 @@ export const ChatSurface: React.FC<ChatSurfaceProps> = ({
               textareaRef.current?.focus();
             }}
             onOpenReportInDrawer={onOpenReportInDrawer}
-            onEditUserMessage={onEditUserMessage}
+            onEditUserMessage={handleEditUserMessageWithScroll}
             onSwitchRevision={onSwitchRevision}
             onDeleteUserTurn={onDeleteUserTurn}
             onScrollStateChange={(visible, fn) => {
@@ -550,7 +586,7 @@ export const ChatSurface: React.FC<ChatSurfaceProps> = ({
         skills={skills}
         onOpenModelSettings={onOpenModelSettings}
         onChangeThinkingLevel={onChangeThinkingLevel}
-        onSendPrompt={onSendPrompt}
+        onSendPrompt={handleSendPromptWithScroll}
         onAbort={onAbort}
         onCompact={onCompact}
       />

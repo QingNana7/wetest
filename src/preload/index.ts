@@ -1,10 +1,14 @@
 import { contextBridge, ipcRenderer } from "electron";
 import type {
   ActiveSessionView,
+  BrowserScreencastFrame,
+  BrowserStageState,
   DrawerAutoOpenEvent,
   ExtensionDialogRequest,
   QaDesktopApi,
   SessionSummary,
+  TerminalOutputChunk,
+  TerminalSessionState,
   ToastNotice,
 } from "../shared/ipc-types.js";
 
@@ -56,6 +60,25 @@ const api: QaDesktopApi = {
   readReport: (filePath) => ipcRenderer.invoke("reports:read", filePath),
   exportReport: (input) => ipcRenderer.invoke("reports:export", input),
 
+  browserGetState: () => ipcRenderer.invoke("browser:state"),
+  browserStart: () => ipcRenderer.invoke("browser:start"),
+  browserNavigate: (rawUrl) => ipcRenderer.invoke("browser:navigate", rawUrl),
+  browserGoBack: () => ipcRenderer.invoke("browser:back"),
+  browserGoForward: () => ipcRenderer.invoke("browser:forward"),
+  browserReload: () => ipcRenderer.invoke("browser:reload"),
+  browserStop: () => ipcRenderer.invoke("browser:stop"),
+  browserSetViewport: (input) => ipcRenderer.invoke("browser:set-viewport", input),
+  browserSaveStorageState: () => ipcRenderer.invoke("browser:save-auth"),
+  browserClearDiagnostics: () => ipcRenderer.invoke("browser:clear-diagnostics"),
+  browserDispatchMouse: (input) => ipcRenderer.invoke("browser:mouse", input),
+  browserDispatchKey: (input) => ipcRenderer.invoke("browser:key", input),
+
+  terminalGetState: (projectId) => ipcRenderer.invoke("terminal:state", projectId),
+  terminalStart: (input) => ipcRenderer.invoke("terminal:start", input),
+  terminalWrite: (input) => ipcRenderer.invoke("terminal:write", input),
+  terminalInterrupt: (projectId) => ipcRenderer.invoke("terminal:interrupt", projectId),
+  terminalStop: (projectId) => ipcRenderer.invoke("terminal:stop", projectId),
+
   respondExtensionDialog: (res) => ipcRenderer.invoke("extension:dialog-respond", res),
 
   onSessionUpdate: (cb) => {
@@ -85,6 +108,26 @@ const api: QaDesktopApi = {
     const handler = (_ev: unknown, ev: DrawerAutoOpenEvent) => cb(ev);
     ipcRenderer.on("drawer:auto-open", handler);
     return () => ipcRenderer.removeListener("drawer:auto-open", handler);
+  },
+  onBrowserState: (cb) => {
+    const handler = (_ev: unknown, state: BrowserStageState) => cb(state);
+    ipcRenderer.on("browser:state-changed", handler);
+    return () => ipcRenderer.removeListener("browser:state-changed", handler);
+  },
+  onBrowserFrame: (cb) => {
+    const handler = (_ev: unknown, frame: BrowserScreencastFrame) => cb(frame);
+    ipcRenderer.on("browser:frame", handler);
+    return () => ipcRenderer.removeListener("browser:frame", handler);
+  },
+  onTerminalState: (cb) => {
+    const handler = (_ev: unknown, state: TerminalSessionState) => cb(state);
+    ipcRenderer.on("terminal:state-changed", handler);
+    return () => ipcRenderer.removeListener("terminal:state-changed", handler);
+  },
+  onTerminalOutput: (cb) => {
+    const handler = (_ev: unknown, chunk: TerminalOutputChunk) => cb(chunk);
+    ipcRenderer.on("terminal:output", handler);
+    return () => ipcRenderer.removeListener("terminal:output", handler);
   },
 };
 

@@ -189,6 +189,108 @@ export interface WindowPlatformInfo {
   isMaximized: boolean;
 }
 
+// ============================================================================
+// Milestone 2: Right-Drawer Controlled Browser (CDP Hub) & Human Terminal
+// ============================================================================
+
+export interface BrowserDiagnosticEntry {
+  id: string;
+  kind: "console" | "pageerror" | "network";
+  level: "log" | "info" | "warning" | "error";
+  text: string;
+  url?: string;
+  status?: number;
+  timestamp: string;
+  evidencePath?: string;
+}
+
+export type BrowserViewportMode = "fit" | "desktop";
+
+export interface BrowserLoadError {
+  url: string;
+  code: string;
+  message: string;
+}
+
+export interface BrowserStageState {
+  running: boolean;
+  isLoading: boolean;
+  loadError: BrowserLoadError | null;
+  channelLabel: string;
+  cdpEndpoint?: string;
+  activeTargetId?: string;
+  currentUrl: string;
+  pageTitle: string;
+  canGoBack: boolean;
+  canGoForward: boolean;
+  viewportMode: BrowserViewportMode;
+  viewportWidth: number;
+  viewportHeight: number;
+  hasSavedAuth: boolean;
+  savedAuthPath?: string;
+  savedAuthUpdatedAt?: string;
+  consoleErrorCount: number;
+  networkErrorCount: number;
+  diagnostics: BrowserDiagnosticEntry[];
+  lastScreencastFrame?: BrowserScreencastFrame | null;
+  lastError?: string;
+}
+
+export interface BrowserScreencastFrame {
+  targetId: string;
+  dataBase64: string;
+  deviceWidth: number;
+  deviceHeight: number;
+  timestamp: number;
+}
+
+export interface BrowserMouseInput {
+  type: "mousePressed" | "mouseReleased" | "mouseMoved" | "mouseWheel";
+  x: number;
+  y: number;
+  button?: "left" | "middle" | "right" | "none";
+  clickCount?: number;
+  deltaX?: number;
+  deltaY?: number;
+  modifiers?: number;
+}
+
+export interface BrowserKeyInput {
+  type: "keyDown" | "keyUp" | "insertText";
+  key?: string;
+  code?: string;
+  text?: string;
+  windowsVirtualKeyCode?: number;
+  modifiers?: number;
+}
+
+export interface TerminalShellOption {
+  id: string;
+  label: string;
+  executable: string;
+  args: string[];
+}
+
+export interface TerminalSessionState {
+  projectId: string;
+  running: boolean;
+  pid?: number;
+  cwd: string;
+  shellId: string;
+  shellLabel: string;
+  availableShells: TerminalShellOption[];
+  exitCode?: number | null;
+  bufferedOutput: TerminalOutputChunk[];
+}
+
+export interface TerminalOutputChunk {
+  projectId: string;
+  seq: number;
+  stream: "stdout" | "stderr" | "system";
+  data: string;
+  timestamp: string;
+}
+
 export interface QaDesktopApi {
   // Window & Platform Controls
   getWindowInfo(): Promise<WindowPlatformInfo>;
@@ -262,6 +364,51 @@ export interface QaDesktopApi {
   readReport(filePath: string): Promise<{ filePath: string; content: string }>;
   exportReport(input: { filePath: string; format: "md" | "html" }): Promise<{ savedPath: string | null }>;
 
+  // Right-Drawer Controlled Browser (CDP Hub)
+  browserGetState(): Promise<BrowserStageState>;
+  browserStart(): Promise<BrowserStageState>;
+  browserNavigate(rawUrl: string): Promise<{
+    ok: boolean;
+    normalizedUrl?: string;
+    state: BrowserStageState;
+    error?: string;
+  }>;
+  browserGoBack(): Promise<BrowserStageState>;
+  browserGoForward(): Promise<BrowserStageState>;
+  browserReload(): Promise<BrowserStageState>;
+  browserStop(): Promise<BrowserStageState>;
+  browserSetViewport(input: {
+    mode: BrowserViewportMode;
+    width?: number;
+    height?: number;
+  }): Promise<BrowserStageState>;
+  browserSaveStorageState(): Promise<{
+    ok: boolean;
+    savedPath?: string;
+    cookieCount?: number;
+    originCount?: number;
+    state: BrowserStageState;
+    error?: string;
+  }>;
+  browserClearDiagnostics(): Promise<BrowserStageState>;
+  browserDispatchMouse(input: BrowserMouseInput): Promise<void>;
+  browserDispatchKey(input: BrowserKeyInput): Promise<void>;
+
+  // Right-Drawer Human Color Terminal (Physically hidden from AI Agent, isolated per project)
+  terminalGetState(projectId: string): Promise<TerminalSessionState>;
+  terminalStart(input: {
+    projectId: string;
+    shellId?: string;
+    cwd?: string;
+  }): Promise<TerminalSessionState>;
+  terminalWrite(input: {
+    projectId: string;
+    data: string;
+    echoPrompt?: string;
+  }): Promise<{ ok: boolean; error?: string }>;
+  terminalInterrupt(projectId: string): Promise<TerminalSessionState>;
+  terminalStop(projectId: string): Promise<TerminalSessionState>;
+
   // Extension UI Bridge
   respondExtensionDialog(response: ExtensionDialogResponse): Promise<void>;
 
@@ -271,4 +418,8 @@ export interface QaDesktopApi {
   onExtensionDialog(cb: (req: ExtensionDialogRequest) => void): () => void;
   onToast(cb: (toast: ToastNotice) => void): () => void;
   onDrawerAutoOpen(cb: (ev: DrawerAutoOpenEvent) => void): () => void;
+  onBrowserState(cb: (state: BrowserStageState) => void): () => void;
+  onBrowserFrame(cb: (frame: BrowserScreencastFrame) => void): () => void;
+  onTerminalState(cb: (state: TerminalSessionState) => void): () => void;
+  onTerminalOutput(cb: (chunk: TerminalOutputChunk) => void): () => void;
 }

@@ -4,14 +4,34 @@ import { parseSkillBlock, type SessionManager } from "@earendil-works/pi-coding-
 import type { UiChatMessage, UiToolCard } from "../shared/ipc-types.js";
 import { computeUserRevisionMap, type UserRevisionInfo } from "./session-tree-ops.js";
 
-function compactDisplayPath(rawPath: string, sessionCwd?: string): string {
+export function compactDisplayPath(
+  rawPath: string,
+  sessionCwd?: string,
+  projectWorkspaceDir?: string
+): string {
+  const baseForResolve = sessionCwd ? path.resolve(sessionCwd) : process.cwd();
+  const resolvedTarget = path.resolve(baseForResolve, rawPath);
+
+  if (projectWorkspaceDir) {
+    const resolvedWs = path.resolve(projectWorkspaceDir);
+    const relWs = path.relative(resolvedWs, resolvedTarget);
+    if (!relWs) return "qa-workspace";
+    if (!relWs.startsWith("..") && !path.isAbsolute(relWs)) {
+      return `qa-workspace/${relWs.split(path.sep).join("/")}`;
+    }
+  }
+
+  const normalizedSlashes = resolvedTarget.split(path.sep).join("/");
+  const wsMatch = /(?:^|\/)qa-workspace\/projects\/[^/]+(?:\/(.*))?$/.exec(normalizedSlashes);
+  if (wsMatch) {
+    return wsMatch[1] ? `qa-workspace/${wsMatch[1]}` : "qa-workspace";
+  }
+
   if (!sessionCwd) return rawPath;
-  const resolvedCwd = path.resolve(sessionCwd);
-  const resolvedTarget = path.resolve(resolvedCwd, rawPath);
-  const rel = path.relative(resolvedCwd, resolvedTarget);
+  const rel = path.relative(baseForResolve, resolvedTarget);
   if (!rel) return ".";
   if (!rel.startsWith("..") && !path.isAbsolute(rel)) {
-    return rel;
+    return rel.split(path.sep).join("/");
   }
   return rawPath;
 }
@@ -28,20 +48,38 @@ export function isAbortErrorText(text: string): boolean {
 export function formatToolArgsSummary(
   toolName: string,
   args: Record<string, unknown>,
-  sessionCwd?: string
+  sessionCwd?: string,
+  projectWorkspaceDir?: string
 ): string {
   if (typeof args.path === "string") {
-    const shownPath = compactDisplayPath(args.path, sessionCwd);
+    const shownPath = compactDisplayPath(args.path, sessionCwd, projectWorkspaceDir);
     if (toolName === "grep" && typeof args.pattern === "string") {
       return `${args.pattern} · ${shownPath}`;
     }
     return shownPath;
+  }
+  if (typeof args.filename === "string" && args.filename.trim()) {
+    return compactDisplayPath(args.filename, projectWorkspaceDir ?? sessionCwd, projectWorkspaceDir);
+  }
+  if (Array.isArray(args.paths) && args.paths.length > 0) {
+    const shown = args.paths
+      .filter((p): p is string => typeof p === "string")
+      .map((p) => compactDisplayPath(p, sessionCwd, projectWorkspaceDir));
+    if (shown.length > 0) return shown.join(", ");
   }
   if (typeof args.pattern === "string") {
     return args.pattern;
   }
   if (typeof args.url === "string") {
     return args.url;
+  }
+  if (typeof args.element === "string" && args.element.trim()) {
+    return typeof args.text === "string" && args.text.trim()
+      ? `${args.element} ← "${args.text.slice(0, 28)}"`
+      : args.element;
+  }
+  if (typeof args.target === "string" && args.target.trim()) {
+    return args.target;
   }
   const keys = Object.keys(args);
   if (keys.length === 0) return ".";
@@ -72,6 +110,9 @@ export function cleanUserDisplayText(rawText: string): string {
     const suffix = skillParsed.userMessage ? ` ${skillParsed.userMessage}` : "";
     return `/${skillParsed.name}${suffix}`;
   }
+  if (rawText.startsWith("/skill:")) {
+    return `/${rawText.slice("/skill:".length)}`;
+  }
   return rawText;
 }
 
@@ -81,12 +122,21 @@ interface MessageWithEntryMeta {
   entryTimestamp?: string;
 }
 
+function messageSignature(m: AgentMessage): string {
+  const role = m.role;
+  const ts = (m as { timestamp?: number }).timestamp ?? "";
+  const tcId = role === "toolResult" ? ((m as { toolCallId?: string }).toolCallId ?? "") : "";
+  const txt = extractTextFromContent((m as { content?: unknown }).content);
+  return `${role}|${ts}|${tcId}|${txt}`;
+}
+
 export function projectSessionTranscript(
   sessionManager: SessionManager,
   liveMessages: AgentMessage[],
   sessionCwd: string,
   reportsDir: string,
-  isSessionStreaming = false
+  isSessionStreaming = false,
+  projectWorkspaceDir?: string
 ): UiChatMessage[] {
   const projection = sessionManager.buildSessionProjection();
   const revisionMap: Map<string, UserRevisionInfo> = computeUserRevisionMap(sessionManager);
@@ -102,10 +152,37 @@ export function projectSessionTranscript(
     }
   }
 
-  // Fallback if an unpersisted preflight message exists in memory before appendMessage
-  if (items.length === 0 && liveMessages.length > 0) {
-    for (const m of liveMessages) {
-      items.push({ msg: m });
+  // Merge any unpersisted tail messages from `liveMessages` (`record.session.messages`)
+  // for BOTH empty sessions and sessions that already have historical turns (since Pi SDK
+  // emits `agent_start` / `message_start` / `message_end` BEFORE `sessionManager.appendMessage`).
+  if (liveMessages.length > 0) {
+    if (items.length === 0) {
+      for (const m of liveMessages) {
+        items.push({ msg: m });
+      }
+    } else {
+      const lastPersisted = items[items.length - 1].msg;
+      const lastSig = messageSignature(lastPersisted);
+      let matchIdx = -1;
+      for (let i = liveMessages.length - 1; i >= 0; i--) {
+        if (liveMessages[i] === lastPersisted || messageSignature(liveMessages[i]) === lastSig) {
+          matchIdx = i;
+          break;
+        }
+      }
+      if (matchIdx >= 0) {
+        for (let k = matchIdx + 1; k < liveMessages.length; k++) {
+          items.push({ msg: liveMessages[k] });
+        }
+      } else if (liveMessages.length > projection.messages.length) {
+        const existingSigs = new Set(items.map((it) => messageSignature(it.msg)));
+        for (let k = projection.messages.length; k < liveMessages.length; k++) {
+          const m = liveMessages[k];
+          if (!existingSigs.has(messageSignature(m))) {
+            items.push({ msg: m });
+          }
+        }
+      }
     }
   }
 
@@ -262,7 +339,7 @@ export function projectSessionTranscript(
             toolCallId: tc.id,
             toolName: tc.name,
             status,
-            summary: formatToolArgsSummary(tc.name, argsObj, sessionCwd),
+            summary: formatToolArgsSummary(tc.name, argsObj, sessionCwd, projectWorkspaceDir),
             argsPreview: JSON.stringify(argsObj, null, 2),
             resultPreview: tr?.text.slice(0, 1200),
             reportFilePath,

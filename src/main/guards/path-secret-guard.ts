@@ -2,6 +2,10 @@ import fs from "node:fs";
 import path from "node:path";
 
 export const FORBIDDEN_SHELL_TOOLS = new Set(["bash", "powershell"]);
+export const FORBIDDEN_MCP_TOOLS = new Set([
+  "mcp__playwright__browser_run_code_unsafe",
+  "mcp__playwright__browser_run_code",
+]);
 export const READ_ONLY_FS_TOOLS = new Set(["read", "grep", "find", "ls"]);
 export const MUTATING_FS_TOOLS = new Set(["write", "edit"]);
 
@@ -247,6 +251,144 @@ export function evaluateToolCallGuard(
     }
 
     return { allowed: true, resolvedPath: resolved };
+  }
+
+  if (FORBIDDEN_MCP_TOOLS.has(toolName)) {
+    return {
+      allowed: false,
+      reason: `安全护栏已拦截：禁止调用高危任意代码执行工具 "${toolName}"。`,
+    };
+  }
+
+  if (toolName.startsWith("mcp__")) {
+    return evaluateMcpToolGuard(toolName, input, ctx);
+  }
+
+  return { allowed: true };
+}
+
+function evaluateMcpToolGuard(
+  toolName: string,
+  input: Record<string, unknown>,
+  ctx: GuardBoundaryContext
+): GuardCheckDecision {
+  // 1. Block non-http(s) URL schemes (e.g. file:///etc/passwd, javascript:, data:) on navigation tools
+  if (typeof input.url === "string" && input.url.trim()) {
+    const rawUrl = input.url.trim();
+    const schemeMatch = /^([a-zA-Z][a-zA-Z0-9+.-]*):/.exec(rawUrl);
+    if (schemeMatch) {
+      const scheme = schemeMatch[1].toLowerCase();
+      // Allow localhost:3000 (where schemeMatch[1] is "localhost" followed by digits)
+      const isHostPort = /^[a-z0-9.-]+:\d+(\/|$)/i.test(rawUrl);
+      if (!isHostPort && scheme !== "http" && scheme !== "https") {
+        return {
+          allowed: false,
+          reason: `协议安全拦截：浏览器工具 "${toolName}" 仅允许访问 http:// 或 https:// 地址，已拦截 "${rawUrl}"。`,
+        };
+      }
+    }
+  }
+
+  // 2. Validate local upload / drop file paths (e.g. mcp__playwright__browser_file_upload, browser_drop)
+  const uploadCandidates: string[] = [];
+  for (const key of ["paths", "filePaths", "files"]) {
+    const val = input[key];
+    if (Array.isArray(val)) {
+      for (const item of val) {
+        if (typeof item === "string" && item.trim()) {
+          uploadCandidates.push(item.trim());
+        }
+      }
+    }
+  }
+  const isUploadLikeTool =
+    toolName.includes("file_upload") || toolName.endsWith("_upload") || toolName.endsWith("_drop");
+  if (isUploadLikeTool) {
+    for (const singleKey of ["path", "file", "filePath"]) {
+      const val = input[singleKey];
+      if (typeof val === "string" && val.trim()) {
+        uploadCandidates.push(val.trim());
+      }
+    }
+  }
+
+  if (uploadCandidates.length > 0) {
+    const allowedReadRoots = [
+      ...(ctx.targetRootDir ? [ctx.targetRootDir] : []),
+      ctx.projectWorkspaceDir,
+      ...ctx.skillDirs,
+    ];
+
+    for (const rawUploadPath of uploadCandidates) {
+      const resolved = resolveCanonicalCandidate(rawUploadPath, ctx.sessionCwd);
+      const inAllowedRoot = allowedReadRoots.some((root) => isInsideDirectory(resolved, root));
+      if (!inAllowedRoot) {
+        return {
+          allowed: false,
+          resolvedPath: resolved,
+          reason: `路径越界拦截：浏览器文件上传工具 "${toolName}" 禁止读取绑定项目与工作区之外的文件（目标：${rawUploadPath}）。`,
+        };
+      }
+      if (isBlockedSecretPath(rawUploadPath) || isBlockedSecretPath(path.basename(resolved))) {
+        return {
+          allowed: false,
+          resolvedPath: resolved,
+          reason: `敏感密钥保护拦截：禁止通过浏览器上传敏感密钥或 .env 文件 "${rawUploadPath}"。`,
+        };
+      }
+    }
+  }
+
+  // 3. Validate explicit output `filename` parameter on MCP tools (e.g. browser_take_screenshot / browser_snapshot)
+  // Note: `@playwright/mcp` is spawned with `cwd: ctx.projectWorkspaceDir`, so relative `filename`
+  // values resolve strictly against `ctx.projectWorkspaceDir`.
+  if (typeof input.filename === "string" && input.filename.trim()) {
+    const rawFilename = input.filename.trim();
+    const resolvedFromWorkspace = resolveCanonicalCandidate(rawFilename, ctx.projectWorkspaceDir);
+    const suitesDir = path.join(ctx.projectWorkspaceDir, "suites");
+    const reportsDir = path.join(ctx.projectWorkspaceDir, "reports");
+    const evidenceDir = path.join(ctx.projectWorkspaceDir, "evidence");
+
+    if (ctx.targetRootDir && isInsideDirectory(resolvedFromWorkspace, ctx.targetRootDir)) {
+      return {
+        allowed: false,
+        resolvedPath: resolvedFromWorkspace,
+        reason: `只读红线拦截：严禁通过 "${toolName}" 将文件保存至被测项目目录（"${rawFilename}"）。`,
+      };
+    }
+
+    if (isInsideDirectory(resolvedFromWorkspace, evidenceDir)) {
+      return {
+        allowed: false,
+        resolvedPath: resolvedFromWorkspace,
+        reason: `证据链防伪拦截：evidence/ 目录对模型只读；截图取证请省略 filename 参数由宿主自动归档，或保存至 reports/ 目录（"${rawFilename}"）。`,
+      };
+    }
+
+    const inWritableScope =
+      isInsideDirectory(resolvedFromWorkspace, suitesDir) ||
+      isInsideDirectory(resolvedFromWorkspace, reportsDir);
+
+    if (!inWritableScope) {
+      return {
+        allowed: false,
+        resolvedPath: resolvedFromWorkspace,
+        reason: `写边界拦截：工具 "${toolName}" 显式指定 filename 时仅允许写入 suites/ 或 reports/ 目录（当前目标：${rawFilename}）。`,
+      };
+    }
+
+    if (
+      isBlockedSecretPath(rawFilename) ||
+      isBlockedSecretPath(path.basename(resolvedFromWorkspace))
+    ) {
+      return {
+        allowed: false,
+        resolvedPath: resolvedFromWorkspace,
+        reason: `敏感文件拦截：禁止保存为敏感密钥文件名 "${rawFilename}"。`,
+      };
+    }
+
+    return { allowed: true, resolvedPath: resolvedFromWorkspace };
   }
 
   return { allowed: true };

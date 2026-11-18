@@ -1,8 +1,10 @@
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const esmRequire = createRequire(import.meta.url);
 
 /**
  * Resolves the root of the application repository in development, or
@@ -21,6 +23,17 @@ export function resolveBundledSkillsDir(isPackaged: boolean): string {
     }
   }
   return path.join(resolveRepoRoot(), "skills");
+}
+
+/**
+ * Resolves `@playwright/mcp` CLI entry script (`cli.js`), automatically mapping
+ * `app.asar` to `app.asar.unpacked` when packaged by `electron-builder` so
+ * `process.execPath` with `ELECTRON_RUN_AS_NODE=1` can execute it directly.
+ */
+export function resolvePlaywrightMcpCliPath(): string {
+  const pkgJsonPath = esmRequire.resolve("@playwright/mcp/package.json");
+  const rawCliPath = path.join(path.dirname(pkgJsonPath), "cli.js");
+  return rawCliPath.replace(/([\\/])app\.asar([\\/])/, "$1app.asar.unpacked$2");
 }
 
 /**

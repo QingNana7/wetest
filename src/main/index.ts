@@ -3,12 +3,17 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
 import type {
+  BrowserKeyInput,
+  BrowserMouseInput,
+  BrowserViewportMode,
   CustomProviderConfig,
   ExtensionDialogResponse,
   QaThinkingLevel,
 } from "../shared/ipc-types.js";
 import { ConfigStore } from "./config-store.js";
 import { PiSessionHost } from "./pi-session-host.js";
+import { BrowserCdpHub } from "./services/browser-cdp-hub.js";
+import { TerminalShellHub } from "./services/terminal-shell-hub.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -17,7 +22,36 @@ const LAUNCH_BG_COLOR = "#181818";
 
 let mainWindow: BrowserWindow | null = null;
 let configStore: ConfigStore;
+let browserHub: BrowserCdpHub;
+let terminalHub: TerminalShellHub;
 let sessionHost: PiSessionHost;
+
+async function syncHubsForActiveProject(): Promise<void> {
+  const reg = configStore.loadProjectsRegistry();
+  for (const p of reg.projects) {
+    terminalHub?.configureProjectCwd(p.id, p.rootDir);
+  }
+
+  const active = configStore.getActiveProject();
+  const dirs = configStore.ensureProjectWorkspaceDirs(active?.slug ?? "_unbound");
+  const settings = configStore.loadSettings();
+
+  const unboundDirs = configStore.ensureProjectWorkspaceDirs("_unbound");
+  terminalHub?.configureProjectCwd("_unbound", unboundDirs.projectWorkspaceDir);
+  if (active) {
+    terminalHub?.setDefaultCwd(active.rootDir, active.id);
+  } else {
+    terminalHub?.setDefaultCwd(unboundDirs.projectWorkspaceDir, "_unbound");
+  }
+
+  if (browserHub) {
+    await browserHub.configureContext({
+      projectWorkspaceDir: dirs.projectWorkspaceDir,
+      frontendUrl: active?.frontendUrl,
+      preferredBrowserChannel: settings.preferredBrowserChannel,
+    });
+  }
+}
 
 function escapeHtml(raw: string): string {
   return raw
@@ -150,6 +184,7 @@ function registerIpcHandlers(): void {
       }
     ) => {
       const { registry, project } = configStore.upsertProject(input);
+      await syncHubsForActiveProject();
       const view = await sessionHost.ensureActiveSessionView(project.id);
       broadcastToRenderer("session:updated", view);
       return { projects: registry.projects, activeProjectId: project.id };
@@ -158,11 +193,14 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle("projects:select", async (_ev, projectId: string) => {
     const project = configStore.setActiveProject(projectId);
+    await syncHubsForActiveProject();
     return sessionHost.ensureActiveSessionView(project.id);
   });
 
   ipcMain.handle("projects:delete", async (_ev, projectId: string) => {
     const reg = configStore.deleteProject(projectId);
+    await terminalHub.disposeProject(projectId);
+    await syncHubsForActiveProject();
     const nextView = await sessionHost.ensureActiveSessionView(reg.activeProjectId);
     broadcastToRenderer("session:updated", nextView);
     return { projects: reg.projects, activeProjectId: reg.activeProjectId };
@@ -267,6 +305,7 @@ function registerIpcHandlers(): void {
       settings.communityPackages = input.communityPackages;
       settings.preferredBrowserChannel = input.preferredBrowserChannel;
       configStore.saveSettings(settings);
+      await syncHubsForActiveProject();
       const skills = await sessionHost.reloadSkillEcosystem();
       const catalog = await sessionHost.getModelCatalogState();
       return { catalog, skills };
@@ -317,10 +356,73 @@ function registerIpcHandlers(): void {
   ipcMain.handle("extension:dialog-respond", async (_ev, res: ExtensionDialogResponse) => {
     sessionHost.respondExtensionDialog(res);
   });
+
+  // Right-Drawer Controlled Browser IPC
+  ipcMain.handle("browser:state", async () => browserHub.getState());
+  ipcMain.handle("browser:start", async () => browserHub.ensureStarted());
+  ipcMain.handle("browser:navigate", async (_ev, rawUrl: string) => browserHub.navigate(rawUrl));
+  ipcMain.handle("browser:back", async () => browserHub.goBack());
+  ipcMain.handle("browser:forward", async () => browserHub.goForward());
+  ipcMain.handle("browser:reload", async () => browserHub.reload());
+  ipcMain.handle("browser:stop", async () => browserHub.stopLoading());
+  ipcMain.handle(
+    "browser:set-viewport",
+    async (_ev, input: { mode: BrowserViewportMode; width?: number; height?: number }) =>
+      browserHub.setViewport(input)
+  );
+  ipcMain.handle("browser:save-auth", async () => browserHub.saveStorageState());
+  ipcMain.handle("browser:clear-diagnostics", async () => browserHub.clearDiagnostics());
+  ipcMain.handle("browser:mouse", async (_ev, input: BrowserMouseInput) => {
+    await browserHub.dispatchMouse(input);
+  });
+  ipcMain.handle("browser:key", async (_ev, input: BrowserKeyInput) => {
+    await browserHub.dispatchKey(input);
+  });
+
+  // Right-Drawer Human Color Terminal IPC (physically hidden from AI Agent, isolated per project)
+  ipcMain.handle("terminal:state", async (_ev, projectId?: string) =>
+    terminalHub.getState(projectId)
+  );
+  ipcMain.handle(
+    "terminal:start",
+    async (_ev, input?: { projectId?: string; shellId?: string; cwd?: string }) =>
+      terminalHub.start(input)
+  );
+  ipcMain.handle(
+    "terminal:write",
+    async (_ev, input: string | { projectId?: string; data: string; echoPrompt?: string }) =>
+      terminalHub.write(input)
+  );
+  ipcMain.handle("terminal:interrupt", async (_ev, projectId?: string) =>
+    terminalHub.interrupt(projectId)
+  );
+  ipcMain.handle("terminal:stop", async (_ev, projectId?: string) =>
+    terminalHub.stop(projectId)
+  );
 }
 
 app.whenReady().then(async () => {
   configStore = new ConfigStore();
+  const initialProj = configStore.getActiveProject();
+  const initialDirs = configStore.ensureProjectWorkspaceDirs(initialProj?.slug ?? "_unbound");
+  const initialSettings = configStore.loadSettings();
+
+  browserHub = new BrowserCdpHub(initialDirs.projectWorkspaceDir, {
+    onStateChanged: (state) => broadcastToRenderer("browser:state-changed", state),
+    onScreencastFrame: (frame) => broadcastToRenderer("browser:frame", frame),
+  });
+  await browserHub.configureContext({
+    projectWorkspaceDir: initialDirs.projectWorkspaceDir,
+    frontendUrl: initialProj?.frontendUrl,
+    preferredBrowserChannel: initialSettings.preferredBrowserChannel,
+  });
+
+  terminalHub = new TerminalShellHub(initialProj?.rootDir ?? initialDirs.projectWorkspaceDir, {
+    onStateChanged: (state) => broadcastToRenderer("terminal:state-changed", state),
+    onOutput: (chunk) => broadcastToRenderer("terminal:output", chunk),
+  });
+  await syncHubsForActiveProject();
+
   sessionHost = new PiSessionHost(
     configStore,
     {
@@ -331,7 +433,8 @@ app.whenReady().then(async () => {
       onToast: (toast) => broadcastToRenderer("app:toast", toast),
       onDrawerAutoOpen: (ev) => broadcastToRenderer("drawer:auto-open", ev),
     },
-    app.isPackaged
+    app.isPackaged,
+    browserHub
   );
 
   await sessionHost.initialize();
@@ -353,4 +456,6 @@ app.on("window-all-closed", () => {
 
 app.on("before-quit", () => {
   void sessionHost?.disposeAll();
+  void browserHub?.dispose();
+  void terminalHub?.dispose();
 });
