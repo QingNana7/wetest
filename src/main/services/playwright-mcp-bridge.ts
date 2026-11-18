@@ -92,7 +92,7 @@ export function createPlaywrightMcpExtensionFactories(
           );
           const deadline = Date.now() + 10_000;
           while (Date.now() < deadline) {
-            if (pi.getAllTools().some((t) => t.name === "mcp__playwright__browser_navigate")) {
+            if (pi.getActiveTools().includes("mcp__playwright__browser_navigate")) {
               break;
             }
             await new Promise((r) => setTimeout(r, 60));

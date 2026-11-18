@@ -641,6 +641,12 @@ export const BrowserStageView: React.FC<BrowserStageViewProps> = ({
   const showCanvas = Boolean(hasFrame && hasValidPage);
   const activeLoadError = stageState?.loadError ?? null;
 
+  useEffect(() => {
+    if (!isVisible || !showCanvas) return;
+    const id = requestAnimationFrame(measureOverlayBox);
+    return () => cancelAnimationFrame(id);
+  }, [isVisible, showCanvas, measureOverlayBox]);
+
   // Percentage coordinates for the zero-DOM-pollution external AI action overlay
   const actionVw = Math.max(1, activeAction?.viewportWidth ?? 1280);
   const actionVh = Math.max(1, activeAction?.viewportHeight ?? 800);

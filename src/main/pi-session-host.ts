@@ -517,11 +517,21 @@ export class PiSessionHost {
       ctx.projectWorkspaceDir,
       () => recordRef?.sessionFile ?? resolvedTargetFile ?? "",
       (reportPath) => {
-        this.callbacks.onDrawerAutoOpen({
-          tab: "report",
-          reason: "测试报告已生成落盘",
-          reportFilePath: reportPath,
-        });
+        const currentActivePid = this.configStore.getActiveProject()?.id ?? "_unbound";
+        if (currentActivePid === ctx.effectiveProjectId) {
+          this.callbacks.onDrawerAutoOpen({
+            tab: "report",
+            reason: "测试报告已生成落盘",
+            reportFilePath: reportPath,
+          });
+        } else {
+          const projectLabel = ctx.project?.name ?? ctx.effectiveProjectId;
+          this.callbacks.onToast({
+            id: crypto.randomUUID(),
+            level: "info",
+            message: `后台项目「${projectLabel}」测试报告已生成落盘`,
+          });
+        }
       }
     );
 
