@@ -1,4 +1,4 @@
-# Pi QA Harness — 架构设计蓝图与实现规格（v2.5 权威母本）
+# Pi QA Harness — 架构设计蓝图与实现规格（v2.6 权威母本）
 
 本文档为仓库内权威架构与实现规格母本。任何模块拆分、会话状态机、样式令牌、安全护栏或跨里程碑契约变更，均须第一时间同步更新本文档，严防上下文失忆与实现跑偏。
 
@@ -77,22 +77,23 @@
    - `src/main/tools/http-probe.ts` & `src/main/guards/ast-assertion-gate.ts`（Milestone 3）：带敏感头自动脱敏与只读 `evidence/` 收据落盘的 HTTP 探测工具 + 仅拦截语法错误与字面量恒真假断言的放宽版 AST 门禁。
 
 #### 3. Milestone 2 五大模块完整实现规格（吸收 `PI-Desktop` 纯 TS / UI 精华）
-1. **`BrowserStageView.tsx`（右栏实时双向浏览器视图）**
-   - **顶栏对标 `PI-Desktop` `browser.html`**：采用 `36px` 高紧凑工具栏，左侧 `28×28` 无描边圆角后退 / 前进 / 刷新（`isLoading` 时自动切换为停止加载 `browser:stop`）按钮 + 中间胶囊圆角 URL 地址栏（`--radius-pill`）+ **视口切换胶囊（`自适应` 1:1 铺满 ↔ `1280×800` 桌面锁定）** + 右侧「保存登录态」胶囊按钮，全程严守零裸色值门禁；
-   - **`ResizeObserver` 1:1 动态视口与原生错误覆盖层**：默认 `fit` 模式通过 `ResizeObserver`（`80ms` 防抖，隐藏或 `< 240×180` 自动跳过）驱动 CDP `Emulation.setDeviceMetricsOverride` 与 `Page.startScreencast` 实时 1:1 铺满消除黑边；当发生 `loadError` 或未打开有效页面时隐藏 `<canvas>`（绝不暴露刺眼的白底 Chrome 原生错误页），渲染基于 `tokens.css` 的原生状态引导卡（本地端口拒绝连接时提供一键 **「`>_ 去右栏终端启动服务`」** 按钮直达终端页签）；
-   - **全输入转发与首帧回放**：精准换算视口坐标转发鼠标点击 / 移动 / 滚轮与键盘按键，支持 `Cmd/Ctrl+V` 剪贴板粘贴与中文输入法（走 CDP `Input.insertText`），挂载时立即消费主进程缓存的 `lastScreencastFrame` 消除静态页等待；底部展示紧凑 `Console / Network` 异常计数条。
-2. **`src/main/services/browser-cdp-hub.ts`（受控浏览器与取证中枢）**
-   - **系统浏览器优先、禁用错误页重连与活跃 Target 自动追踪**：优先复用本机 `msedge` / `chrome`（`--remote-debugging-port=0` + `--disable-auto-reload`），自动监听新开标签页 / `BrowserContext` 生命周期事件，动态将 `Page.startScreencast`、动态视口与键鼠输入焦点切至最新活跃 `Page` Target，并缓存最近一帧 `lastScreencastFrame`；
-   - **融入 `PI-Desktop` 纯 TS 机制与去噪跟踪**：① `normalizeUrl()` 自动补全 `localhost:PORT` / `127.0.0.1:PORT` 的 `http://`（外网域名补全 `https://`）并物理拦截 `file://`、`javascript:`、`data:` 等非 `http(s)` 协议；② 跟踪主文档 `isLoading` / `loadError` 状态与 `Page.stopLoading`，同时监听 `Runtime.consoleAPICalled`、`Console.messageAdded` 与 Network 异常维护 `100` 条环形日志缓冲，过滤 `chrome-error://` 后台重试并对连续重复网络错误去重，异常自动落盘至只读 `evidence/browser/`；③ 开启 `Emulation.setFocusEmulationEnabled({ enabled: true })` 确保后台受控页面不抢系统焦点也能响应聚焦输入；
-   - **跨项目严格隔离与登录态闭环**：支持一键导出保存及自动加载 `qa-workspace/projects/<slug>/evidence/auth/storageState.json`；`configureContext` 切换项目时递增 `navigationEpoch`、清空诊断计数/`loadError`/`lastScreencastFrame`，并先调用 `clearCookies()` + `Network.clearBrowserCookies` 彻底清场后再加载新项目 `storageState.json` 与 `frontendUrl`（未配置则回 `about:blank`），严防跨项目 Cookie 串味；修改 `preferredBrowserChannel` 时运行中实例自动优雅重启生效。
-3. **`src/main/services/playwright-mcp-bridge.ts` + `path-secret-guard.ts`（AI 浏览器工具桥）**
-   - **原生直出 `@playwright/mcp`**：向 `DefaultResourceLoader` 注入 `createMcpExtension()`（锁定隔离 `loadConfig` 与 `mcp.log`，禁用不受控外部项目 `mcp.json`），并以 `exposure: "direct"`、`process.execPath` + `ELECTRON_RUN_AS_NODE=1` 拉起 `@playwright/mcp --cdp-endpoint <httpUrl>` 共享同一受控浏览器实例；Agent 调用 `mcp__playwright__*` 工具时右栏抽屉自动滑出并切换至浏览器页签；
-   - **MCP 本地路径护栏覆盖**：在 `path-secret-guard.ts` 中对 `mcp__playwright__browser_file_upload` 等含本地文件路径参数（如 `paths`、`path`、`filename`）的 MCP 工具同样施加密钥文件拉黑与绑定边界越界拦截（输出类 MCP 工具仅允许落入 `suites/` 或 `reports/`，严禁污染被测项目或篡改 `evidence/`）。
+1. **`BrowserStageView.tsx`（右栏按项目隔离实时双向浏览器 + 零 DOM 污染 AI 光标动画层）**
+   - **顶栏对标 `PI-Desktop` `browser.html`**：采用 `36px` 高紧凑工具栏，左侧 `28×28` 无描边圆角后退 / 前进 / 刷新（`isLoading` 时切换为停止加载 `browser:stop`）按钮 + 中间胶囊圆角 URL 地址栏（`--radius-pill`）+ **节奏开关胶囊（`👁️ 演示` 默认 `420ms` 视觉驻留 ↔ `⚡ 极速` `0ms` 全速）** + **视口切换胶囊（`自适应` 1:1 铺满 ↔ `1280×800` 桌面锁定）** + 右侧「保存登录态」胶囊按钮，全程严守零裸色值门禁；
+   - **`ResizeObserver` 1:1 动态视口与原生错误覆盖层**：默认 `fit` 模式通过 `ResizeObserver`（`80ms` 防抖，隐藏或 `< 240×180` 自动跳过）驱动 CDP `Emulation.setDeviceMetricsOverride` 与 `Page.startScreencast` 实时 1:1 铺满消除黑边；发生 `loadError` 或未打开有效页面时隐藏 `<canvas>`（绝不暴露刺眼白底原生错误页），渲染基于 `tokens.css` 的原生状态引导卡（本地端口拒绝连接时提供一键 **「`>_ 去右栏终端启动服务`」** 按钮直达终端页签）；
+   - **画布外置 `pointer-events: none` AI 操作可视化层（对标 `computer-cursor.css`）**：在 `<canvas>` 实际渲染矩形上方建立 1:1 百分比对齐穿透层（兼容 `fit` 与 `1280×800` 双模式，100% 引用 `tokens.css` 语义变量），实时渲染 **`180ms` 贝塞尔平滑指针**、**目标控件高亮框**、**`600ms` 扩散消隐水波纹（Ripple）** 与 **防边缘裁切的动作胶囊提示牌**（如 `点击 · Submit Order`、`输入 · "-2"`，`1.6s` 自动柔和淡出）；
+   - **全输入转发与跨项目 0ms 恢复**：精准换算坐标转发鼠标与键盘事件，支持 `Cmd/Ctrl+V` 粘贴与中文输入法（走 CDP `Input.insertText`）；随 `activeProject` 切换 **0ms 原位恢复对应项目的独立页面帧、已填表单与实时测试画面**。
+2. **`src/main/services/browser-cdp-hub.ts`（按项目物理分池的受控浏览器与零污染取证中枢）**
+   - **按项目独立浏览器池（`Map<projectId, ProjectBrowserInstance>`）+ 按需懒加载与空闲上限回收（`MAX_PROJECT_BROWSERS = 3`）**：废弃单实例切换清场，与 `TerminalShellHub` 完全对称地按 `projectId` 独立拥有临时 `userDataDir`、独立 `--remote-debugging-port=0` CDP 端口、独立 `RawCdpMultiplexer`、独立 `diagnostics` 计数、独立 `lastScreencastFrame` 与独立 `evidence/auth/storageState.json`（进程级天然物理隔离 Cookie 与登录态）；未用到浏览器的项目占 `0` 进程，实例数超 `3` 个时仅淘汰最早且 `!isProjectStreaming(projectId)` 的空闲项目（绝不打断后台正在跑测试的项目，被淘汰项目下次执行时由 `before_agent_start` 自动拉起热重连）；修改 `preferredBrowserChannel` 时仅立即重启空闲实例，流式运行中实例待本轮 `agent_settled` 后生效；
+   - **同项目多会话标签页亲和（`sessionTargetMap`）+ `about:blank` 不抢焦点**：`Target.targetCreated` 遇到初始空白页仅后台 `attach` 挂载监听，绝不抢走已有有效页面的 `activeTargetId`（仅实际发起非空白 `http(s)` 导航或交互时激活）；通过 `sessionTargetMap` 记录各会话操作的标签页，同项目切会话时有绑定有效页则自动切过去，纯文字会话则保留当前项目有效画面绝不闪白；
+   - **零 DOM 污染 CDP 动作探针与诊断去噪**：通过 `Runtime.addBinding({ name: "__piQaReportAction" })` + 捕获阶段被动事件监听提取 `mousedown`/`click`/`focusin`/`input`/`change` 的视口坐标、矩形框与可读标签（**被测页面 DOM 节点数 100% 零增加**，确保截图取证与断言绝对纯净），并在 `250ms` 人工 `<canvas>` 输入窗口内自动过滤人工自身操作；同时集成 `normalizeUrl()`、`--disable-auto-reload`、双通道 Console/Network `100` 条环形缓冲（过滤 `chrome-error://` 并对连续重复网络错误去重，异常落盘至只读 `evidence/browser/`）及 `Emulation.setFocusEmulationEnabled({ enabled: true })`。
+3. **`src/main/services/playwright-mcp-bridge.ts` + `pi-session-host.ts` + `path-secret-guard.ts`（AI 浏览器工具桥与演示节拍）**
+   - **按项目绑定直出 `@playwright/mcp`**：向 `DefaultResourceLoader` 注入 `createMcpExtension()`（锁定隔离 `loadConfig` 与 `mcp.log`），在 `before_agent_start` 按 `projectId` 懒启动或热重连项目专属 `--cdp-endpoint`；交互类 `mcp__playwright__*` 工具在 `visualPacing === true` 时自动施加前对焦 + 执行后 `420ms` 视觉驻留并抓取最新帧（**完整保留 `browser_type` 原生 `fill` 清空语义**，切至「极速」时 `0ms` 全速执行）；
+   - **MCP 本地路径护栏覆盖**：在 `path-secret-guard.ts` 中对 `mcp__playwright__browser_file_upload` 等含本地路径参数的 MCP 工具施加密钥文件拉黑与绑定边界越界拦截。
 4. **`src/main/services/terminal-shell-hub.ts` + `TerminalView.tsx`（按项目隔离的人工彩色终端池，对模型物理隐藏）**
    - **按项目分池隔离与回放缓冲（对标 `PI-Desktop` `terminal.ts`）**：`TerminalShellHub` 采用 `Map<projectId, ProjectTerminalInstance>` 按绑定项目独立管理 Shell 子进程、固定 `rootDir` `cwd` 与有界输出环形缓冲（`64KB` / `300` 条块，通过 `terminal:state` 无损回放），项目 A 挂着后台服务时切去项目 B 直接进入项目 B 根目录干净终端，切回项目 A 原服务与实时日志完好无损；探测本机可用 Shell 列表供切换（Windows `pwsh` / `powershell` / `cmd` / `git-bash`，macOS/Linux `$SHELL` / `zsh` / `bash` / `sh`），注入 `FORCE_COLOR=1`，对 AI 工具注册表 100% 物理不可见；
    - **纯 TS ANSI 解析与进程树干净回收**：`TerminalView.tsx` 采用纯 TS 解析 ANSI SGR 色彩序列并严格映射至 `tokens.css` 语义变量（零裸色值），支持按项目记忆历史命令、中断、清屏与重启；中断、删除项目或退出应用时 Windows 调用 `taskkill /PID <pid> /T /F`、Unix 向负 PID 进程组发送信号，彻底清理整棵子进程树防端口残留。
 5. **配套自动化门禁 `scripts/verify-m2.ts`（合入 `package.json` `verify:m2`）**
-   - 自动化覆盖：① 非空会话未落盘尾部消息投影、并发打开 `inFlightOpens` 单飞复用与 `qa-workspace` 短路径缩写；② `normalizeUrl`、MCP 敏感路径护栏、`BrowserCdpHub` 的 `loadError` / 动态视口 `setViewport` / 活跃 Page 自动追踪 / 跨项目 `configureContext` Cookie 与诊断隔离；③ `TerminalShellHub` 按 `projectId` 多实例隔离与环形缓冲回放，以及 `check-style-tokens.mjs` 渲染层零裸色值检查。
+   - 自动化覆盖：① 非空会话未落盘尾部消息投影、并发打开 `inFlightOpens` 单飞复用与 `qa-workspace` 短路径缩写；② 按项目独立浏览器池（独立 CDP 端口、跨项目保留页面 URL/DOM/帧缓存不跳 `about:blank`、跨项目 Cookie 严格 `0` 泄漏、空闲上限回收保护流式实例）与同项目新建 `about:blank` 不抢夺 `activeTargetId`；③ 零 DOM 污染 `onAgentAction` 坐标/标签上报（被测页面 DOM 节点数零增加 + 人工输入窗口自动过滤）；④ `TerminalShellHub` 按 `projectId` 多实例隔离与环形缓冲回放，以及 `check-style-tokens.mjs` 渲染层零裸色值检查。
 
 ### 规格四：洁净室版权合规与自动化裸色值门禁
 

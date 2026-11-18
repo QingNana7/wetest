@@ -213,6 +213,7 @@ export interface BrowserLoadError {
 }
 
 export interface BrowserStageState {
+  projectId: string;
   running: boolean;
   isLoading: boolean;
   loadError: BrowserLoadError | null;
@@ -226,6 +227,7 @@ export interface BrowserStageState {
   viewportMode: BrowserViewportMode;
   viewportWidth: number;
   viewportHeight: number;
+  visualPacing: boolean;
   hasSavedAuth: boolean;
   savedAuthPath?: string;
   savedAuthUpdatedAt?: string;
@@ -237,6 +239,7 @@ export interface BrowserStageState {
 }
 
 export interface BrowserScreencastFrame {
+  projectId: string;
   targetId: string;
   dataBase64: string;
   deviceWidth: number;
@@ -244,7 +247,27 @@ export interface BrowserScreencastFrame {
   timestamp: number;
 }
 
+export interface BrowserAgentActionEvent {
+  id: string;
+  projectId: string;
+  targetId: string;
+  kind: "click" | "focus" | "input" | "select";
+  x: number;
+  y: number;
+  rect: {
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+  };
+  viewportWidth: number;
+  viewportHeight: number;
+  label: string;
+  timestamp: number;
+}
+
 export interface BrowserMouseInput {
+  projectId: string;
   type: "mousePressed" | "mouseReleased" | "mouseMoved" | "mouseWheel";
   x: number;
   y: number;
@@ -256,6 +279,7 @@ export interface BrowserMouseInput {
 }
 
 export interface BrowserKeyInput {
+  projectId: string;
   type: "keyDown" | "keyUp" | "insertText";
   key?: string;
   code?: string;
@@ -364,25 +388,30 @@ export interface QaDesktopApi {
   readReport(filePath: string): Promise<{ filePath: string; content: string }>;
   exportReport(input: { filePath: string; format: "md" | "html" }): Promise<{ savedPath: string | null }>;
 
-  // Right-Drawer Controlled Browser (CDP Hub)
-  browserGetState(): Promise<BrowserStageState>;
-  browserStart(): Promise<BrowserStageState>;
-  browserNavigate(rawUrl: string): Promise<{
+  // Right-Drawer Controlled Browser Pool (isolated per projectId)
+  browserGetState(projectId: string): Promise<BrowserStageState>;
+  browserStart(projectId: string): Promise<BrowserStageState>;
+  browserNavigate(input: { projectId: string; rawUrl: string }): Promise<{
     ok: boolean;
     normalizedUrl?: string;
     state: BrowserStageState;
     error?: string;
   }>;
-  browserGoBack(): Promise<BrowserStageState>;
-  browserGoForward(): Promise<BrowserStageState>;
-  browserReload(): Promise<BrowserStageState>;
-  browserStop(): Promise<BrowserStageState>;
+  browserGoBack(projectId: string): Promise<BrowserStageState>;
+  browserGoForward(projectId: string): Promise<BrowserStageState>;
+  browserReload(projectId: string): Promise<BrowserStageState>;
+  browserStop(projectId: string): Promise<BrowserStageState>;
   browserSetViewport(input: {
+    projectId: string;
     mode: BrowserViewportMode;
     width?: number;
     height?: number;
   }): Promise<BrowserStageState>;
-  browserSaveStorageState(): Promise<{
+  browserSetPacing(input: {
+    projectId: string;
+    visualPacing: boolean;
+  }): Promise<BrowserStageState>;
+  browserSaveStorageState(projectId: string): Promise<{
     ok: boolean;
     savedPath?: string;
     cookieCount?: number;
@@ -390,7 +419,7 @@ export interface QaDesktopApi {
     state: BrowserStageState;
     error?: string;
   }>;
-  browserClearDiagnostics(): Promise<BrowserStageState>;
+  browserClearDiagnostics(projectId: string): Promise<BrowserStageState>;
   browserDispatchMouse(input: BrowserMouseInput): Promise<void>;
   browserDispatchKey(input: BrowserKeyInput): Promise<void>;
 
@@ -420,6 +449,7 @@ export interface QaDesktopApi {
   onDrawerAutoOpen(cb: (ev: DrawerAutoOpenEvent) => void): () => void;
   onBrowserState(cb: (state: BrowserStageState) => void): () => void;
   onBrowserFrame(cb: (frame: BrowserScreencastFrame) => void): () => void;
+  onBrowserAgentAction(cb: (action: BrowserAgentActionEvent) => void): () => void;
   onTerminalState(cb: (state: TerminalSessionState) => void): () => void;
   onTerminalOutput(cb: (chunk: TerminalOutputChunk) => void): () => void;
 }

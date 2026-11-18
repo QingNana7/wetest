@@ -76,6 +76,18 @@ export interface SessionHostCallbacks {
   onDrawerAutoOpen: (ev: DrawerAutoOpenEvent) => void;
 }
 
+const INTERACTIVE_MCP_BROWSER_TOOLS = new Set([
+  "mcp__playwright__browser_click",
+  "mcp__playwright__browser_type",
+  "mcp__playwright__browser_fill_form",
+  "mcp__playwright__browser_select_option",
+  "mcp__playwright__browser_check",
+  "mcp__playwright__browser_uncheck",
+  "mcp__playwright__browser_press_key",
+  "mcp__playwright__browser_hover",
+  "mcp__playwright__browser_drag",
+]);
+
 export class PiSessionHost {
   private readonly catalogService: ModelCatalogService;
   private readonly uiBridge: ExtensionUiBridgeManager;
@@ -95,6 +107,17 @@ export class PiSessionHost {
       callbacks.onExtensionDialog,
       callbacks.onToast
     );
+    this.browserHub?.setProjectStreamingChecker((pid) => this.isProjectStreaming(pid));
+  }
+
+  isProjectStreaming(projectId: string): boolean {
+    const key = projectId || "_unbound";
+    for (const rec of this.records.values()) {
+      if (rec.projectId === key && (rec.session.isStreaming || Boolean(rec.pendingUserPrompt))) {
+        return true;
+      }
+    }
+    return false;
   }
 
   async initialize(): Promise<void> {
@@ -145,7 +168,9 @@ export class PiSessionHost {
   private async buildResourceLoader(
     sessionCwd: string,
     project: ProjectProfile | null,
+    effectiveProjectId: string,
     projectWorkspaceDir: string,
+    getSessionFile: () => string,
     onReportWritten: (reportPath: string) => void
   ): Promise<{ loader: DefaultResourceLoader; syncGuardSkillDirs: () => void }> {
     const settings = this.configStore.loadSettings();
@@ -168,15 +193,45 @@ export class PiSessionHost {
           };
         }
         if (event.toolName.startsWith("mcp__playwright__")) {
-          this.callbacks.onDrawerAutoOpen({
-            tab: "browser",
-            reason: `正在执行浏览器操作 (${event.toolName})`,
-          });
+          const sFile = getSessionFile();
+          if (sFile) {
+            await this.browserHub?.beginAgentBrowserTool(effectiveProjectId, sFile);
+          }
+          const currentActivePid = this.configStore.getActiveProject()?.id ?? "_unbound";
+          if (currentActivePid === effectiveProjectId) {
+            this.callbacks.onDrawerAutoOpen({
+              tab: "browser",
+              reason: `正在执行浏览器操作 (${event.toolName})`,
+            });
+          }
+          if (
+            this.browserHub?.getVisualPacing() &&
+            INTERACTIVE_MCP_BROWSER_TOOLS.has(event.toolName)
+          ) {
+            await new Promise((r) => setTimeout(r, 90));
+          }
         }
         return undefined;
       });
 
       pi.on("tool_result", async (event) => {
+        if (event.toolName.startsWith("mcp__playwright__")) {
+          if (
+            this.browserHub?.getVisualPacing() &&
+            INTERACTIVE_MCP_BROWSER_TOOLS.has(event.toolName)
+          ) {
+            await this.browserHub.captureActiveFrame(effectiveProjectId);
+            await new Promise((r) => setTimeout(r, 420));
+            await this.browserHub.captureActiveFrame(effectiveProjectId);
+          } else {
+            void this.browserHub?.captureActiveFrame(effectiveProjectId);
+          }
+          const sFile = getSessionFile();
+          if (sFile) {
+            this.browserHub?.endAgentBrowserTool(effectiveProjectId, sFile);
+          }
+        }
+
         if (
           (event.toolName === "write" || event.toolName === "edit") &&
           !event.isError &&
@@ -214,21 +269,20 @@ export class PiSessionHost {
 
     let initialCdpEndpoint: string | undefined;
     if (this.browserHub) {
-      await this.browserHub.configureContext({
+      await this.browserHub.configureProject({
+        projectId: effectiveProjectId,
         projectWorkspaceDir,
         frontendUrl: project?.frontendUrl,
         preferredBrowserChannel: settings.preferredBrowserChannel,
       });
-      try {
-        const st = await this.browserHub.ensureStarted();
-        initialCdpEndpoint = st.cdpEndpoint;
-      } catch {
-        initialCdpEndpoint = undefined;
-      }
+      // Lazy pool rule: reuse existing endpoint if this project's browser is already up,
+      // otherwise leave 0 processes until `before_agent_start` or right-drawer open.
+      initialCdpEndpoint = this.browserHub.getCdpHttpEndpoint(effectiveProjectId);
     }
 
     const mcpFactories = this.browserHub
       ? createPlaywrightMcpExtensionFactories({
+          projectId: effectiveProjectId,
           agentHomeDir: this.configStore.agentHomeDir,
           projectWorkspaceDir,
           initialCdpEndpoint,
@@ -371,7 +425,8 @@ export class PiSessionHost {
   ): Promise<ManagedSessionRecord> {
     const ctx = this.getProjectContext(projectId);
     if (this.browserHub) {
-      void this.browserHub.configureContext({
+      void this.browserHub.configureProject({
+        projectId: ctx.effectiveProjectId,
         projectWorkspaceDir: ctx.projectWorkspaceDir,
         frontendUrl: ctx.project?.frontendUrl,
         preferredBrowserChannel: this.configStore.loadSettings().preferredBrowserChannel,
@@ -405,6 +460,10 @@ export class PiSessionHost {
         const cached = this.records.get(candidatePath);
         if (cached) {
           this.activeSessionFile = candidatePath;
+          await this.browserHub?.activateSessionTargetAffinity(
+            ctx.effectiveProjectId,
+            cached.sessionFile
+          );
           return cached;
         }
       }
@@ -454,7 +513,9 @@ export class PiSessionHost {
     const { loader: resourceLoader, syncGuardSkillDirs } = await this.buildResourceLoader(
       ctx.sessionCwd,
       ctx.project,
+      ctx.effectiveProjectId,
       ctx.projectWorkspaceDir,
+      () => recordRef?.sessionFile ?? resolvedTargetFile ?? "",
       (reportPath) => {
         this.callbacks.onDrawerAutoOpen({
           tab: "report",
@@ -631,6 +692,7 @@ export class PiSessionHost {
       record.liveText = "";
       record.liveToolCards = [];
       this.metaCache.invalidate(record.sessionFile);
+      void this.browserHub?.notifyProjectAgentSettled(record.projectId);
       void this.listSessionsForProject(record.projectId).then((list) => {
         this.callbacks.onSessionsListChanged(record.projectId, list);
       });
@@ -1063,6 +1125,21 @@ export class PiSessionHost {
       // Ignore extension teardown errors
     }
     rec.session.dispose();
+  }
+
+  async disposeProjectSessions(projectId: string): Promise<void> {
+    const key = projectId || "_unbound";
+    const matching: ManagedSessionRecord[] = [];
+    for (const [sFile, rec] of this.records.entries()) {
+      if (rec.projectId === key) {
+        matching.push(rec);
+        this.records.delete(sFile);
+        if (this.activeSessionFile === sFile) {
+          this.activeSessionFile = null;
+        }
+      }
+    }
+    await Promise.all(matching.map((rec) => this.teardownRecord(rec)));
   }
 
   async disposeAll(): Promise<void> {

@@ -28,29 +28,34 @@ let sessionHost: PiSessionHost;
 
 async function syncHubsForActiveProject(): Promise<void> {
   const reg = configStore.loadProjectsRegistry();
+  const settings = configStore.loadSettings();
+
   for (const p of reg.projects) {
     terminalHub?.configureProjectCwd(p.id, p.rootDir);
+    const pDirs = configStore.ensureProjectWorkspaceDirs(p.slug);
+    await browserHub?.configureProject({
+      projectId: p.id,
+      projectWorkspaceDir: pDirs.projectWorkspaceDir,
+      frontendUrl: p.frontendUrl,
+    });
   }
-
-  const active = configStore.getActiveProject();
-  const dirs = configStore.ensureProjectWorkspaceDirs(active?.slug ?? "_unbound");
-  const settings = configStore.loadSettings();
 
   const unboundDirs = configStore.ensureProjectWorkspaceDirs("_unbound");
   terminalHub?.configureProjectCwd("_unbound", unboundDirs.projectWorkspaceDir);
+  await browserHub?.configureProject({
+    projectId: "_unbound",
+    projectWorkspaceDir: unboundDirs.projectWorkspaceDir,
+    frontendUrl: "",
+  });
+
+  const active = configStore.getActiveProject();
   if (active) {
     terminalHub?.setDefaultCwd(active.rootDir, active.id);
   } else {
     terminalHub?.setDefaultCwd(unboundDirs.projectWorkspaceDir, "_unbound");
   }
 
-  if (browserHub) {
-    await browserHub.configureContext({
-      projectWorkspaceDir: dirs.projectWorkspaceDir,
-      frontendUrl: active?.frontendUrl,
-      preferredBrowserChannel: settings.preferredBrowserChannel,
-    });
-  }
+  await browserHub?.setPreferredBrowserChannel(settings.preferredBrowserChannel);
 }
 
 function escapeHtml(raw: string): string {
@@ -198,8 +203,10 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle("projects:delete", async (_ev, projectId: string) => {
-    const reg = configStore.deleteProject(projectId);
+    await sessionHost.disposeProjectSessions(projectId);
+    await browserHub.disposeProject(projectId);
     await terminalHub.disposeProject(projectId);
+    const reg = configStore.deleteProject(projectId);
     await syncHubsForActiveProject();
     const nextView = await sessionHost.ensureActiveSessionView(reg.activeProjectId);
     broadcastToRenderer("session:updated", nextView);
@@ -357,21 +364,52 @@ function registerIpcHandlers(): void {
     sessionHost.respondExtensionDialog(res);
   });
 
-  // Right-Drawer Controlled Browser IPC
-  ipcMain.handle("browser:state", async () => browserHub.getState());
-  ipcMain.handle("browser:start", async () => browserHub.ensureStarted());
-  ipcMain.handle("browser:navigate", async (_ev, rawUrl: string) => browserHub.navigate(rawUrl));
-  ipcMain.handle("browser:back", async () => browserHub.goBack());
-  ipcMain.handle("browser:forward", async () => browserHub.goForward());
-  ipcMain.handle("browser:reload", async () => browserHub.reload());
-  ipcMain.handle("browser:stop", async () => browserHub.stopLoading());
+  // Right-Drawer Controlled Browser Pool IPC (isolated per projectId)
+  ipcMain.handle("browser:state", async (_ev, projectId?: string) =>
+    browserHub.getState(projectId)
+  );
+  ipcMain.handle("browser:start", async (_ev, projectId?: string) =>
+    browserHub.ensureStarted(projectId)
+  );
+  ipcMain.handle(
+    "browser:navigate",
+    async (_ev, input: string | { projectId?: string; rawUrl: string }) => {
+      if (typeof input === "string") {
+        return browserHub.navigate(input);
+      }
+      return browserHub.navigate(input.projectId ?? "_unbound", input.rawUrl);
+    }
+  );
+  ipcMain.handle("browser:back", async (_ev, projectId?: string) =>
+    browserHub.goBack(projectId)
+  );
+  ipcMain.handle("browser:forward", async (_ev, projectId?: string) =>
+    browserHub.goForward(projectId)
+  );
+  ipcMain.handle("browser:reload", async (_ev, projectId?: string) =>
+    browserHub.reload(projectId)
+  );
+  ipcMain.handle("browser:stop", async (_ev, projectId?: string) =>
+    browserHub.stopLoading(projectId)
+  );
   ipcMain.handle(
     "browser:set-viewport",
-    async (_ev, input: { mode: BrowserViewportMode; width?: number; height?: number }) =>
-      browserHub.setViewport(input)
+    async (
+      _ev,
+      input: { projectId?: string; mode: BrowserViewportMode; width?: number; height?: number }
+    ) => browserHub.setViewport(input)
   );
-  ipcMain.handle("browser:save-auth", async () => browserHub.saveStorageState());
-  ipcMain.handle("browser:clear-diagnostics", async () => browserHub.clearDiagnostics());
+  ipcMain.handle(
+    "browser:set-pacing",
+    async (_ev, input: { projectId?: string; visualPacing: boolean }) =>
+      browserHub.setVisualPacing(input.visualPacing, input.projectId)
+  );
+  ipcMain.handle("browser:save-auth", async (_ev, projectId?: string) =>
+    browserHub.saveStorageState(projectId)
+  );
+  ipcMain.handle("browser:clear-diagnostics", async (_ev, projectId?: string) =>
+    browserHub.clearDiagnostics(projectId)
+  );
   ipcMain.handle("browser:mouse", async (_ev, input: BrowserMouseInput) => {
     await browserHub.dispatchMouse(input);
   });
@@ -405,16 +443,11 @@ app.whenReady().then(async () => {
   configStore = new ConfigStore();
   const initialProj = configStore.getActiveProject();
   const initialDirs = configStore.ensureProjectWorkspaceDirs(initialProj?.slug ?? "_unbound");
-  const initialSettings = configStore.loadSettings();
 
   browserHub = new BrowserCdpHub(initialDirs.projectWorkspaceDir, {
     onStateChanged: (state) => broadcastToRenderer("browser:state-changed", state),
     onScreencastFrame: (frame) => broadcastToRenderer("browser:frame", frame),
-  });
-  await browserHub.configureContext({
-    projectWorkspaceDir: initialDirs.projectWorkspaceDir,
-    frontendUrl: initialProj?.frontendUrl,
-    preferredBrowserChannel: initialSettings.preferredBrowserChannel,
+    onAgentAction: (action) => broadcastToRenderer("browser:agent-action", action),
   });
 
   terminalHub = new TerminalShellHub(initialProj?.rootDir ?? initialDirs.projectWorkspaceDir, {

@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from "electron";
 import type {
   ActiveSessionView,
+  BrowserAgentActionEvent,
   BrowserScreencastFrame,
   BrowserStageState,
   DrawerAutoOpenEvent,
@@ -60,16 +61,18 @@ const api: QaDesktopApi = {
   readReport: (filePath) => ipcRenderer.invoke("reports:read", filePath),
   exportReport: (input) => ipcRenderer.invoke("reports:export", input),
 
-  browserGetState: () => ipcRenderer.invoke("browser:state"),
-  browserStart: () => ipcRenderer.invoke("browser:start"),
-  browserNavigate: (rawUrl) => ipcRenderer.invoke("browser:navigate", rawUrl),
-  browserGoBack: () => ipcRenderer.invoke("browser:back"),
-  browserGoForward: () => ipcRenderer.invoke("browser:forward"),
-  browserReload: () => ipcRenderer.invoke("browser:reload"),
-  browserStop: () => ipcRenderer.invoke("browser:stop"),
+  browserGetState: (projectId) => ipcRenderer.invoke("browser:state", projectId),
+  browserStart: (projectId) => ipcRenderer.invoke("browser:start", projectId),
+  browserNavigate: (input) => ipcRenderer.invoke("browser:navigate", input),
+  browserGoBack: (projectId) => ipcRenderer.invoke("browser:back", projectId),
+  browserGoForward: (projectId) => ipcRenderer.invoke("browser:forward", projectId),
+  browserReload: (projectId) => ipcRenderer.invoke("browser:reload", projectId),
+  browserStop: (projectId) => ipcRenderer.invoke("browser:stop", projectId),
   browserSetViewport: (input) => ipcRenderer.invoke("browser:set-viewport", input),
-  browserSaveStorageState: () => ipcRenderer.invoke("browser:save-auth"),
-  browserClearDiagnostics: () => ipcRenderer.invoke("browser:clear-diagnostics"),
+  browserSetPacing: (input) => ipcRenderer.invoke("browser:set-pacing", input),
+  browserSaveStorageState: (projectId) => ipcRenderer.invoke("browser:save-auth", projectId),
+  browserClearDiagnostics: (projectId) =>
+    ipcRenderer.invoke("browser:clear-diagnostics", projectId),
   browserDispatchMouse: (input) => ipcRenderer.invoke("browser:mouse", input),
   browserDispatchKey: (input) => ipcRenderer.invoke("browser:key", input),
 
@@ -118,6 +121,11 @@ const api: QaDesktopApi = {
     const handler = (_ev: unknown, frame: BrowserScreencastFrame) => cb(frame);
     ipcRenderer.on("browser:frame", handler);
     return () => ipcRenderer.removeListener("browser:frame", handler);
+  },
+  onBrowserAgentAction: (cb) => {
+    const handler = (_ev: unknown, action: BrowserAgentActionEvent) => cb(action);
+    ipcRenderer.on("browser:agent-action", handler);
+    return () => ipcRenderer.removeListener("browser:agent-action", handler);
   },
   onTerminalState: (cb) => {
     const handler = (_ev: unknown, state: TerminalSessionState) => cb(state);

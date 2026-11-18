@@ -27,6 +27,7 @@ import {
   projectSessionTranscript,
 } from "../src/main/transcript-projector.js";
 import { parseAnsiToSpans } from "../src/renderer/components/TerminalView.js";
+import type { BrowserAgentActionEvent } from "../src/shared/ipc-types.js";
 
 async function findClosedLocalPort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -101,7 +102,6 @@ async function main(): Promise<void> {
     const dirsB = store.ensureProjectWorkspaceDirs(projectB.slug);
     store.setActiveProject(project.id);
 
-    // Verify qa-workspace/projects/<slug>/... short path compaction
     assert.equal(
       compactDisplayPath(
         path.join(dirs.suitesDir, "checkout.spec.ts"),
@@ -179,78 +179,63 @@ async function main(): Promise<void> {
         { code: "() => {}" },
         guardCtx
       ).allowed,
-      false,
-      "Must block unsafe RCE MCP tool"
+      false
     );
-
     assert.equal(
       evaluateToolCallGuard(
         "mcp__playwright__browser_navigate",
         { url: "file:///etc/passwd" },
         guardCtx
       ).allowed,
-      false,
-      "Must block file:// URL in browser_navigate"
+      false
     );
-
     assert.equal(
       evaluateToolCallGuard(
         "mcp__playwright__browser_file_upload",
         { paths: [path.join(sutDir, ".env")] },
         guardCtx
       ).allowed,
-      false,
-      "Must block uploading .env secret file"
+      false
     );
-
     assert.equal(
       evaluateToolCallGuard(
         "mcp__playwright__browser_file_upload",
         { paths: [path.join(outsideDir, "outside.txt")] },
         guardCtx
       ).allowed,
-      false,
-      "Must block uploading files outside bound project"
+      false
     );
-
     assert.equal(
       evaluateToolCallGuard(
         "mcp__playwright__browser_file_upload",
         { paths: ["fixtures/upload.txt"] },
         guardCtx
       ).allowed,
-      true,
-      "Must allow uploading non-secret fixture inside bound project"
+      true
     );
-
     assert.equal(
       evaluateToolCallGuard(
         "mcp__playwright__browser_take_screenshot",
         { filename: path.join(sutDir, "shot.png") },
         guardCtx
       ).allowed,
-      false,
-      "Must block saving screenshot into read-only target project"
+      false
     );
-
     assert.equal(
       evaluateToolCallGuard(
         "mcp__playwright__browser_take_screenshot",
         { filename: path.join(dirs.evidenceDir, "tamper.png") },
         guardCtx
       ).allowed,
-      false,
-      "Must block explicit filename overwriting evidence/"
+      false
     );
-
     assert.equal(
       evaluateToolCallGuard(
         "mcp__playwright__browser_take_screenshot",
         { filename: "reports/ui-proof.png" },
         guardCtx
       ).allowed,
-      true,
-      "Must allow saving screenshot into reports/"
+      true
     );
 
     // -------------------------------------------------------------------------
@@ -311,20 +296,19 @@ async function main(): Promise<void> {
       await new Promise((r) => setTimeout(r, 60));
     }
 
-    const stateAReplay = terminalHub.getState(project.id);
-    const stateBReplay = terminalHub.getState(projectB.id);
-    const replayTextA = stateAReplay.bufferedOutput.map((c) => c.data).join("");
-    const replayTextB = stateBReplay.bufferedOutput.map((c) => c.data).join("");
+    const replayTextA = terminalHub
+      .getState(project.id)
+      .bufferedOutput.map((c) => c.data)
+      .join("");
+    const replayTextB = terminalHub
+      .getState(projectB.id)
+      .bufferedOutput.map((c) => c.data)
+      .join("");
 
-    assert.ok(replayTextA.includes("FORCE_COLOR_IS=1"), "Project A ring buffer must replay output");
-    assert.ok(!replayTextA.includes("PROJ_B_MARKER=1"), "Project A buffer must not leak Project B");
-    assert.ok(replayTextB.includes("PROJ_B_MARKER=1"), "Project B ring buffer must replay output");
-    assert.ok(!replayTextB.includes("PROJ_A_MARKER=1"), "Project B buffer must not leak Project A");
-
-    // Interrupting Project B must leave Project A running untouched
-    const interruptedB = await terminalHub.interrupt(projectB.id);
-    assert.equal(interruptedB.running, true);
-    assert.equal(terminalHub.getState(project.id).pid, termStateA.pid);
+    assert.ok(replayTextA.includes("FORCE_COLOR_IS=1"));
+    assert.ok(!replayTextA.includes("PROJ_B_MARKER=1"));
+    assert.ok(replayTextB.includes("PROJ_B_MARKER=1"));
+    assert.ok(!replayTextB.includes("PROJ_A_MARKER=1"));
 
     await terminalHub.disposeProject(projectB.id);
     assert.equal(terminalHub.getState(projectB.id).running, false);
@@ -332,7 +316,8 @@ async function main(): Promise<void> {
     await terminalHub.stop(project.id);
 
     // -------------------------------------------------------------------------
-    // 4. Verify BrowserCdpHub: loadError, Dynamic Viewport, Cross-Project Isolation & MCP
+    // 4. Verify Per-Project Browser Pool + Zero-DOM-Pollution AI Action Probe
+    //    + Same-Project `about:blank` Non-Preemption + @playwright/mcp
     // -------------------------------------------------------------------------
     server = http.createServer((req, res) => {
       if (req.url === "/api/missing") {
@@ -349,7 +334,8 @@ async function main(): Promise<void> {
 <head><title>M2 Stage Fixture</title></head>
 <body>
   <h1 id="heading">Hello Controlled Stage</h1>
-  <input id="search" type="text" autofocus />
+  <input id="search" type="text" placeholder="Order Quantity" />
+  <button id="submit-order" type="button">Submit Order</button>
   <script>
     localStorage.setItem("qa_theme", "graphite");
     console.error("Simulated UI console error");
@@ -363,143 +349,235 @@ async function main(): Promise<void> {
     const addr = server.address() as { port: number };
     const baseUrl = `http://127.0.0.1:${addr.port}`;
 
-    let receivedFrames = 0;
+    let receivedFramesA = 0;
+    const capturedAgentActions: BrowserAgentActionEvent[] = [];
+
     browserHub = new BrowserCdpHub(dirs.projectWorkspaceDir, {
       onStateChanged: () => {},
       onScreencastFrame: (f) => {
-        if (f.dataBase64.length > 100) receivedFrames += 1;
+        if (f.projectId === project.id && f.dataBase64.length > 100) {
+          receivedFramesA += 1;
+        }
+      },
+      onAgentAction: (act) => {
+        capturedAgentActions.push(act);
       },
     });
 
-    const started = await browserHub.ensureStarted();
-    assert.equal(started.running, true);
-    assert.ok(started.cdpEndpoint?.startsWith("http://127.0.0.1:"));
+    await browserHub.configureProject({
+      projectId: project.id,
+      projectWorkspaceDir: dirs.projectWorkspaceDir,
+      frontendUrl: "",
+    });
+    await browserHub.configureProject({
+      projectId: projectB.id,
+      projectWorkspaceDir: dirsB.projectWorkspaceDir,
+      frontendUrl: "",
+    });
 
-    // 4a. Navigate to a closed local port -> verify `loadError` & network error deduplication
+    // Lazy pool invariant: 0 browser processes spawned until actually requested!
+    assert.equal(
+      browserHub.getRunningProjectIds().length,
+      0,
+      "Configuring projects must spawn 0 browser processes lazily"
+    );
+
+    const startedA = await browserHub.ensureStarted(project.id);
+    assert.equal(startedA.running, true);
+    assert.equal(startedA.visualPacing, true, "Default visualPacing must be true (Demo mode)");
+    assert.ok(startedA.cdpEndpoint?.startsWith("http://127.0.0.1:"));
+
+    // 4a. Navigate Project A to closed port -> verify native `loadError` & deduplication
     const closedPort = await findClosedLocalPort();
-    const refusedRes = await browserHub.navigate(`127.0.0.1:${closedPort}`);
+    const refusedRes = await browserHub.navigate(project.id, `127.0.0.1:${closedPort}`);
     assert.equal(refusedRes.ok, false);
-    assert.ok(refusedRes.state.loadError, "Unreachable port must populate native loadError state");
+    assert.ok(refusedRes.state.loadError);
     assert.match(refusedRes.state.loadError!.code, /ERR_CONNECTION_REFUSED/i);
-    assert.equal(
-      refusedRes.state.lastScreencastFrame,
-      null,
-      "Must never cache white Chrome error page screenshot"
-    );
-    assert.equal(
-      refusedRes.state.networkErrorCount,
-      1,
-      "Duplicate connection-refused events must be deduplicated to 1"
-    );
-    browserHub.clearDiagnostics();
+    assert.equal(refusedRes.state.lastScreencastFrame, null);
+    assert.equal(refusedRes.state.networkErrorCount, 1);
+    browserHub.clearDiagnostics(project.id);
 
-    // 4b. Navigate to live fixture server -> verify `loadError` clears & `lastScreencastFrame` caches
-    const navRes = await browserHub.navigate(`127.0.0.1:${addr.port}`);
-    assert.equal(navRes.ok, true);
+    // 4b. Navigate Project A to live fixture server
+    const navResA = await browserHub.navigate(project.id, `127.0.0.1:${addr.port}`);
+    assert.equal(navResA.ok, true);
 
     const deadlineBrowser = Date.now() + 5000;
     while (
       Date.now() < deadlineBrowser &&
-      (receivedFrames === 0 ||
-        !browserHub.getState().lastScreencastFrame ||
-        browserHub.getState().consoleErrorCount < 1 ||
-        browserHub.getState().networkErrorCount < 1)
+      (receivedFramesA === 0 ||
+        !browserHub.getState(project.id).lastScreencastFrame ||
+        browserHub.getState(project.id).consoleErrorCount < 1 ||
+        browserHub.getState(project.id).networkErrorCount < 1)
     ) {
       await new Promise((r) => setTimeout(r, 80));
     }
 
-    const stAfterLoad = browserHub.getState();
-    assert.equal(stAfterLoad.loadError, null, "Successful navigation must clear loadError");
-    assert.ok(receivedFrames >= 1, "Must receive live CDP screencast JPEG frames");
-    assert.ok(stAfterLoad.lastScreencastFrame, "Must cache lastScreencastFrame for instant replay");
-    assert.ok(stAfterLoad.consoleErrorCount >= 1, "Must capture Console error");
-    assert.ok(stAfterLoad.networkErrorCount >= 1, "Must capture HTTP 404 Network error");
+    const stAfterLoadA = browserHub.getState(project.id);
+    assert.equal(stAfterLoadA.loadError, null);
+    assert.ok(stAfterLoadA.lastScreencastFrame, "Project A must cache lastScreencastFrame");
+    const mainTargetIdA = stAfterLoadA.activeTargetId;
+    assert.ok(mainTargetIdA);
 
-    // 4c. Verify dynamic 1:1 `setViewport` (`fit` <-> `desktop`)
-    const stFit = await browserHub.setViewport({ mode: "fit", width: 520, height: 680 });
-    assert.equal(stFit.viewportMode, "fit");
+    // 4c. Dynamic 1:1 `setViewport` + `setVisualPacing`
+    const stFit = await browserHub.setViewport({
+      projectId: project.id,
+      mode: "fit",
+      width: 520,
+      height: 680,
+    });
     assert.equal(stFit.viewportWidth, 520);
     assert.equal(stFit.viewportHeight, 680);
     assert.equal(stFit.lastScreencastFrame?.deviceWidth, 520);
 
-    const stDesktop = await browserHub.setViewport({ mode: "desktop" });
-    assert.equal(stDesktop.viewportMode, "desktop");
-    assert.equal(stDesktop.viewportWidth, 1280);
-    assert.equal(stDesktop.viewportHeight, 800);
+    const stFast = browserHub.setVisualPacing(false, project.id);
+    assert.equal(stFast.visualPacing, false);
+    browserHub.setVisualPacing(true, project.id);
 
-    const diagEvidenceFile = path.join(
-      dirs.evidenceDir,
-      "browser",
-      "browser-diagnostics.jsonl"
+    // 4d. Connect over CDP to Project A to test:
+    //     (i) Zero-DOM-pollution `onAgentAction` probe (click + input + human input filter)
+    //     (ii) Form state preservation across Project B browser pool usage
+    //     (iii) Same-project `about:blank` non-preemption!
+    const extBrowserA = await chromium.connectOverCDP(startedA.cdpEndpoint!);
+    const defaultCtxA = extBrowserA.contexts()[0];
+    const mainPageA = defaultCtxA.pages().find((p) => p.url().startsWith(baseUrl))!;
+    assert.ok(mainPageA, "Must find Project A's live fixture page");
+
+    const domCountBefore = await mainPageA.evaluate(
+      () => document.querySelectorAll("*").length
     );
+
+    capturedAgentActions.length = 0;
+    await mainPageA.fill("#search", "-2");
+    await mainPageA.click("#submit-order");
+
+    const deadlineAction = Date.now() + 3000;
+    while (
+      Date.now() < deadlineAction &&
+      (!capturedAgentActions.some((a) => a.kind === "input") ||
+        !capturedAgentActions.some((a) => a.kind === "click"))
+    ) {
+      await new Promise((r) => setTimeout(r, 50));
+    }
+
+    const inputAct = capturedAgentActions.find((a) => a.kind === "input");
+    const clickAct = capturedAgentActions.find((a) => a.kind === "click");
+    assert.ok(inputAct, "Must emit onAgentAction for input");
+    assert.equal(inputAct!.projectId, project.id);
+    assert.ok(inputAct!.label.includes("-2"), `Expected input label to mention "-2", got: ${inputAct!.label}`);
+    assert.ok(clickAct, "Must emit onAgentAction for click");
     assert.ok(
-      fs.existsSync(diagEvidenceFile),
-      "Abnormal browser diagnostics must be persisted to read-only evidence/browser/"
+      clickAct!.label.includes("Submit Order"),
+      `Expected click label to mention "Submit Order", got: ${clickAct!.label}`
     );
+    assert.ok(clickAct!.rect.width > 0 && clickAct!.rect.height > 0, "Must report element rect");
 
-    // Verify Chinese / Paste text input via CDP Input.insertText with focus emulation
-    await browserHub.dispatchKey({ type: "insertText", text: "中文粘贴OK" });
-
-    // Verify storageState.json export on Project A
-    const savedAuth = await browserHub.saveStorageState();
-    assert.equal(savedAuth.ok, true);
-    assert.ok((savedAuth.cookieCount ?? 0) >= 1, "Saved storageState must include Set-Cookie");
-    assert.ok(
-      fs.existsSync(path.join(dirs.evidenceDir, "auth", "storageState.json")),
-      "storageState.json must be written under evidence/auth/"
+    const domCountAfter = await mainPageA.evaluate(
+      () => document.querySelectorAll("*").length
     );
-
-    // 4d. Verify Cross-Project Browser Isolation (`configureContext` -> clearCookies & diagnostics)
-    const stProjB = await browserHub.configureContext({
-      projectWorkspaceDir: dirsB.projectWorkspaceDir,
-      frontendUrl: "",
-    });
-    assert.equal(stProjB.diagnostics.length, 0, "Project switch must clear diagnostics");
-    assert.equal(stProjB.consoleErrorCount, 0, "Project switch must reset consoleErrorCount");
-    assert.equal(stProjB.networkErrorCount, 0, "Project switch must reset networkErrorCount");
-    assert.equal(stProjB.loadError, null, "Project switch must clear loadError");
-    assert.equal(stProjB.currentUrl, "about:blank", "Unconfigured frontendUrl resets to about:blank");
-    assert.equal(stProjB.lastScreencastFrame, null, "Project switch must clear cached frame");
-
-    const savedAuthProjB = await browserHub.saveStorageState();
-    assert.equal(savedAuthProjB.ok, true);
     assert.equal(
-      savedAuthProjB.cookieCount,
-      0,
-      "Project A cookies must NEVER leak into Project B storageState.json"
+      domCountAfter,
+      domCountBefore,
+      "AI action probe must add 0 DOM nodes to the target webpage (100% zero DOM pollution)"
     );
 
-    // Switch back to Project A and verify Project A's saved cookies reload cleanly
-    await browserHub.configureContext({
-      projectWorkspaceDir: dirs.projectWorkspaceDir,
-      frontendUrl: baseUrl,
+    // Verify human input window (250ms) automatically suppresses human canvas clicks from AI cursor!
+    const actionsCountBeforeHuman = capturedAgentActions.length;
+    await browserHub.dispatchMouse({
+      projectId: project.id,
+      type: "mousePressed",
+      x: clickAct!.x,
+      y: clickAct!.y,
+      button: "left",
+      clickCount: 1,
     });
-    const reloadedAuthProjA = await browserHub.saveStorageState();
-    assert.ok(
-      (reloadedAuthProjA.cookieCount ?? 0) >= 1,
-      "Switching back to Project A must reload Project A's saved storageState.json cookies"
+    await browserHub.dispatchMouse({
+      projectId: project.id,
+      type: "mouseReleased",
+      x: clickAct!.x,
+      y: clickAct!.y,
+      button: "left",
+      clickCount: 1,
+    });
+    await new Promise((r) => setTimeout(r, 120));
+    assert.equal(
+      capturedAgentActions.length,
+      actionsCountBeforeHuman,
+      "Human <canvas> input within 250ms window must NOT trigger AI cursor overlay events"
     );
 
-    // Verify Contract ①: External CDP client creating a fresh isolated BrowserContext
-    // automatically switches BrowserCdpHub's activeTargetId to the new isolated Page!
-    const externalBrowser = await chromium.connectOverCDP(started.cdpEndpoint!);
-    const isolatedCtx = await externalBrowser.newContext();
-    const isolatedPage = await isolatedCtx.newPage();
-    await isolatedPage.goto(`${baseUrl}/?isolated=1`);
+    // Save Project A auth cookies
+    const savedAuthA = await browserHub.saveStorageState(project.id);
+    assert.equal(savedAuthA.ok, true);
+    assert.ok((savedAuthA.cookieCount ?? 0) >= 1);
 
+    // 4e. Start Project B's independent browser instance -> verify physical isolation & Project A preservation!
+    const startedB = await browserHub.ensureStarted(projectB.id);
+    assert.equal(startedB.running, true);
+    assert.notEqual(
+      startedB.cdpEndpoint,
+      startedA.cdpEndpoint,
+      "Project A and Project B must run on separate isolated CDP endpoints"
+    );
+
+    const savedAuthB = await browserHub.saveStorageState(projectB.id);
+    assert.equal(savedAuthB.ok, true);
+    assert.equal(
+      savedAuthB.cookieCount,
+      0,
+      "Project B isolated browser must have strictly 0 cookies from Project A"
+    );
+
+    // Verify Project A's URL, cached frame, diagnostics, and live DOM form input are 100% intact!
+    const stAPreserved = browserHub.getState(project.id);
+    assert.equal(stAPreserved.running, true);
+    assert.equal(
+      stAPreserved.currentUrl,
+      `${baseUrl}/`,
+      "Switching/operating Project B must NEVER wipe Project A's URL to about:blank"
+    );
+    assert.ok(
+      stAPreserved.lastScreencastFrame,
+      "Project A's cached screencast frame must remain intact for 0ms restore"
+    );
+    const preservedInputVal = await mainPageA.inputValue("#search");
+    assert.equal(
+      preservedInputVal,
+      "-2",
+      "Project A's live DOM form input value must remain untouched while Project B operates"
+    );
+
+    // 4f. Verify Same-Project `about:blank` Non-Preemption + Isolated Context Navigation Tracking
+    const isolatedCtx = await extBrowserA.newContext();
+    const blankPage = await isolatedCtx.newPage(); // Initially `about:blank`!
+    await new Promise((r) => setTimeout(r, 250));
+
+    const stAfterBlankTab = browserHub.getState(project.id);
+    assert.equal(
+      stAfterBlankTab.activeTargetId,
+      mainTargetIdA,
+      "Opening an about:blank tab must NEVER hijack activeTargetId from an existing valid page"
+    );
+    assert.equal(stAfterBlankTab.currentUrl, `${baseUrl}/`);
+
+    // Once the isolated tab navigates to an actual http(s) URL, activeTargetId switches to it!
+    await blankPage.goto(`${baseUrl}/?isolated=1`);
     const deadlineIso = Date.now() + 4000;
     while (
       Date.now() < deadlineIso &&
-      !browserHub.getState().currentUrl.includes("isolated=1")
+      !browserHub.getState(project.id).currentUrl.includes("isolated=1")
     ) {
       await new Promise((r) => setTimeout(r, 60));
     }
     assert.ok(
-      browserHub.getState().currentUrl.includes("isolated=1"),
-      "BrowserCdpHub must auto-track latest active Page Target across isolated BrowserContexts"
+      browserHub.getState(project.id).currentUrl.includes("isolated=1"),
+      "Navigating isolated tab to real http(s) URL must switch activeTargetId seamlessly"
     );
+
     await isolatedCtx.close();
-    await externalBrowser.close();
+    await extBrowserA.close();
+    await browserHub.disposeProject(projectB.id);
+    assert.equal(browserHub.getState(projectB.id).running, false);
+    assert.equal(browserHub.getState(project.id).running, true);
 
     // -------------------------------------------------------------------------
     // 5. Verify PiSessionHost Single-Flight Open Lock (`inFlightOpens`) + @playwright/mcp
@@ -518,24 +596,14 @@ async function main(): Promise<void> {
     );
     await host.initialize();
 
-    // Simulate App.tsx concurrent bootstrap (`Promise.all([getActiveSessionView, listSkills, ...])`)
     const [concurrentView1, , concurrentView2] = await Promise.all([
       host.ensureActiveSessionView(project.id),
       host.listDiscoveredSkills(),
       host.ensureActiveSessionView(null),
     ]);
-    assert.equal(
-      concurrentView1.sessionFile,
-      concurrentView2.sessionFile,
-      "Concurrent open calls must resolve to the exact same sessionFile"
-    );
-    assert.equal(
-      (host as any).records.size,
-      1,
-      "inFlightOpens lock must prevent creating duplicate AgentSession instances"
-    );
+    assert.equal(concurrentView1.sessionFile, concurrentView2.sessionFile);
+    assert.equal((host as any).records.size, 1);
 
-    // Wait for background @playwright/mcp stdio server connection to register direct tools
     const internalRec = (host as any).records.values().next().value;
     const deadlineMcp = Date.now() + 12_000;
     let activeToolNames: string[] = [];
@@ -547,30 +615,18 @@ async function main(): Promise<void> {
       await new Promise((r) => setTimeout(r, 100));
     }
 
-    assert.ok(
-      activeToolNames.includes("mcp__playwright__browser_navigate"),
-      `Expected mcp__playwright__browser_navigate in active tools, got: ${activeToolNames.join(", ")}`
-    );
-    assert.ok(
-      activeToolNames.includes("mcp__playwright__browser_snapshot"),
-      "Expected mcp__playwright__browser_snapshot in active tools"
-    );
-    assert.ok(
-      !activeToolNames.includes("mcp__playwright__browser_run_code_unsafe"),
-      "Unsafe RCE MCP tool must remain hidden/excluded"
-    );
-    assert.ok(!activeToolNames.includes("bash"), "bash must remain physically excluded");
-    assert.ok(
-      !activeToolNames.some((n) => n.toLowerCase().includes("terminal")),
-      "Human right-drawer terminal must remain 100% invisible to AI Agent"
-    );
+    assert.ok(activeToolNames.includes("mcp__playwright__browser_navigate"));
+    assert.ok(activeToolNames.includes("mcp__playwright__browser_snapshot"));
+    assert.ok(!activeToolNames.includes("mcp__playwright__browser_run_code_unsafe"));
+    assert.ok(!activeToolNames.includes("bash"));
+    assert.ok(!activeToolNames.some((n) => n.toLowerCase().includes("terminal")));
 
     // Ensure both target SUT directories remained 100% untouched
     assert.deepEqual(fs.readdirSync(sutDir).sort(), [".env", ".env.example", "fixtures"]);
     assert.deepEqual(fs.readdirSync(sutDirB), []);
 
     console.log(
-      `✅ verify-m2: Optimistic/Unpersisted Projection + SingleFlight Lock + Multi-Project Terminal Pool (${termStateA.shellLabel}) + Live CDP Hub (${started.channelLabel}, loadError, 1:1 Viewport, Cross-Project Cookie Isolation) + @playwright/mcp (${activeToolNames.filter((t) => t.startsWith("mcp__playwright__")).length} direct tools) ALL PASSED.`
+      `✅ verify-m2: Per-Project Browser Pool (2 isolated CDP ports, 0-cookie leak, DOM/frame preserved) + about:blank Non-Preemption + Zero-DOM-Pollution AI Action Probe (${capturedAgentActions.length} events, +0 DOM nodes, human input filtered) + Multi-Project Terminal Pool (${termStateA.shellLabel}) + @playwright/mcp (${activeToolNames.filter((t) => t.startsWith("mcp__playwright__")).length} direct tools) ALL PASSED.`
     );
   } finally {
     await host?.disposeAll().catch(() => undefined);

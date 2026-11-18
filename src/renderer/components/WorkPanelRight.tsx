@@ -275,6 +275,7 @@ export const WorkPanelRight: React.FC<WorkPanelRightProps> = ({
           >
             <BrowserStageView
               activeProject={activeProject}
+              isVisible={open && activeTab === "browser"}
               onSwitchToTerminal={() => onChangeTab("terminal")}
               onToast={onToast}
             />

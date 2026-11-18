@@ -200,6 +200,34 @@
   color: var(--ds-accent);
 }
 
+.browser-pacing-btn {
+  height: 26px;
+  padding: 0 8px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--ds-border-subtle);
+  background: var(--ds-bg-surface);
+  color: var(--ds-text-secondary);
+  font-size: 11px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  flex-shrink: 0;
+  white-space: nowrap;
+  transition: background var(--motion-duration-fast), border-color var(--motion-duration-fast), color var(--motion-duration-fast);
+}
+.browser-pacing-btn:hover {
+  background: var(--ds-bg-hover);
+  color: var(--ds-text-primary);
+  border-color: var(--ds-border-strong);
+}
+.browser-pacing-btn.demo-active {
+  border-color: var(--ds-accent-border);
+  background: var(--ds-accent-soft);
+  color: var(--ds-accent);
+}
+
 .browser-auth-btn {
   height: 26px;
   padding: 0 10px;
@@ -267,6 +295,89 @@
 .browser-canvas-viewport.desktop-mode .browser-canvas {
   border-radius: var(--radius-xs);
   box-shadow: var(--ds-shadow-sm);
+}
+
+/* ==========================================================================
+ * Zero-DOM-Pollution External AI Action Overlay (1:1 over <canvas>)
+ * ========================================================================== */
+
+.browser-agent-overlay {
+  position: absolute;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 15;
+  opacity: 1;
+  transition: opacity 280ms ease;
+}
+
+.browser-agent-overlay.fading {
+  opacity: 0;
+}
+
+.browser-agent-target-box {
+  position: absolute;
+  pointer-events: none;
+  border: 1.5px solid var(--ds-accent);
+  background: var(--ds-accent-soft);
+  border-radius: var(--radius-xs);
+  transition:
+    left 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    top 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    width 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    height 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes qaAgentRipple {
+  0% {
+    transform: translate(-50%, -50%) scale(0.25);
+    opacity: 0.92;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(2.35);
+    opacity: 0;
+  }
+}
+
+.browser-agent-ripple {
+  position: absolute;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-pill);
+  border: 2px solid var(--ds-accent);
+  background: var(--ds-accent-soft);
+  pointer-events: none;
+  animation: qaAgentRipple 600ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.browser-agent-cursor {
+  position: absolute;
+  pointer-events: none;
+  z-index: 2;
+  transition:
+    left 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    top 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.browser-agent-cursor-svg {
+  display: block;
+  transform: translate(-2px, -2px);
+}
+
+.browser-agent-label-pill {
+  position: absolute;
+  padding: 3px 9px;
+  border-radius: var(--radius-pill);
+  background: var(--ds-bg-elevated);
+  border: 1px solid var(--ds-accent-border);
+  color: var(--ds-text-primary);
+  box-shadow: var(--ds-shadow-sm);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
 }
 
 .browser-ime-proxy {

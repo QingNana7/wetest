@@ -141,9 +141,7 @@ export const App: React.FC = () => {
       }
 
       const tailSlice = incoming.messages.slice(Math.max(0, pending.baseMessageCount));
-      const matchedInMain = tailSlice.some(
-        (m) => m.role === "user" && m.text.trim() === pending.message.text.trim()
-      );
+      const matchedInMain = tailSlice.some((m) => m.role === "user");
       if (matchedInMain || Date.now() - pending.createdAt > 8000) {
         optimisticPromptRef.current = null;
         return incoming;

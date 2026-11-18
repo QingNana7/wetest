@@ -14,17 +14,8 @@ export interface PlaywrightMcpConfigParams {
 }
 
 /**
- * Builds the stdio configuration for `@playwright/mcp` sharing the right-drawer
- * controlled browser over `--cdp-endpoint`.
- *
- * Security & Electron invariants:
- * 1. Spawns via `process.execPath` with `{ ELECTRON_RUN_AS_NODE: "1" }` so packaged
- *    Windows `.exe` / macOS `.app` never require system Node.js or pop blank windows.
- * 2. Never spreads full `process.env` into `env` (Pi MCP expands `!cmd` / `${VAR}` values).
- * 3. Directs `--output-dir` and `cwd` into `qa-workspace/projects/<slug>` so auto-named
- *    screenshots never pollute the 100% read-only bound target project directory.
- * 4. Sets `exposure: "direct"` while hiding `browser_run_code_unsafe` / `browser_run_code`
- *    to prevent arbitrary server-side JS execution from bypassing `path-secret-guard.ts`.
+ * Builds the stdio configuration for `@playwright/mcp` sharing the project's
+ * isolated right-drawer controlled browser over `--cdp-endpoint`.
  */
 export function buildPlaywrightMcpServerConfig(params: PlaywrightMcpConfigParams) {
   const mcpArtifactsDir = path.join(
@@ -61,6 +52,7 @@ export function buildPlaywrightMcpServerConfig(params: PlaywrightMcpConfigParams
 }
 
 export interface PlaywrightMcpBridgeOptions {
+  projectId: string;
   agentHomeDir: string;
   projectWorkspaceDir: string;
   initialCdpEndpoint?: string;
@@ -83,11 +75,12 @@ export function createPlaywrightMcpExtensionFactories(
       );
     }
 
-    // Hot-reconnect safety: if controlled browser restarted onto a new ephemeral CDP port,
-    // re-register before the next turn so `@playwright/mcp` follows seamlessly.
+    // Lazy startup + hot-reconnect safety (after MAX_PROJECT_BROWSERS idle eviction
+    // or preferredBrowserChannel switch): ensure project's isolated browser is up
+    // and `@playwright/mcp` tools are connected before the LLM turn starts.
     pi.on("before_agent_start", async () => {
       try {
-        const state = await options.browserHub.ensureStarted();
+        const state = await options.browserHub.ensureStarted(options.projectId);
         if (state.cdpEndpoint && state.cdpEndpoint !== registeredEndpoint) {
           registeredEndpoint = state.cdpEndpoint;
           pi.registerMcpServer(
@@ -97,6 +90,13 @@ export function createPlaywrightMcpExtensionFactories(
               projectWorkspaceDir: options.projectWorkspaceDir,
             })
           );
+          const deadline = Date.now() + 10_000;
+          while (Date.now() < deadline) {
+            if (pi.getAllTools().some((t) => t.name === "mcp__playwright__browser_navigate")) {
+              break;
+            }
+            await new Promise((r) => setTimeout(r, 60));
+          }
         }
       } catch {
         // Graceful degradation on headless environments without any browser installed
@@ -105,7 +105,6 @@ export function createPlaywrightMcpExtensionFactories(
   };
 
   const mcpRuntimeExtension = createMcpExtension({
-    // Isolate strictly from user's global `~/.pi/agent/mcp.json` and untrusted SUT `.pi/mcp.json`
     loadConfig: () => ({
       servers: [],
       errors: [],
