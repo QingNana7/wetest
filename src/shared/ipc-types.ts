@@ -6,6 +6,8 @@ export type QaThinkingLevel = "off" | "minimal" | "low" | "medium" | "high";
 
 export type RightDrawerTab = "browser" | "terminal" | "report";
 
+export type WorkspaceDocKind = "reports" | "cases";
+
 export interface ProjectProfile {
   id: string;
   name: string;
@@ -515,10 +517,14 @@ export interface QaDesktopApi {
   }): Promise<{ catalog: ModelCatalogState; skills: SkillItem[] }>;
   listSkills(): Promise<SkillItem[]>;
 
-  // Reports & Export
-  listReports(projectId: string): Promise<ReportFileSummary[]>;
+  // Reports, Cases & Controlled Workspace Images
+  listReports(projectId: string, kind?: WorkspaceDocKind): Promise<ReportFileSummary[]>;
   readReport(filePath: string): Promise<{ filePath: string; content: string }>;
   exportReport(input: { filePath: string; format: "md" | "html" }): Promise<{ savedPath: string | null }>;
+  readWorkspaceImage(input: {
+    markdownFilePath: string;
+    imageSrc: string;
+  }): Promise<{ ok: boolean; dataUrl?: string; name?: string; reason?: string }>;
 
   // Right-Drawer Controlled Browser Pool (isolated per projectId)
   browserGetState(projectId: string): Promise<BrowserStageState>;

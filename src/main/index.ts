@@ -13,6 +13,7 @@ import type {
   ProviderDiscoverRequest,
   QaThinkingLevel,
   UiMessageAttachment,
+  WorkspaceDocKind,
 } from "../shared/ipc-types.js";
 import { ConfigStore } from "./config-store.js";
 import { PiSessionHost } from "./pi-session-host.js";
@@ -21,6 +22,11 @@ import {
   DIALOG_FILE_EXTENSIONS,
   DIALOG_IMAGE_EXTENSIONS,
 } from "./services/composer-attachments.js";
+import {
+  readWorkspaceImageAsDataUrl,
+  renderMarkdownDocumentToStandaloneHtml,
+  resolveWorkspaceDocOwner,
+} from "./services/markdown-html-exporter.js";
 import { TerminalShellHub } from "./services/terminal-shell-hub.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -64,39 +70,6 @@ async function syncHubsForActiveProject(): Promise<void> {
   }
 
   await browserHub?.setPreferredBrowserChannel(settings.preferredBrowserChannel);
-}
-
-function escapeHtml(raw: string): string {
-  return raw
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
-
-function renderStandaloneReportHtml(title: string, markdown: string): string {
-  return `<!DOCTYPE html>
-<html lang="zh-CN">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>${escapeHtml(title)} — Pi QA Harness 测试报告</title>
-  <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; max-width: 960px; margin: 40px auto; padding: 0 24px; color: #18181b; line-height: 1.65; background: #fafafa; }
-    .card { background: #ffffff; border: 1px solid #e4e4e7; border-radius: 12px; padding: 32px; }
-    pre { background: #181818; color: #f4f4f5; padding: 16px; border-radius: 8px; overflow-x: auto; font-size: 13px; white-space: pre-wrap; }
-    h1 { margin-top: 0; font-size: 22px; border-bottom: 1px solid #e4e4e7; padding-bottom: 12px; }
-    .meta { color: #71717a; font-size: 12px; margin-bottom: 20px; }
-  </style>
-</head>
-<body>
-  <div class="card">
-    <h1>${escapeHtml(title)}</h1>
-    <div class="meta">由 Pi QA Harness 导出 · ${new Date().toLocaleString()}</div>
-    <pre>${escapeHtml(markdown)}</pre>
-  </div>
-</body>
-</html>`;
 }
 
 function broadcastToRenderer(channel: string, payload: unknown): void {
@@ -456,29 +429,76 @@ function registerIpcHandlers(): void {
     return sessionHost.listDiscoveredSkills();
   });
 
-  ipcMain.handle("reports:list", async (_ev, projectId: string) => {
-    return sessionHost.listProjectReports(projectId);
-  });
+  ipcMain.handle(
+    "reports:list",
+    async (_ev, projectId: string, kind?: WorkspaceDocKind) => {
+      return sessionHost.listProjectReports(projectId, kind);
+    }
+  );
 
   ipcMain.handle("reports:read", async (_ev, filePath: string) => {
     return sessionHost.readReportContent(filePath);
   });
 
   ipcMain.handle(
+    "reports:read-image",
+    async (_ev, input: { markdownFilePath: string; imageSrc: string }) => {
+      try {
+        const owner = resolveWorkspaceDocOwner(
+          input?.markdownFilePath ?? "",
+          configStore.qaWorkspaceRoot
+        );
+        const res = readWorkspaceImageAsDataUrl(
+          input?.imageSrc ?? "",
+          owner.resolvedDocPath,
+          owner.projectWorkspaceDir
+        );
+        return {
+          ok: res.ok,
+          dataUrl: res.dataUrl,
+          name: res.resolvedName,
+          reason: res.reason,
+        };
+      } catch (err) {
+        return {
+          ok: false,
+          reason: err instanceof Error ? err.message : "读取本地截图失败",
+        };
+      }
+    }
+  );
+
+  ipcMain.handle(
     "reports:export",
     async (_ev, input: { filePath: string; format: "md" | "html" }) => {
       if (!mainWindow) return { savedPath: null };
-      const { content } = sessionHost.readReportContent(input.filePath);
-      const baseName = path.basename(input.filePath, path.extname(input.filePath));
+      const { filePath: safeDocPath, content } = sessionHost.readReportContent(input.filePath);
+      let projectWorkspaceDir = path.dirname(path.dirname(safeDocPath));
+      let docKind: WorkspaceDocKind = safeDocPath
+        .replace(/\\/g, "/")
+        .toLowerCase()
+        .includes("/cases/")
+        ? "cases"
+        : "reports";
+      try {
+        const owner = resolveWorkspaceDocOwner(safeDocPath, configStore.qaWorkspaceRoot);
+        projectWorkspaceDir = owner.projectWorkspaceDir;
+        docKind = owner.docKind;
+      } catch {
+        // Fallback if located at custom subpath inside qa-workspace
+      }
+
+      const dialogTitlePrefix = docKind === "cases" ? "导出测试用例清单" : "导出测试报告";
+      const baseName = path.basename(safeDocPath, path.extname(safeDocPath));
       const defaultName = `${baseName}.${input.format}`;
 
       const res = await dialog.showSaveDialog(mainWindow, {
-        title: `导出测试报告 (.${input.format})`,
+        title: `${dialogTitlePrefix} (.${input.format})`,
         defaultPath: defaultName,
         filters: [
           input.format === "html"
-            ? { name: "HTML Report", extensions: ["html"] }
-            : { name: "Markdown Report", extensions: ["md"] },
+            ? { name: "HTML Document", extensions: ["html"] }
+            : { name: "Markdown Document", extensions: ["md"] },
         ],
       });
 
@@ -487,7 +507,15 @@ function registerIpcHandlers(): void {
       }
 
       const outContent =
-        input.format === "html" ? renderStandaloneReportHtml(baseName, content) : content;
+        input.format === "html"
+          ? renderMarkdownDocumentToStandaloneHtml({
+              title: baseName,
+              markdown: content,
+              markdownFilePath: safeDocPath,
+              projectWorkspaceDir,
+              docKind,
+            })
+          : content;
       fs.writeFileSync(res.filePath, outContent, "utf-8");
       return { savedPath: res.filePath };
     }

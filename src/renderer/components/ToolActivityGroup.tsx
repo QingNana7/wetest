@@ -12,6 +12,10 @@ import type { UiToolCard } from "../../shared/ipc-types.js";
 
 export const READONLY_PROBE_TOOLS = new Set(["read", "grep", "find", "ls"]);
 
+export function isCasesDocPath(filePath?: string | null): boolean {
+  return Boolean(filePath && /[/\\]cases[/\\]/i.test(filePath));
+}
+
 type GroupedBucket =
   | { kind: "readonly-batch"; cards: UiToolCard[] }
   | { kind: "single"; card: UiToolCard };
@@ -64,7 +68,8 @@ export const SingleCardRow: React.FC<{
                 onOpenReport(card.reportFilePath!);
               }}
             >
-              <FileText size={11} /> 右栏查看报告
+              <FileText size={11} />{" "}
+              {isCasesDocPath(card.reportFilePath) ? "右栏查看用例" : "右栏查看报告"}
             </button>
           )}
           {card.status === "blocked" && <span className="badge-pill warn">已拦截</span>}

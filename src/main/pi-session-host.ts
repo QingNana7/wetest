@@ -37,12 +37,14 @@ import type {
 import type { ConfigStore } from "./config-store.js";
 import { ExtensionUiBridgeManager } from "./extension-ui-bridge.js";
 import {
+  isBlockedSecretPath,
   isInsideDirectory,
   resolveCanonicalCandidate,
   type GuardBoundaryContext,
 } from "./guards/path-secret-guard.js";
 import { ModelCatalogService } from "./model-catalog-service.js";
 import {
+  anchorCanonicalFileInDir,
   buildQaAppendPrompt,
   createQaGuardrailExtension,
   type WorkspaceDocKind,
@@ -1731,27 +1733,61 @@ export class PiSessionHost {
     return this.listDiscoveredSkills();
   }
 
-  listProjectReports(projectId: string): ReportFileSummary[] {
+  listProjectReports(
+    projectId: string,
+    kind: WorkspaceDocKind = "reports"
+  ): ReportFileSummary[] {
     const ctx = this.getProjectContext(projectId);
-    const reportsDir = path.join(ctx.projectWorkspaceDir, "reports");
-    if (!fs.existsSync(reportsDir)) return [];
-    return fs
-      .readdirSync(reportsDir)
-      .filter((f) => f.endsWith(".md") || f.endsWith(".html"))
-      .map((name) => {
-        const filePath = path.join(reportsDir, name);
-        const st = fs.statSync(filePath);
-        return { name, filePath, updatedAt: st.mtime.toISOString(), sizeBytes: st.size };
+    const targetDir = path.join(
+      ctx.projectWorkspaceDir,
+      kind === "cases" ? "cases" : "reports"
+    );
+    if (!fs.existsSync(targetDir)) return [];
+    const entries = fs
+      .readdirSync(targetDir)
+      .filter((f) => {
+        const lower = f.toLowerCase();
+        if (isBlockedSecretPath(f)) return false;
+        return kind === "cases"
+          ? lower.endsWith(".md")
+          : lower.endsWith(".md") || lower.endsWith(".html");
       })
-      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+      .map((name) => {
+        const filePath = path.join(targetDir, name);
+        const st = fs.statSync(filePath);
+        return {
+          name,
+          filePath,
+          updatedAt: st.mtime.toISOString(),
+          sizeBytes: st.size,
+          mtimeMs: st.mtimeMs,
+        };
+      })
+      .sort((a, b) => b.mtimeMs - a.mtimeMs || a.name.localeCompare(b.name));
+
+    return entries.map(({ name, filePath, updatedAt, sizeBytes }) => ({
+      name,
+      filePath,
+      updatedAt,
+      sizeBytes,
+    }));
   }
 
   readReportContent(filePath: string): { filePath: string; content: string } {
     const resolved = resolveCanonicalCandidate(filePath, this.configStore.qaWorkspaceRoot);
     if (!isInsideDirectory(resolved, this.configStore.qaWorkspaceRoot)) {
-      throw new Error("仅允许读取 qa-workspace 内的测试报告文件");
+      throw new Error("仅允许读取 qa-workspace 内的测试报告或用例文件");
     }
-    return { filePath: resolved, content: fs.readFileSync(resolved, "utf-8") };
+    if (
+      isBlockedSecretPath(filePath) ||
+      isBlockedSecretPath(resolved) ||
+      isBlockedSecretPath(path.basename(resolved))
+    ) {
+      throw new Error("敏感密钥保护拦截：禁止读取工作区敏感或登录态文件");
+    }
+    const anchored =
+      anchorCanonicalFileInDir(resolved, this.configStore.qaWorkspaceRoot) ?? resolved;
+    return { filePath: anchored, content: fs.readFileSync(resolved, "utf-8") };
   }
 
   private async teardownRecord(rec: ManagedSessionRecord): Promise<void> {

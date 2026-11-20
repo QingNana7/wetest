@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { ConfigStore } from "../src/main/config-store.js";
 import { PiSessionHost } from "../src/main/pi-session-host.js";
@@ -12,6 +13,11 @@ import {
   findLatestLeafForEntry,
 } from "../src/main/session-tree-ops.js";
 import { resolvePromptAttachments } from "../src/main/services/composer-attachments.js";
+import {
+  readWorkspaceImageAsDataUrl,
+  renderMarkdownDocumentToStandaloneHtml,
+  resolveWorkspaceDocOwner,
+} from "../src/main/services/markdown-html-exporter.js";
 import { buildNodeSubprocessEnv, buildTerminalSubprocessEnv } from "../src/main/subprocess-env.js";
 import { projectSessionTranscript } from "../src/main/transcript-projector.js";
 
@@ -623,6 +629,180 @@ try {
         "qa-workspace/<slug>/reports/latest-report.md must project canonical reportsDir reportFilePath"
       );
       assert.equal(docToolCards[1].summary, "qa-workspace/reports/latest-report.md");
+
+      // 9. Verify dual-category listing (`reports` vs `cases`), controlled local screenshot read, and standalone Base64 HTML export
+      const savedDemoProj = store.upsertProject({
+        name: "Demo Shop",
+        rootDir: extSutDir,
+        frontendUrl: "http://127.0.0.1:5173",
+        apiBaseUrl: "http://127.0.0.1:3000",
+      }).project;
+      const realDemoDirs = store.ensureProjectWorkspaceDirs(savedDemoProj.slug);
+
+      const artifactsDir = path.join(realDemoDirs.evidenceDir, "mcp-artifacts");
+      const authDir = path.join(realDemoDirs.evidenceDir, "auth");
+      fs.mkdirSync(artifactsDir, { recursive: true });
+      fs.mkdirSync(authDir, { recursive: true });
+
+      const shotPath = path.join(artifactsDir, "shot.png");
+      fs.writeFileSync(shotPath, tinyPngBytes);
+      fs.writeFileSync(
+        path.join(authDir, "storageState.json"),
+        JSON.stringify({ cookies: [{ name: "sid", value: "SUPER_COOKIE_SECRET_999" }] }),
+        "utf-8"
+      );
+
+      const reportFile = path.join(realDemoDirs.reportsDir, "latest-report.md");
+      const casesFile = path.join(realDemoDirs.casesDir, "test-cases.md");
+
+      const richReportMd = [
+        "# Demo Shop 测试报告 <script>alert('xss')</script>",
+        "",
+        "| 用例编号 | 场景 | 状态与归因 |",
+        "| :--- | :---: | ---: |",
+        "| `TC-UI-001` | 超库存提交报错 | `FAIL_PRODUCT` |",
+        "",
+        "```ts",
+        "const row = 1 < 2 && 3 > 1;",
+        "```",
+        "",
+        "### 缺陷现场与边界拦截校验",
+        "- 合法截图：![现场截图](../evidence/mcp-artifacts/shot.png)",
+        "- 越界图片：![越界](../../../../etc/passwd)",
+        "- 敏感路径：![敏感](../evidence/auth/storageState.json)",
+        "- 危险链接：[点我执行](javascript:alert(1))",
+      ].join("\n");
+
+      const richCasesMd = [
+        "# Demo Shop 测试用例清单",
+        "",
+        "| 模块 | 关联用例编号 |",
+        "| :--- | :--- |",
+        "| 结算模块 | `TC-UI-001` |",
+        "",
+        "参考截图：![登录流截图](../evidence/mcp-artifacts/shot.png)",
+      ].join("\n");
+
+      fs.writeFileSync(reportFile, richReportMd, "utf-8");
+      fs.writeFileSync(casesFile, richCasesMd, "utf-8");
+
+      const listedReports = host.listProjectReports(savedDemoProj.id, "reports");
+      const listedCases = host.listProjectReports(savedDemoProj.id, "cases");
+      assert.equal(listedReports.length, 1);
+      assert.equal(listedReports[0].name, "latest-report.md");
+      assert.equal(listedCases.length, 1);
+      assert.equal(listedCases[0].name, "test-cases.md");
+
+      const loadedCases = host.readReportContent(listedCases[0].filePath);
+      assert.ok(loadedCases.content.includes("TC-UI-001"));
+      assert.throws(
+        () => host.readReportContent(path.join(authDir, "storageState.json")),
+        /敏感密钥保护拦截/
+      );
+
+      const reportOwner = resolveWorkspaceDocOwner(reportFile, store.qaWorkspaceRoot);
+      assert.equal(reportOwner.docKind, "reports");
+      const casesOwner = resolveWorkspaceDocOwner(casesFile, store.qaWorkspaceRoot);
+      assert.equal(casesOwner.docKind, "cases");
+
+      const validImg = readWorkspaceImageAsDataUrl(
+        "../evidence/mcp-artifacts/shot.png",
+        reportOwner.resolvedDocPath,
+        reportOwner.projectWorkspaceDir
+      );
+      assert.equal(validImg.ok, true);
+      assert.equal(validImg.dataUrl, `data:image/png;base64,${tinyPngBytes.toString("base64")}`);
+
+      const validFileUrlImg = readWorkspaceImageAsDataUrl(
+        pathToFileURL(shotPath).href,
+        reportOwner.resolvedDocPath,
+        reportOwner.projectWorkspaceDir
+      );
+      assert.equal(
+        validFileUrlImg.ok,
+        true,
+        "Workspace file:// image URL inside evidence/ must be allowed"
+      );
+      assert.equal(
+        validFileUrlImg.dataUrl,
+        `data:image/png;base64,${tinyPngBytes.toString("base64")}`
+      );
+
+      const blockedOutsideFileUrlImg = readWorkspaceImageAsDataUrl(
+        "file:///etc/passwd",
+        reportOwner.resolvedDocPath,
+        reportOwner.projectWorkspaceDir
+      );
+      assert.equal(
+        blockedOutsideFileUrlImg.ok,
+        false,
+        "Outside file:///etc/passwd URL must still be blocked"
+      );
+
+      const blockedTraversalImg = readWorkspaceImageAsDataUrl(
+        "../../../../etc/passwd",
+        reportOwner.resolvedDocPath,
+        reportOwner.projectWorkspaceDir
+      );
+      assert.equal(blockedTraversalImg.ok, false);
+
+      const blockedSecretImg = readWorkspaceImageAsDataUrl(
+        "../evidence/auth/storageState.json",
+        reportOwner.resolvedDocPath,
+        reportOwner.projectWorkspaceDir
+      );
+      assert.equal(blockedSecretImg.ok, false);
+
+      const blockedCrossProjImg = readWorkspaceImageAsDataUrl(
+        `../../_unbound/attachments/${imgAtt.workspaceRelPath.replace("qa-workspace/attachments/", "")}`,
+        reportOwner.resolvedDocPath,
+        reportOwner.projectWorkspaceDir
+      );
+      assert.equal(blockedCrossProjImg.ok, false, "Must block reading another project's image");
+
+      const exportedReportHtml = renderMarkdownDocumentToStandaloneHtml({
+        title: "latest-report",
+        markdown: richReportMd,
+        markdownFilePath: reportOwner.resolvedDocPath,
+        projectWorkspaceDir: reportOwner.projectWorkspaceDir,
+        docKind: reportOwner.docKind,
+      });
+      assert.ok(exportedReportHtml.includes("Pi QA Harness 测试报告"));
+      assert.ok(exportedReportHtml.includes("<table>"));
+      assert.ok(exportedReportHtml.includes("<code>TC-UI-001</code>"));
+      assert.ok(
+        exportedReportHtml.includes(
+          `src="data:image/png;base64,${tinyPngBytes.toString("base64")}"`
+        ),
+        "Standalone HTML must embed valid evidence PNG as Base64 Data URI"
+      );
+      assert.ok(
+        exportedReportHtml.includes("&lt;script&gt;alert(&#39;xss&#39;)&lt;/script&gt;"),
+        "Raw HTML script tags in Markdown must be escaped"
+      );
+      assert.ok(
+        !exportedReportHtml.includes('href="javascript:'),
+        "javascript: links must be stripped"
+      );
+      assert.ok(
+        !exportedReportHtml.includes("SUPER_COOKIE_SECRET_999"),
+        "storageState.json secret must never leak into exported HTML"
+      );
+      assert.ok(exportedReportHtml.includes("路径越界拦截"));
+      assert.ok(exportedReportHtml.includes("敏感路径已拦截"));
+
+      const exportedCasesHtml = renderMarkdownDocumentToStandaloneHtml({
+        title: "test-cases",
+        markdown: richCasesMd,
+        markdownFilePath: casesOwner.resolvedDocPath,
+        projectWorkspaceDir: casesOwner.projectWorkspaceDir,
+      });
+      assert.ok(exportedCasesHtml.includes("Pi QA Harness 测试用例清单"));
+      assert.ok(
+        exportedCasesHtml.includes(
+          `src="data:image/png;base64,${tinyPngBytes.toString("base64")}"`
+        )
+      );
     } finally {
       fs.rmSync(extSutDir, { recursive: true, force: true });
     }
@@ -631,7 +811,7 @@ try {
   }
 
   console.log(
-    `✅ verify-session-host: MetaCache + Delete + TreeRevisions(<1/2>) + ToolAbortRecovery + CrossStepMerge + AttachmentsIsolation + QueuedPromptsOps + QaExtension&DocProjection + Skills=[${skillNames.join(", ")}] + Models=${catalog.models.length} PASSED.`
+    `✅ verify-session-host: MetaCache + Delete + TreeRevisions(<1/2>) + ToolAbortRecovery + CrossStepMerge + AttachmentsIsolation + QueuedPromptsOps + QaExtension&DocProjection + DualCasesReports&Base64HtmlExport + Skills=[${skillNames.join(", ")}] + Models=${catalog.models.length} PASSED.`
   );
 
   await host.disposeAll();

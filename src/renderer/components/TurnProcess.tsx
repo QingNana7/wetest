@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import type { UiToolCard, UiWorkStep } from "../../shared/ipc-types.js";
 import {
+  isCasesDocPath,
   READONLY_PROBE_TOOLS,
   ReadonlyBatchGroup,
   SingleCardRow,
@@ -341,7 +342,8 @@ export const TurnProcess: React.FC<TurnProcessProps> = ({
                 onOpenReport(latestReportPath);
               }}
             >
-              <FileText size={11} /> 右栏查看报告
+              <FileText size={11} />{" "}
+              {isCasesDocPath(latestReportPath) ? "右栏查看用例" : "右栏查看报告"}
             </button>
           )}
 

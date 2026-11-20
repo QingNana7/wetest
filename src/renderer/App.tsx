@@ -151,6 +151,7 @@ export const App: React.FC = () => {
   const [drawerTab, setDrawerTab] = useState<RightDrawerTab>("browser");
   const [drawerWidth, setDrawerWidth] = useState(DEFAULT_DRAWER_WIDTH);
   const [selectedReportPath, setSelectedReportPath] = useState<string | null>(null);
+  const [reportReloadNonce, setReportReloadNonce] = useState(0);
 
   const activeProjectIdRef = useRef<string | null>(null);
   activeProjectIdRef.current = activeProjectId;
@@ -292,6 +293,7 @@ export const App: React.FC = () => {
       updateDrawerTab(ev.tab);
       if (ev.reportFilePath) {
         updateSelectedReportPath(ev.reportFilePath);
+        setReportReloadNonce((n) => n + 1);
       }
       setDrawerOpen(true);
     });
@@ -425,6 +427,7 @@ export const App: React.FC = () => {
           }}
           onOpenReportInDrawer={(reportPath) => {
             updateSelectedReportPath(reportPath);
+            setReportReloadNonce((n) => n + 1);
             updateDrawerTab("report");
             setDrawerOpen(true);
           }}
@@ -634,6 +637,7 @@ export const App: React.FC = () => {
           width={drawerWidth}
           activeProject={activeProject}
           selectedReportPath={selectedReportPath}
+          reportReloadNonce={reportReloadNonce}
           onChangeTab={(tab) => updateDrawerTab(tab)}
           onSelectReportPath={(p) => updateSelectedReportPath(p)}
           onResizeWidth={setDrawerWidth}

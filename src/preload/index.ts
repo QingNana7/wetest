@@ -68,9 +68,10 @@ const api: QaDesktopApi = {
   saveSkillEcosystemSettings: (input) => ipcRenderer.invoke("ecosystem:save", input),
   listSkills: () => ipcRenderer.invoke("skills:list"),
 
-  listReports: (projectId) => ipcRenderer.invoke("reports:list", projectId),
+  listReports: (projectId, kind) => ipcRenderer.invoke("reports:list", projectId, kind),
   readReport: (filePath) => ipcRenderer.invoke("reports:read", filePath),
   exportReport: (input) => ipcRenderer.invoke("reports:export", input),
+  readWorkspaceImage: (input) => ipcRenderer.invoke("reports:read-image", input),
 
   browserGetState: (projectId) => ipcRenderer.invoke("browser:state", projectId),
   browserStart: (projectId) => ipcRenderer.invoke("browser:start", projectId),

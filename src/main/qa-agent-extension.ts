@@ -1,6 +1,10 @@
 import path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import type { DrawerAutoOpenEvent, ProjectProfile } from "../shared/ipc-types.js";
+import type {
+  DrawerAutoOpenEvent,
+  ProjectProfile,
+  WorkspaceDocKind,
+} from "../shared/ipc-types.js";
 import {
   evaluateToolCallGuard,
   isInsideDirectory,
@@ -11,7 +15,7 @@ import {
 import type { BrowserCdpHub } from "./services/browser-cdp-hub.js";
 import { rewriteWorkspaceAliasInToolArgs } from "./services/composer-attachments.js";
 
-export type WorkspaceDocKind = "reports" | "cases";
+export type { WorkspaceDocKind };
 
 export const INTERACTIVE_MCP_BROWSER_TOOLS = new Set([
   "mcp__playwright__browser_click",
