@@ -346,76 +346,102 @@
   gap: 8px;
 }
 
-/* 助手无外框流式回合 */
+/* 助手无外框流式回合（与 TurnProcess 严格对齐零位移基准 gap: 8px） */
 .assistant-turn-block {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
+  min-width: 0;
+}
+.assistant-turn-block:empty {
+  display: none;
 }
 
-/* TurnProcess — 对标 PI-Desktop Work 统一工作过程自动折叠容器 */
+/* 显式保证 hidden={!open} 子树保活时不被 display: flex / block 覆盖 */
+.turn-process-body[hidden],
+.process-activity-body[hidden],
+.thinking-row-body[hidden],
+.tool-row-body[hidden] {
+  display: none !important;
+}
+
+/* TurnProcess — 1:1 对齐 PI-Desktop 无外框、单底细线、零像素位移过程时间轴 */
 .turn-process {
-  border-radius: var(--radius-md);
-  border: 1px solid var(--ds-border-subtle);
-  background: color-mix(in oklab, var(--ds-bg-surface) 76%, transparent);
-  overflow: hidden;
-  transition: border-color var(--motion-duration-fast) ease, background var(--motion-duration-fast) ease;
-}
-.turn-process.collapsed:hover {
-  border-color: var(--ds-border-default);
-}
-.turn-process.aborted {
-  border-color: color-mix(in oklab, var(--ds-status-warn) 42%, var(--ds-border-subtle));
-}
-.turn-process.error {
-  border-color: color-mix(in oklab, var(--ds-status-fail) 42%, var(--ds-border-subtle));
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  border: none;
+  background: transparent;
 }
 
 .turn-process-header {
-  min-height: 34px;
-  padding: 6px 11px;
+  min-height: 28px;
+  padding: 4px 0 8px;
+  border-bottom: 1px solid var(--ds-border-subtle);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
+  background: transparent;
   user-select: none;
 }
 .turn-process-header.interactive {
   cursor: pointer;
 }
-.turn-process-header.interactive:hover {
-  background: var(--ds-bg-hover);
+.turn-process-header.interactive:hover .turn-process-title {
+  color: var(--ds-text-primary);
+}
+.turn-process-header.interactive:hover .tool-activity-icon,
+.turn-process-header.interactive:hover .turn-process-meta,
+.turn-process-header.interactive:hover .turn-sep,
+.turn-process-header.interactive:hover .tool-activity-caret {
+  color: var(--ds-text-secondary);
+  opacity: 1;
 }
 
 .turn-process-header-left {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
   min-width: 0;
   flex: 1;
   overflow: hidden;
 }
 
 .turn-process-title {
-  font-size: 12.2px;
-  font-weight: 600;
-  color: var(--ds-text-secondary);
+  font-size: 12.8px;
+  font-weight: 500;
+  color: var(--ds-text-muted);
   white-space: nowrap;
   flex-shrink: 0;
+  transition: color var(--motion-duration-fast) ease;
+}
+.turn-process-title.running {
+  color: var(--ds-text-secondary);
+}
+
+.turn-sep {
+  color: var(--ds-text-faint);
+  font-size: 12px;
+  flex: none;
+  user-select: none;
+  transition: color var(--motion-duration-fast) ease;
 }
 
 .turn-process-meta {
-  font-size: 11.6px;
+  font-size: 12px;
   color: var(--ds-text-faint);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   flex-shrink: 0;
+  transition: color var(--motion-duration-fast) ease;
 }
 
 .turn-process-header-right {
+  margin-left: auto;
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
   flex-shrink: 0;
 }
 
@@ -423,119 +449,354 @@
   cursor: pointer;
 }
 
-.turn-process-chevron {
-  color: var(--ds-text-faint);
-  display: inline-flex;
-  align-items: center;
-}
-
 .turn-process-body {
-  border-top: 1px solid var(--ds-border-subtle);
-  padding: 9px 11px 10px 4px;
-  display: flex;
-  align-items: stretch;
-  gap: 6px;
-}
-
-.turn-process-rail {
-  width: 14px;
-  padding: 0;
-  border: none;
-  background: transparent;
-  display: flex;
-  justify-content: center;
-  cursor: pointer;
-  flex-shrink: 0;
-}
-
-.turn-process-rail-line {
-  width: 2px;
-  height: 100%;
-  border-radius: var(--radius-pill);
-  background: var(--ds-border-default);
-  transition: background var(--motion-duration-fast) ease, width var(--motion-duration-fast) ease;
-}
-.turn-process-rail:hover .turn-process-rail-line {
-  background: var(--ds-accent);
-  width: 3px;
+  position: relative;
+  padding: 8px 0 0 0;
+  min-width: 0;
 }
 
 .turn-process-timeline {
-  flex: 1;
+  width: 100%;
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
 }
 
-.turn-process-commentary {
-  padding: 2px 4px;
-  font-size: 12.5px;
-  line-height: 1.54;
-  color: var(--ds-text-secondary);
+/* 悬停显现 2px 细线的通用左侧折叠导轨 (DisclosureCollapseRail) */
+.disclosure-collapse-rail {
+  position: absolute;
+  inset-block: 0;
+  left: -8px;
+  width: 14px;
+  min-width: 14px;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+  z-index: 2;
 }
-.turn-process-commentary p {
-  margin: 0 0 4px;
+.disclosure-collapse-rail::before {
+  position: absolute;
+  inset-block: 0;
+  right: 0;
+  width: 2px;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  content: "";
+  transition: background var(--motion-duration-fast) ease;
 }
-.turn-process-commentary p:last-child {
-  margin-bottom: 0;
-}
-.turn-process-commentary code {
-  font-family: var(--font-mono);
-  font-size: 11.5px;
-  padding: 1px 4px;
-  border-radius: var(--radius-xs);
-  background: var(--ds-bg-elevated);
-  border: 1px solid var(--ds-border-subtle);
+.disclosure-collapse-rail:hover::before,
+.disclosure-collapse-rail:focus-visible::before {
+  background: var(--ds-text-muted);
 }
 
-/* 单行摘要可展开 Thinking 块 */
-.thinking-summary-box {
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--ds-border-subtle);
-  background: var(--ds-bg-surface);
-  overflow: hidden;
+.turn-process-body > .disclosure-collapse-rail,
+.turn-process-rail {
+  top: 8px;
+  left: -18px;
 }
 
-.thinking-summary-trigger {
+.process-activity-body > .disclosure-collapse-rail {
+  left: -12px;
+}
+
+/* ProcessActivityGroup — 1:1 对齐 PI-Desktop 连续思考/工具自动展开与收起分组 */
+.process-activity-group {
   width: 100%;
-  padding: 6px 10px;
+  min-width: 0;
+  margin: 0;
+}
+
+.process-activity-group > .tool-activity-header {
+  width: calc(100% + 8px);
+  margin: 0 -4px;
+  padding: 2px 4px;
+  min-height: 26px;
   border: none;
+  border-radius: var(--radius-xs);
   background: transparent;
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 5px;
   color: var(--ds-text-muted);
-  font-size: 12px;
+  font-size: 12.6px;
   cursor: pointer;
   text-align: left;
+  user-select: none;
+  transition: background var(--motion-duration-fast) ease, color var(--motion-duration-fast) ease;
 }
-.thinking-summary-trigger:hover {
-  color: var(--ds-text-secondary);
+.process-activity-group > .tool-activity-header:hover {
   background: var(--ds-bg-hover);
+  color: var(--ds-text-primary);
 }
 
-.thinking-one-line-preview {
-  flex: 1;
+.tool-activity-icon {
+  flex: none;
+  color: var(--ds-text-muted);
+  transition: color var(--motion-duration-fast) ease;
+}
+
+.tool-activity-label {
   min-width: 0;
-  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  color: var(--ds-text-faint);
+  white-space: nowrap;
+  font-weight: 500;
+  color: var(--ds-text-muted);
+  transition: color var(--motion-duration-fast) ease;
 }
-
-.thinking-expanded-content {
-  padding: 8px 12px 10px;
-  border-top: 1px solid var(--ds-border-subtle);
-  font-size: 12.4px;
+.tool-activity-label.running {
   color: var(--ds-text-secondary);
-  white-space: pre-wrap;
-  line-height: 1.55;
-  max-height: 240px;
-  overflow-y: auto;
+}
+.process-activity-group > .tool-activity-header:hover .tool-activity-label,
+.process-activity-group > .tool-activity-header:hover .tool-activity-icon {
+  color: var(--ds-text-primary);
 }
 
-/* ActivityGroup — 连续只读探查工具自动折叠组 & QA 证据卡 */
+.tool-activity-count {
+  flex: none;
+  font-size: 12px;
+  color: var(--ds-text-faint);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.process-activity-body {
+  position: relative;
+  min-width: 0;
+  margin: 3px 0 2px;
+  padding-inline-start: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.process-activity-body.singleton {
+  margin: 0;
+  padding-inline-start: 0;
+  gap: 0;
+}
+
+/* ToolRow & ThinkingRow — 1:1 对齐 PI-Desktop 无外框紧凑单行触发器与展开主体 */
+.tool-row {
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+}
+
+.tool-row-header {
+  display: flex;
+  width: calc(100% + 8px);
+  min-width: 0;
+  align-items: center;
+  min-height: 25px;
+  gap: 6px;
+  margin: 0 -4px;
+  padding: 2px 4px;
+  border: none;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--ds-text-secondary);
+  font-size: 12.6px;
+  text-align: left;
+  cursor: pointer;
+  user-select: none;
+  transition: background var(--motion-duration-fast) ease, color var(--motion-duration-fast) ease;
+}
+.tool-row-header:hover {
+  background: var(--ds-bg-hover);
+  color: var(--ds-text-primary);
+}
+.tool-row-header:hover .tool-row-name,
+.tool-row-header:hover .tool-row-icon {
+  color: var(--ds-text-primary);
+}
+
+.tool-row-icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  color: var(--ds-text-muted);
+  transition: color var(--motion-duration-fast) ease;
+}
+
+.tool-row-name {
+  flex: none;
+  font-weight: 500;
+  color: var(--ds-text-secondary);
+  white-space: nowrap;
+  transition: color var(--motion-duration-fast) ease;
+}
+.tool-row-name.mono {
+  font-family: var(--font-mono);
+  font-size: 12.2px;
+}
+
+.tool-row-summary {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--ds-text-muted);
+}
+
+.tool-row-right {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  white-space: nowrap;
+}
+
+.tool-row-duration {
+  font-size: 11px;
+  color: var(--ds-text-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.row-caret,
+.tool-activity-caret {
+  display: inline-flex;
+  flex: none;
+  color: var(--ds-text-muted);
+  opacity: 0.68;
+  transition: transform var(--motion-duration-fast) ease, color var(--motion-duration-fast) ease, opacity var(--motion-duration-fast) ease;
+}
+.row-caret {
+  margin-left: 2px;
+}
+.row-caret.open,
+.tool-activity-caret.open {
+  transform: rotate(90deg);
+}
+
+.thinking-row-body {
+  position: relative;
+  margin: 4px 0 6px 20px;
+  padding: 2px 0 6px 12px;
+}
+
+.tool-row-body {
+  position: relative;
+  margin: 4px 0 6px 20px;
+  padding: 2px 0 4px 10px;
+}
+.tool-row-body > .activity-detail-pre {
+  margin-top: 0;
+}
+
+/* 状态动画：微光思考脉冲、旋转加载、4px 活动圆点与底部三点 WorkingIndicator */
+.thinking-shimmer {
+  animation: thinking-shimmer-pulse 1.4s ease-in-out infinite;
+}
+@keyframes thinking-shimmer-pulse {
+  0%, 100% {
+    opacity: 1;
+    color: var(--ds-text-primary);
+  }
+  50% {
+    opacity: 0.48;
+    color: var(--ds-text-muted);
+  }
+}
+
+.icon-spin {
+  animation: qa-icon-spin 1s linear infinite;
+}
+@keyframes qa-icon-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.activity-marker {
+  flex: none;
+  width: 4px;
+  height: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--ds-text-secondary);
+  animation: activity-marker-pulse 1s ease infinite;
+}
+@keyframes activity-marker-pulse {
+  0%, 100% {
+    opacity: 0.92;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.28;
+    transform: scale(0.75);
+  }
+}
+
+.transcript-runtime-status {
+  display: flex;
+  align-items: center;
+  min-height: 22px;
+  padding: 2px 0;
+}
+
+.working-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--ds-text-muted);
+  font-size: 12.5px;
+  user-select: none;
+}
+
+.working-indicator-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.working-indicator-mark > span {
+  width: 4px;
+  height: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--ds-text-secondary);
+  animation: working-indicator-dot 1.05s ease-in-out infinite;
+}
+.working-indicator-mark > span:nth-child(1) {
+  animation-delay: 0ms;
+}
+.working-indicator-mark > span:nth-child(2) {
+  animation-delay: 120ms;
+}
+.working-indicator-mark > span:nth-child(3) {
+  animation-delay: 240ms;
+}
+
+@keyframes working-indicator-dot {
+  0%, 80%, 100% {
+    opacity: 0.3;
+    transform: scale(0.78);
+  }
+  40% {
+    opacity: 0.96;
+    transform: scale(1);
+  }
+}
+
+.working-indicator-label {
+  font-weight: 500;
+  color: var(--ds-text-muted);
+}
+
+.working-elapsed {
+  font-size: 12px;
+  color: var(--ds-text-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ActivityGroup — 兼容批量只读探查组 & 工具输出代码预览 */
 .activity-groups-list {
   display: flex;
   flex-direction: column;
@@ -717,11 +978,34 @@
   gap: 8px;
 }
 
-/* Markdown & GFM 表格排版 */
+/* Markdown & GFM 表格排版（最终答复与过程内 commentary 共享完全一致的几何与字号基准） */
 .prose-markdown {
   color: var(--ds-text-primary);
   line-height: 1.68;
   font-size: 13.8px;
+  min-width: 0;
+}
+.prose-markdown > :first-child {
+  margin-top: 0;
+}
+.prose-markdown > :last-child {
+  margin-bottom: 0;
+}
+.prose-markdown.assistant-turn-answer {
+  margin: 0;
+  padding: 0;
+  color: var(--ds-text-primary);
+}
+.prose-markdown.turn-process-commentary {
+  margin: 0;
+  padding: 0;
+  color: var(--ds-text-secondary);
+  transition: color var(--motion-duration-fast) ease;
+}
+.prose-markdown.thinking-prose {
+  color: var(--ds-text-secondary);
+  font-size: 12.8px;
+  line-height: 1.6;
 }
 .prose-markdown p {
   margin: 0 0 10px;

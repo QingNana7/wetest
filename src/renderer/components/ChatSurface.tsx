@@ -30,6 +30,7 @@ import type {
 } from "../../shared/ipc-types.js";
 import { AssistantTurn } from "./AssistantTurn.js";
 import { Composer } from "./Composer.js";
+import { WorkingIndicator } from "./TurnProcess.js";
 import { UserTurnRow } from "./UserTurnRow.js";
 
 /** Maximum number of recently visited session panes kept mounted in DOM (LRU = 5) */
@@ -99,10 +100,14 @@ function mergeLiveTurnProcess(
 
   // If `msg.text` already held prose from an earlier sub-step and a new sub-step now produces
   // fresh thinking / tools / new text, demote `msg.text` into `workSteps` as `commentary`.
+  const hasLiveToolPhase = view.liveToolCards.length > 0 || Boolean(view.liveHasToolCall);
   let effectivePersistedText = msg.text;
   if (
     persistedTrimmed &&
-    (hasNewLiveThink || unseenLiveTools.length > 0 || hasNewLiveText)
+    (hasNewLiveThink ||
+      unseenLiveTools.length > 0 ||
+      Boolean(view.liveHasToolCall) ||
+      hasNewLiveText)
   ) {
     baseSteps.push({
       id: `comm-demoted-${msg.id}`,
@@ -118,11 +123,14 @@ function mergeLiveTurnProcess(
       id: "live-thinking",
       kind: "thinking",
       text: liveThink,
-      isStreaming: !liveTextTrimmed && view.liveToolCards.length === 0,
+      isStreaming:
+        view.liveThinkingStreaming !== undefined
+          ? view.liveThinkingStreaming
+          : !liveTextTrimmed && !hasLiveToolPhase,
     });
   }
 
-  if (view.liveToolCards.length > 0) {
+  if (hasLiveToolPhase) {
     if (hasNewLiveText) {
       baseSteps.push({
         id: "live-commentary",
@@ -153,17 +161,21 @@ function buildUncommittedLiveSteps(view: ActiveSessionView): {
   const steps: UiWorkStep[] = [];
   const liveThink = view.liveThinking.trim();
   const liveTxtTrimmed = view.liveText.trim();
+  const hasLiveToolPhase = view.liveToolCards.length > 0 || Boolean(view.liveHasToolCall);
 
   if (liveThink) {
     steps.push({
       id: "live-thinking",
       kind: "thinking",
       text: liveThink,
-      isStreaming: !liveTxtTrimmed && view.liveToolCards.length === 0,
+      isStreaming:
+        view.liveThinkingStreaming !== undefined
+          ? view.liveThinkingStreaming
+          : !liveTxtTrimmed && !hasLiveToolPhase,
     });
   }
 
-  if (view.liveToolCards.length > 0) {
+  if (hasLiveToolPhase) {
     if (liveTxtTrimmed) {
       steps.push({
         id: "live-commentary",
@@ -282,6 +294,7 @@ const SingleSessionPane: React.FC<{
       el.scrollTop = el.scrollHeight;
     }
   }, [
+    view.isStreaming,
     view.messages.length,
     tailMsg?.id,
     tailMsg?.text,
@@ -290,6 +303,8 @@ const SingleSessionPane: React.FC<{
     tailMsg?.workSteps?.length,
     view.liveText,
     view.liveThinking,
+    view.liveThinkingStreaming,
+    view.liveHasToolCall,
     view.liveToolCards.length,
   ]);
 
@@ -324,6 +339,90 @@ const SingleSessionPane: React.FC<{
 
   const liveStandalone =
     view.isStreaming && !tailAbsorbsLive ? buildUncommittedLiveSteps(view) : null;
+
+  const seenAssistantKeys = new Set<string>();
+  const renderedTurnNodes: React.ReactNode[] = view.messages.map((msg, idx) => {
+    if (msg.role === "user") {
+      return (
+        <UserTurnRow
+          key={msg.id}
+          message={msg}
+          skills={skills}
+          isStreaming={view.isStreaming}
+          keepFooterVisible={
+            Boolean(msg.entryId) && msg.entryId === interruptedOwnerEntryId
+          }
+          onEditMessage={onEditUserMessage}
+          onSwitchRevision={onSwitchRevision}
+          onDeleteTurn={async (entryId) => {
+            await onDeleteUserTurn(entryId);
+          }}
+        />
+      );
+    }
+
+    const isAbsorbingTail = tailAbsorbsLive && idx === view.messages.length - 1;
+    const merged = isAbsorbingTail
+      ? mergeLiveTurnProcess(msg, view)
+      : { workSteps: msg.workSteps, text: msg.text };
+
+    const baseKey = msg.ownerUserEntryId
+      ? `turn-assistant-${msg.ownerUserEntryId}`
+      : msg.id;
+    const stableAssistantKey = seenAssistantKeys.has(baseKey)
+      ? `${baseKey}-${idx}`
+      : baseKey;
+    seenAssistantKeys.add(stableAssistantKey);
+
+    return (
+      <AssistantTurn
+        key={stableAssistantKey}
+        workSteps={merged.workSteps}
+        workStartedAt={msg.workStartedAt}
+        workDurationMs={msg.workDurationMs}
+        thinkingText={msg.thinkingText}
+        toolCards={msg.toolCards}
+        text={merged.text}
+        isStreaming={isAbsorbingTail}
+        sessionStreaming={view.isStreaming}
+        isAborted={msg.isAborted}
+        isError={msg.isError}
+        errorMessage={msg.errorMessage}
+        ownerUserEntryId={msg.ownerUserEntryId}
+        ownerUserText={msg.ownerUserText}
+        onOpenReport={onOpenReportInDrawer}
+        onRetryTurn={async (ownerId, ownerText) => {
+          await onEditUserMessage(ownerId, ownerText);
+        }}
+        onRetractToComposer={async (ownerId) => {
+          const retracted = await onDeleteUserTurn(ownerId);
+          if (retracted) {
+            onQuickFillInput(retracted);
+          }
+        }}
+        onDeleteTurn={async (ownerId) => {
+          await onDeleteUserTurn(ownerId);
+        }}
+      />
+    );
+  });
+
+  if (liveStandalone) {
+    const liveTurnKey =
+      tailMsg?.role === "user" && tailMsg.entryId
+        ? `turn-assistant-${tailMsg.entryId}`
+        : "turn-assistant-live";
+    renderedTurnNodes.push(
+      <AssistantTurn
+        key={liveTurnKey}
+        workSteps={liveStandalone.workSteps}
+        text={liveStandalone.text}
+        isStreaming
+        sessionStreaming
+        onOpenReport={onOpenReportInDrawer}
+      />
+    );
+  }
 
   return (
     <div
@@ -427,72 +526,12 @@ const SingleSessionPane: React.FC<{
           </div>
         )}
 
-        {view.messages.map((msg, idx) => {
-          if (msg.role === "user") {
-            return (
-              <UserTurnRow
-                key={msg.id}
-                message={msg}
-                skills={skills}
-                isStreaming={view.isStreaming}
-                keepFooterVisible={
-                  Boolean(msg.entryId) && msg.entryId === interruptedOwnerEntryId
-                }
-                onEditMessage={onEditUserMessage}
-                onSwitchRevision={onSwitchRevision}
-                onDeleteTurn={async (entryId) => {
-                  await onDeleteUserTurn(entryId);
-                }}
-              />
-            );
-          }
+        {renderedTurnNodes}
 
-          const isAbsorbingTail = tailAbsorbsLive && idx === view.messages.length - 1;
-          const merged = isAbsorbingTail
-            ? mergeLiveTurnProcess(msg, view)
-            : { workSteps: msg.workSteps, text: msg.text };
-
-          return (
-            <AssistantTurn
-              key={msg.id}
-              workSteps={merged.workSteps}
-              workStartedAt={msg.workStartedAt}
-              workDurationMs={msg.workDurationMs}
-              thinkingText={msg.thinkingText}
-              toolCards={msg.toolCards}
-              text={merged.text}
-              isStreaming={isAbsorbingTail}
-              sessionStreaming={view.isStreaming}
-              isAborted={msg.isAborted}
-              isError={msg.isError}
-              errorMessage={msg.errorMessage}
-              ownerUserEntryId={msg.ownerUserEntryId}
-              ownerUserText={msg.ownerUserText}
-              onOpenReport={onOpenReportInDrawer}
-              onRetryTurn={async (ownerId, ownerText) => {
-                await onEditUserMessage(ownerId, ownerText);
-              }}
-              onRetractToComposer={async (ownerId) => {
-                const retracted = await onDeleteUserTurn(ownerId);
-                if (retracted) {
-                  onQuickFillInput(retracted);
-                }
-              }}
-              onDeleteTurn={async (ownerId) => {
-                await onDeleteUserTurn(ownerId);
-              }}
-            />
-          );
-        })}
-
-        {liveStandalone && (
-          <AssistantTurn
-            workSteps={liveStandalone.workSteps}
-            text={liveStandalone.text}
-            isStreaming
-            sessionStreaming
-            onOpenReport={onOpenReportInDrawer}
-          />
+        {view.isStreaming && (
+          <div className="transcript-runtime-status">
+            <WorkingIndicator />
+          </div>
         )}
 
         {view.lastError && !view.isStreaming && (

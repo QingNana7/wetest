@@ -3,38 +3,28 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
   AlertTriangle,
-  CheckCircle2,
-  ChevronDown,
   ChevronRight,
   FileText,
   Sparkles,
 } from "lucide-react";
-import type { UiToolCard, UiWorkStep } from "../../shared/ipc-types.js";
+import type { UiWorkStep } from "../../shared/ipc-types.js";
 import {
+  DisclosureCollapseRail,
   isCasesDocPath,
-  READONLY_PROBE_TOOLS,
-  ReadonlyBatchGroup,
-  SingleCardRow,
+  ProcessActivityGroup,
+  type ProcessActivityStep,
 } from "./ToolActivityGroup.js";
 
-type TimelineBucket =
+type TimelineChunk =
   | {
-      kind: "thinking";
-      step: Extract<UiWorkStep, { kind: "thinking" }>;
-      autoStreamingOpen: boolean;
+      kind: "activity";
+      id: string;
+      items: ProcessActivityStep[];
     }
   | {
       kind: "commentary";
-      step: Extract<UiWorkStep, { kind: "commentary" }>;
-    }
-  | {
-      kind: "readonly-batch";
       id: string;
-      cards: UiToolCard[];
-    }
-  | {
-      kind: "single-tool";
-      card: UiToolCard;
+      step: Extract<UiWorkStep, { kind: "commentary" }>;
     };
 
 function formatDurationLabel(ms: number): string {
@@ -47,29 +37,70 @@ function formatDurationLabel(ms: number): string {
   return secs > 0 ? `${mins}m ${secs}s` : `${mins}m`;
 }
 
+export const WorkingIndicator: React.FC = () => {
+  const mountMsRef = useRef<number>(Date.now());
+  const [elapsed, setElapsed] = useState(0);
+
+  useEffect(() => {
+    mountMsRef.current = Date.now();
+    setElapsed(0);
+    const timer = setInterval(() => {
+      const sec = Math.floor(Math.max(0, Date.now() - mountMsRef.current) / 1000);
+      setElapsed(sec);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  return (
+    <div className="working-indicator" role="status" aria-live="polite">
+      <span className="working-indicator-mark" aria-hidden="true">
+        <span />
+        <span />
+        <span />
+      </span>
+      <span className="working-indicator-label">执行中</span>
+      {elapsed > 0 && (
+        <span className="working-elapsed">{formatDurationLabel(elapsed * 1000)}</span>
+      )}
+    </div>
+  );
+};
+
 const ThinkingStepRow: React.FC<{
   step: Extract<UiWorkStep, { kind: "thinking" }>;
   autoStreamingOpen: boolean;
 }> = ({ step, autoStreamingOpen }) => {
   const [manualOpen, setManualOpen] = useState<boolean | null>(null);
   const expanded = manualOpen !== null ? manualOpen : autoStreamingOpen;
-  const oneLine = step.text.replace(/\s+/g, " ").trim().slice(-96);
 
   return (
-    <div className="thinking-summary-box">
+    <div className={`tool-row thinking-row ${expanded ? "open" : ""}`.trim()}>
       <button
         type="button"
-        className="thinking-summary-trigger"
+        className="tool-row-header"
+        aria-expanded={expanded}
         onClick={() => setManualOpen(!expanded)}
       >
-        {expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-        <Sparkles size={12} style={{ flexShrink: 0 }} />
-        <span style={{ flexShrink: 0 }}>
-          {autoStreamingOpen ? "正在推理思考…" : `思考摘要 (${step.text.length} 字)`}
+        <Sparkles size={14} className="tool-row-icon" />
+        <span
+          className={`tool-row-name ${
+            autoStreamingOpen && !expanded ? "thinking-shimmer" : ""
+          }`.trim()}
+        >
+          思考
         </span>
-        {!expanded && <span className="thinking-one-line-preview">{oneLine}</span>}
+        <ChevronRight size={12} className={`row-caret ${expanded ? "open" : ""}`.trim()} />
       </button>
-      {expanded && <div className="thinking-expanded-content">{step.text}</div>}
+
+      <div className="thinking-row-body" hidden={!expanded}>
+        <DisclosureCollapseRail
+          label="隐藏思考过程"
+          onCollapse={() => setManualOpen(false)}
+        />
+        <div className="prose-markdown thinking-prose">
+          <ReactMarkdown remarkPlugins={[remarkGfm]}>{step.text}</ReactMarkdown>
+        </div>
+      </div>
     </div>
   );
 };
@@ -104,10 +135,7 @@ export const TurnProcess: React.FC<TurnProcessProps> = ({
     [steps]
   );
   const toolCount = toolSteps.length;
-  const hasRunningTool = useMemo(
-    () => toolSteps.some((s) => s.card.status === "running"),
-    [toolSteps]
-  );
+
   const latestReportPath = useMemo(() => {
     for (let i = toolSteps.length - 1; i >= 0; i--) {
       if (toolSteps[i].card.reportFilePath) {
@@ -117,10 +145,8 @@ export const TurnProcess: React.FC<TurnProcessProps> = ({
     return undefined;
   }, [toolSteps]);
 
-  const isWorkActive = isStreaming && (!hasFinalAnswer || hasRunningTool);
-  const automaticOpen =
-    (isStreaming && (!hasFinalAnswer || hasRunningTool)) ||
-    (!hasFinalAnswer && (isError || isAborted));
+  const isWorkActive = isStreaming;
+  const automaticOpen = isStreaming || (!hasFinalAnswer && (isError || isAborted));
 
   const [manualOpen, setManualOpen] = useState<boolean | null>(null);
   const [holdOpenForReading, setHoldOpenForReading] = useState(false);
@@ -183,9 +209,10 @@ export const TurnProcess: React.FC<TurnProcessProps> = ({
 
   const durationLabel = useMemo(() => {
     if (isWorkActive) {
-      const baseMs = workStartedAt ? Date.parse(workStartedAt) : mountMsRef.current;
-      const elapsedSec = Math.max(1, Math.floor(Math.max(0, nowMs - baseMs) / 1000));
-      return `${elapsedSec}s`;
+      const parsedStart = workStartedAt ? Date.parse(workStartedAt) : NaN;
+      const baseMs = Number.isFinite(parsedStart) ? parsedStart : mountMsRef.current;
+      const elapsedSec = Math.floor(Math.max(0, nowMs - baseMs) / 1000);
+      return elapsedSec > 0 ? formatDurationLabel(elapsedSec * 1000) : "";
     }
     if (workDurationMs !== undefined && workDurationMs > 0) {
       return formatDurationLabel(workDurationMs);
@@ -193,66 +220,47 @@ export const TurnProcess: React.FC<TurnProcessProps> = ({
     return "";
   }, [isWorkActive, nowMs, workDurationMs, workStartedAt]);
 
-  const buckets = useMemo<TimelineBucket[]>(() => {
-    const out: TimelineBucket[] = [];
-    let pendingReadonly: UiToolCard[] = [];
+  const chunks = useMemo<TimelineChunk[]>(() => {
+    const out: TimelineChunk[] = [];
+    let pendingActivity: ProcessActivityStep[] = [];
+    let activityOrdinal = 0;
+    let commentaryOrdinal = 0;
 
-    const flushReadonly = () => {
-      if (pendingReadonly.length === 0) return;
-      if (pendingReadonly.length === 1) {
-        out.push({ kind: "single-tool", card: pendingReadonly[0] });
-      } else {
-        out.push({
-          kind: "readonly-batch",
-          id: `batch-${pendingReadonly[0].toolCallId}`,
-          cards: pendingReadonly,
-        });
-      }
-      pendingReadonly = [];
+    const flushActivity = () => {
+      if (pendingActivity.length === 0) return;
+      out.push({
+        kind: "activity",
+        id: `activity-chunk-${activityOrdinal++}`,
+        items: pendingActivity,
+      });
+      pendingActivity = [];
     };
 
-    steps.forEach((step, idx) => {
-      if (step.kind === "tool") {
-        const card = step.card;
-        const canBatch =
-          READONLY_PROBE_TOOLS.has(card.toolName) &&
-          card.status !== "blocked" &&
-          card.status !== "error" &&
-          !card.reportFilePath;
-        if (canBatch) {
-          pendingReadonly.push(card);
-        } else {
-          flushReadonly();
-          out.push({ kind: "single-tool", card });
-        }
-        return;
-      }
-
-      flushReadonly();
-      if (step.kind === "thinking") {
-        const isLastStep = idx === steps.length - 1;
+    for (const step of steps) {
+      if (step.kind === "commentary") {
+        flushActivity();
         out.push({
-          kind: "thinking",
+          kind: "commentary",
+          id: `commentary-chunk-${commentaryOrdinal++}`,
           step,
-          autoStreamingOpen:
-            Boolean(step.isStreaming) ||
-            (isWorkActive && isLastStep && !hasRunningTool),
         });
       } else {
-        out.push({ kind: "commentary", step });
+        pendingActivity.push(step);
       }
-    });
+    }
 
-    flushReadonly();
+    flushActivity();
     return out;
-  }, [hasRunningTool, isWorkActive, steps]);
+  }, [steps]);
 
-  const canExpand = buckets.length > 0;
+  if (steps.length === 0) {
+    return null;
+  }
+
   const effectiveOpen =
-    canExpand && (manualOpen !== null ? manualOpen : automaticOpen || holdOpenForReading);
+    manualOpen !== null ? manualOpen : automaticOpen || holdOpenForReading;
 
   const handleToggleHeader = () => {
-    if (!canExpand) return;
     setHoldOpenForReading(false);
     setManualOpen(!effectiveOpen);
   };
@@ -269,34 +277,35 @@ export const TurnProcess: React.FC<TurnProcessProps> = ({
     }
   };
 
-  if (steps.length === 0 && (!isStreaming || hasFinalAnswer || isAborted || isError)) {
-    return null;
-  }
-
-  const headerTitle = isWorkActive
-    ? toolCount > 0 || hasRunningTool
-      ? "正在执行测试工作…"
-      : "正在思考…"
+  const lastStep = steps[steps.length - 1];
+  const thinkingNow = Boolean(
+    isWorkActive && lastStep?.kind === "thinking" && lastStep.isStreaming
+  );
+  const headerTitle = isError
+    ? "失败"
     : isAborted
-      ? "已中止工作过程"
-      : isError
-        ? "执行过程异常"
-        : "已完成工作过程";
+      ? "已停止"
+      : isWorkActive
+        ? thinkingNow
+          ? "思考"
+          : "执行中"
+        : "运行完成";
 
   return (
     <section
       ref={containerRef}
       className={`turn-process ${effectiveOpen ? "open" : "collapsed"} ${
         isAborted ? "aborted" : isError ? "error" : ""
-      }`}
+      }`.trim()}
     >
       <div
-        role={canExpand ? "button" : undefined}
-        tabIndex={canExpand ? 0 : undefined}
-        className={`turn-process-header ${canExpand ? "interactive" : ""}`}
+        role="button"
+        tabIndex={0}
+        aria-expanded={effectiveOpen}
+        className="turn-process-header interactive"
         onClick={handleToggleHeader}
         onKeyDown={(e) => {
-          if (!canExpand) return;
+          if (e.target !== e.currentTarget) return;
           if (e.key === "Enter" || e.key === " ") {
             e.preventDefault();
             handleToggleHeader();
@@ -304,36 +313,46 @@ export const TurnProcess: React.FC<TurnProcessProps> = ({
         }}
       >
         <div className="turn-process-header-left">
-          {isWorkActive ? (
-            <span className="pulse-dot" />
-          ) : isAborted || isError ? (
+          {isError || isAborted ? (
             <AlertTriangle
-              size={13}
+              size={14}
               style={{
                 color: isAborted ? "var(--ds-status-warn)" : "var(--ds-status-fail)",
                 flexShrink: 0,
               }}
             />
           ) : (
-            <CheckCircle2
-              size={13}
-              style={{ color: "var(--ds-status-pass)", flexShrink: 0 }}
-            />
+            <Sparkles size={14} className="tool-activity-icon" />
           )}
 
-          <span className="turn-process-title">{headerTitle}</span>
+          <span className={`turn-process-title ${isWorkActive ? "running" : ""}`.trim()}>
+            {headerTitle}
+          </span>
+
+          {isWorkActive && <span className="activity-marker" aria-hidden="true" />}
 
           {durationLabel && (
-            <span className="turn-process-meta">· {durationLabel}</span>
+            <>
+              <span className="turn-sep">·</span>
+              <span className="turn-process-meta">{durationLabel}</span>
+            </>
           )}
 
           {toolCount > 0 && (
-            <span className="turn-process-meta">· {toolCount} 次工具调用</span>
+            <>
+              <span className="turn-sep">·</span>
+              <span className="turn-process-meta">{toolCount} 个工具</span>
+            </>
           )}
+
+          <ChevronRight
+            size={12}
+            className={`tool-activity-caret ${effectiveOpen ? "open" : ""}`.trim()}
+          />
         </div>
 
-        <div className="turn-process-header-right">
-          {latestReportPath && (
+        {latestReportPath && (
+          <div className="turn-process-header-right">
             <button
               type="button"
               className="badge-pill brand turn-process-report-pill"
@@ -345,65 +364,51 @@ export const TurnProcess: React.FC<TurnProcessProps> = ({
               <FileText size={11} />{" "}
               {isCasesDocPath(latestReportPath) ? "右栏查看用例" : "右栏查看报告"}
             </button>
-          )}
-
-          {canExpand && (
-            <span className="turn-process-chevron">
-              {effectiveOpen ? <ChevronDown size={13.5} /> : <ChevronRight size={13.5} />}
-            </span>
-          )}
-        </div>
+          </div>
+        )}
       </div>
 
-      {effectiveOpen && (
-        <div ref={bodyRef} className="turn-process-body">
-          <button
-            type="button"
-            className="turn-process-rail"
-            aria-label="收起工作过程"
-            title="点击收起工作过程"
-            onClick={handleCollapseViaRail}
-          >
-            <span className="turn-process-rail-line" />
-          </button>
+      <div ref={bodyRef} className="turn-process-body" hidden={!effectiveOpen}>
+        <DisclosureCollapseRail
+          className="turn-process-rail"
+          label="折叠整轮处理过程"
+          onCollapse={handleCollapseViaRail}
+        />
 
-          <div className="turn-process-timeline">
-            {buckets.map((bucket, idx) => {
-              if (bucket.kind === "thinking") {
-                return (
-                  <ThinkingStepRow
-                    key={bucket.step.id || `think-${idx}`}
-                    step={bucket.step}
-                    autoStreamingOpen={bucket.autoStreamingOpen}
-                  />
-                );
-              }
-              if (bucket.kind === "commentary") {
-                return (
-                  <div
-                    key={bucket.step.id || `comm-${idx}`}
-                    className="turn-process-commentary"
-                  >
-                    <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                      {bucket.step.text}
-                    </ReactMarkdown>
-                  </div>
-                );
-              }
-              if (bucket.kind === "readonly-batch") {
-                return <ReadonlyBatchGroup key={bucket.id} cards={bucket.cards} />;
-              }
+        <div className="turn-process-timeline">
+          {chunks.map((chunk, idx) => {
+            if (chunk.kind === "commentary") {
               return (
-                <SingleCardRow
-                  key={bucket.card.toolCallId}
-                  card={bucket.card}
-                  onOpenReport={onOpenReport}
-                />
+                <div
+                  key={chunk.id}
+                  className="prose-markdown turn-process-commentary"
+                >
+                  <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                    {chunk.step.text}
+                  </ReactMarkdown>
+                </div>
               );
-            })}
-          </div>
+            }
+            const isLastChunk = idx === chunks.length - 1;
+            return (
+              <ProcessActivityGroup
+                key={chunk.id}
+                items={chunk.items}
+                turnActive={isWorkActive}
+                groupActive={isWorkActive && isLastChunk}
+                onOpenReport={onOpenReport}
+                renderThinking={(tStep, tIdx) => (
+                  <ThinkingStepRow
+                    key={`think-${tIdx}`}
+                    step={tStep}
+                    autoStreamingOpen={Boolean(tStep.isStreaming)}
+                  />
+                )}
+              />
+            );
+          })}
         </div>
-      )}
+      </div>
     </section>
   );
 };

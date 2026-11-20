@@ -580,7 +580,7 @@ export function projectSessionTranscript(
           id: `think-${entryId ?? idx}`,
           kind: "thinking",
           text: thinkingBlocks,
-          isStreaming: !turnSettled && isTailStepOfTurn && !textBlocks && toolCards.length === 0,
+          isStreaming: false,
         });
       }
 

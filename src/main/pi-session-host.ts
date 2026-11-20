@@ -95,6 +95,8 @@ interface ManagedSessionRecord {
   unsubscribe: () => void;
   liveThinking: string;
   liveText: string;
+  liveThinkingStreaming: boolean;
+  liveHasToolCall: boolean;
   liveToolCards: UiToolCard[];
   toolStartMsById: Map<string, number>;
   extensionStatuses: Map<string, string>;
@@ -546,6 +548,8 @@ export class PiSessionHost {
       unsubscribe: () => {},
       liveThinking: "",
       liveText: "",
+      liveThinkingStreaming: false,
+      liveHasToolCall: false,
       liveToolCards: [],
       toolStartMsById: new Map(),
       extensionStatuses: new Map(),
@@ -573,6 +577,8 @@ export class PiSessionHost {
     if (ev.type === "agent_start") {
       record.liveThinking = "";
       record.liveText = "";
+      record.liveThinkingStreaming = false;
+      record.liveHasToolCall = false;
       record.liveToolCards = [];
       record.toolStartMsById.clear();
       record.lastError = undefined;
@@ -597,16 +603,22 @@ export class PiSessionHost {
           record.pendingSteeredMessages.splice(steerIdx, 1);
           record.liveThinking = "";
           record.liveText = "";
+          record.liveThinkingStreaming = false;
+          record.liveHasToolCall = false;
           record.liveToolCards = [];
         }
       } else if (startRole === "assistant") {
         record.liveThinking = "";
         record.liveText = "";
+        record.liveThinkingStreaming = false;
+        record.liveHasToolCall = false;
       }
     } else if (ev.type === "message_end") {
       const endRole = (ev.message as { role?: string } | undefined)?.role;
       if (endRole === "user") {
         record.pendingUserPrompt = undefined;
+      } else if (endRole === "assistant") {
+        record.liveThinkingStreaming = false;
       }
       // `AgentSession` emits `message_end` immediately BEFORE `sessionManager.appendMessage`;
       // schedule a post-persist refresh so `entryId` is populated right after `appendMessage`,
@@ -615,6 +627,8 @@ export class PiSessionHost {
         if (endRole === "assistant") {
           record.liveThinking = "";
           record.liveText = "";
+          record.liveThinkingStreaming = false;
+          record.liveHasToolCall = false;
         }
         if (
           this.activeSessionFile === record.sessionFile &&
@@ -625,8 +639,26 @@ export class PiSessionHost {
       });
     } else if (ev.type === "message_update") {
       const sub = ev.assistantMessageEvent;
-      if (sub.type === "thinking_delta") record.liveThinking += sub.delta;
-      else if (sub.type === "text_delta") record.liveText += sub.delta;
+      if (sub.type === "thinking_start") {
+        record.liveThinkingStreaming = true;
+      } else if (sub.type === "thinking_delta") {
+        record.liveThinking += sub.delta;
+        record.liveThinkingStreaming = true;
+      } else if (sub.type === "thinking_end" || sub.type === "text_start") {
+        record.liveThinkingStreaming = false;
+      } else if (sub.type === "text_delta") {
+        record.liveThinkingStreaming = false;
+        record.liveText += sub.delta;
+      } else if (
+        sub.type === "toolcall_start" ||
+        sub.type === "toolcall_delta" ||
+        sub.type === "toolcall_end"
+      ) {
+        record.liveThinkingStreaming = false;
+        record.liveHasToolCall = true;
+      } else if (sub.type === "done" || sub.type === "error") {
+        record.liveThinkingStreaming = false;
+      }
     } else if (ev.type === "tool_execution_start") {
       const argsObj = (ev.args && typeof ev.args === "object" ? ev.args : {}) as Record<
         string,
@@ -682,6 +714,8 @@ export class PiSessionHost {
     } else if (ev.type === "turn_end") {
       record.liveThinking = "";
       record.liveText = "";
+      record.liveThinkingStreaming = false;
+      record.liveHasToolCall = false;
       record.liveToolCards = [];
       this.metaCache.invalidate(record.sessionFile);
       const turnMsg = ev.message as { stopReason?: string; errorMessage?: string } | undefined;
@@ -700,6 +734,8 @@ export class PiSessionHost {
       record.pendingUserPrompt = undefined;
       record.liveThinking = "";
       record.liveText = "";
+      record.liveThinkingStreaming = false;
+      record.liveHasToolCall = false;
       record.liveToolCards = [];
       this.metaCache.invalidate(record.sessionFile);
 
@@ -820,6 +856,8 @@ export class PiSessionHost {
     // Deduplicate & project in-flight `steer` user turns immediately after the partial assistant step
     let effectiveLiveThinking = record.liveThinking;
     let effectiveLiveText = record.liveText;
+    let effectiveLiveThinkingStreaming = record.liveThinkingStreaming;
+    let effectiveLiveHasToolCall = record.liveHasToolCall;
     let effectiveLiveToolCards = record.liveToolCards;
 
     if (record.pendingSteeredMessages.length > 0) {
@@ -836,10 +874,12 @@ export class PiSessionHost {
       record.pendingSteeredMessages = uncommittedSteers;
 
       if (uncommittedSteers.length > 0) {
+        const isPreSteerToolStep =
+          record.liveToolCards.length > 0 || record.liveHasToolCall;
         const hasUnflushedLive =
           Boolean(record.liveThinking.trim()) ||
           Boolean(record.liveText.trim()) ||
-          record.liveToolCards.length > 0;
+          isPreSteerToolStep;
 
         if (hasUnflushedLive) {
           const tail = msgs[msgs.length - 1];
@@ -849,9 +889,10 @@ export class PiSessionHost {
               id: `pre-steer-think-${uncommittedSteers[0].id}`,
               kind: "thinking",
               text: record.liveThinking.trim(),
+              isStreaming: false,
             });
           }
-          if (record.liveToolCards.length > 0) {
+          if (isPreSteerToolStep) {
             if (record.liveText.trim()) {
               extraSteps.push({
                 id: `pre-steer-comm-${uncommittedSteers[0].id}`,
@@ -880,14 +921,14 @@ export class PiSessionHost {
             if (filteredExtra.length > 0) {
               tail.workSteps = [...(tail.workSteps ?? []), ...filteredExtra];
             }
-            if (record.liveToolCards.length === 0 && record.liveText.trim() && !tail.text) {
+            if (!isPreSteerToolStep && record.liveText.trim() && !tail.text) {
               tail.text = record.liveText;
             }
           } else {
             msgs.push({
               id: `pre-steer-assistant-${uncommittedSteers[0].id}`,
               role: "assistant",
-              text: record.liveToolCards.length === 0 ? record.liveText : "",
+              text: !isPreSteerToolStep ? record.liveText : "",
               workSteps: extraSteps.length > 0 ? extraSteps : undefined,
               timestamp: new Date(uncommittedSteers[0].timestamp).toISOString(),
             });
@@ -895,6 +936,8 @@ export class PiSessionHost {
 
           effectiveLiveThinking = "";
           effectiveLiveText = "";
+          effectiveLiveThinkingStreaming = false;
+          effectiveLiveHasToolCall = false;
           effectiveLiveToolCards = [];
         }
 
@@ -931,6 +974,8 @@ export class PiSessionHost {
       isCompacting: record.isCompacting || record.session.isCompacting,
       liveThinking: effectiveLiveThinking,
       liveText: effectiveLiveText,
+      liveThinkingStreaming: effectiveLiveThinkingStreaming,
+      liveHasToolCall: effectiveLiveHasToolCall,
       liveToolCards: effectiveLiveToolCards,
       queuedPrompts: [...record.queuedPrompts],
       queuedSteering: [...record.session.getSteeringMessages()],

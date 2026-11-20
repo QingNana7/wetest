@@ -303,6 +303,81 @@ try {
   assert.ok(mergedAbortedMsgs[1].thinkingText?.includes("先看根目录"));
   assert.ok(mergedAbortedMsgs[1].thinkingText?.includes("再读 api.md"));
 
+  // Verify persisted thinking blocks ALWAYS settle to `isStreaming === false` (even while session is streaming)
+  const settledThinkCheckSm = SessionManager.inMemory(tmpWs);
+  settledThinkCheckSm.appendMessage({
+    role: "user",
+    content: [{ type: "text", text: "检查多步思考稳定性" }],
+    timestamp: Date.now(),
+  } as never);
+  settledThinkCheckSm.appendMessage({
+    role: "assistant",
+    content: [{ type: "thinking", thinking: "第一阶段已完成推理" }],
+    api: "openai-completions",
+    provider: "openai",
+    model: "gpt-4o",
+    usage: zeroUsage,
+    stopReason: "toolUse",
+    timestamp: Date.now(),
+  } as never);
+  const streamingProjectedMsgs = projectSessionTranscript(
+    settledThinkCheckSm,
+    [],
+    tmpWs,
+    path.join(tmpWs, "reports"),
+    true
+  );
+  const persistedThinkSteps = (streamingProjectedMsgs[1]?.workSteps ?? []).filter(
+    (s) => s.kind === "thinking"
+  );
+  assert.equal(persistedThinkSteps.length, 1);
+  if (persistedThinkSteps[0]?.kind === "thinking") {
+    assert.equal(
+      persistedThinkSteps[0].isStreaming,
+      false,
+      "Persisted thinking blocks must always settle to isStreaming === false"
+    );
+  }
+
+  // Verify live sub-phase flags (`liveThinkingStreaming` & `liveHasToolCall`) across `message_update` transitions
+  const liveCheckRec = (host as any).records.values().next().value;
+  assert.ok(liveCheckRec, "Active session record must exist for live flag transition check");
+  (host as any).handleSessionEvent(liveCheckRec, {
+    type: "message_start",
+    message: { role: "assistant", content: [] },
+  });
+  (host as any).handleSessionEvent(liveCheckRec, {
+    type: "message_update",
+    assistantMessageEvent: { type: "thinking_delta", delta: "正在分析路由…" },
+  });
+  let snapView = host.serializeSessionView(liveCheckRec);
+  assert.equal(snapView.liveThinkingStreaming, true);
+  assert.equal(snapView.liveHasToolCall, false);
+
+  (host as any).handleSessionEvent(liveCheckRec, {
+    type: "message_update",
+    assistantMessageEvent: { type: "text_delta", delta: "接下来读取接口定义：" },
+  });
+  snapView = host.serializeSessionView(liveCheckRec);
+  assert.equal(snapView.liveThinkingStreaming, false);
+  assert.equal(snapView.liveHasToolCall, false);
+
+  (host as any).handleSessionEvent(liveCheckRec, {
+    type: "message_update",
+    assistantMessageEvent: { type: "toolcall_start", contentIndex: 2 },
+  });
+  snapView = host.serializeSessionView(liveCheckRec);
+  assert.equal(snapView.liveThinkingStreaming, false);
+  assert.equal(snapView.liveHasToolCall, true);
+
+  (host as any).handleSessionEvent(liveCheckRec, {
+    type: "turn_end",
+    message: { role: "assistant" },
+  });
+  snapView = host.serializeSessionView(liveCheckRec);
+  assert.equal(snapView.liveThinkingStreaming, false);
+  assert.equal(snapView.liveHasToolCall, false);
+
   // 6. Composer isolated attachment import (blocking .env / private keys) + transcript bubble restoration
   const tmpAttachSrc = fs.mkdtempSync(path.join(os.tmpdir(), "pi-qa-attach-src-"));
   try {

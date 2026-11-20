@@ -215,6 +215,8 @@ export interface ActiveSessionView {
   isCompacting: boolean;
   liveThinking: string;
   liveText: string;
+  liveThinkingStreaming?: boolean;
+  liveHasToolCall?: boolean;
   liveToolCards: UiToolCard[];
   queuedPrompts: QueuedPromptItem[];
   queuedSteering: string[];

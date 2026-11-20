@@ -90,7 +90,7 @@ export const AssistantTurn: React.FC<AssistantTurnProps> = ({
 
       {/* 独立展示在 Work 容器正下方的最终回答 Markdown */}
       {hasFinalAnswer && (
-        <div className="prose-markdown">
+        <div className="prose-markdown assistant-turn-answer">
           <ReactMarkdown remarkPlugins={[remarkGfm]}>{text}</ReactMarkdown>
         </div>
       )}
