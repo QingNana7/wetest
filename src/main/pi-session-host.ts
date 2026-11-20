@@ -6,7 +6,6 @@ import {
   type AgentSessionEvent,
   createAgentSession,
   DefaultResourceLoader,
-  type ExtensionAPI,
   SessionManager,
   SettingsManager,
 } from "@earendil-works/pi-coding-agent";
@@ -38,11 +37,16 @@ import type {
 import type { ConfigStore } from "./config-store.js";
 import { ExtensionUiBridgeManager } from "./extension-ui-bridge.js";
 import {
-  evaluateToolCallGuard,
-  scrubSecretPathsFromToolOutput,
+  isInsideDirectory,
+  resolveCanonicalCandidate,
   type GuardBoundaryContext,
 } from "./guards/path-secret-guard.js";
 import { ModelCatalogService } from "./model-catalog-service.js";
+import {
+  buildQaAppendPrompt,
+  createQaGuardrailExtension,
+  type WorkspaceDocKind,
+} from "./qa-agent-extension.js";
 import { SessionMetaCache } from "./session-meta-cache.js";
 import {
   activateUserSiblingBranch,
@@ -55,7 +59,6 @@ import {
   importAttachmentsFromPastedBytes,
   importAttachmentsFromPaths,
   resolvePromptAttachments,
-  rewriteWorkspaceAliasInToolArgs,
 } from "./services/composer-attachments.js";
 import { createPlaywrightMcpExtensionFactories } from "./services/playwright-mcp-bridge.js";
 import { resolveBundledSkillsDir } from "./subprocess-env.js";
@@ -111,18 +114,6 @@ export interface SessionHostCallbacks {
   onDrawerAutoOpen: (ev: DrawerAutoOpenEvent) => void;
 }
 
-const INTERACTIVE_MCP_BROWSER_TOOLS = new Set([
-  "mcp__playwright__browser_click",
-  "mcp__playwright__browser_type",
-  "mcp__playwright__browser_fill_form",
-  "mcp__playwright__browser_select_option",
-  "mcp__playwright__browser_check",
-  "mcp__playwright__browser_uncheck",
-  "mcp__playwright__browser_press_key",
-  "mcp__playwright__browser_hover",
-  "mcp__playwright__browser_drag",
-]);
-
 export class PiSessionHost {
   private readonly catalogService: ModelCatalogService;
   private readonly uiBridge: ExtensionUiBridgeManager;
@@ -174,34 +165,6 @@ export class PiSessionHost {
     return [bundled, ...extra];
   }
 
-  private buildQaAppendPrompt(project: ProjectProfile | null, projectWorkspaceDir: string): string {
-    if (!project) {
-      return "你是 Pi QA Harness 独立测试助手。当前尚未绑定被测项目目录；请引导用户在左侧栏点击「绑定项目」选择被测项目根目录后再执行文档审查或测试规划。";
-    }
-    const suitesDir = path.join(projectWorkspaceDir, "suites");
-    const reportsDir = path.join(projectWorkspaceDir, "reports");
-    const evidenceDir = path.join(projectWorkspaceDir, "evidence");
-    const attachmentsDir = path.join(projectWorkspaceDir, "attachments");
-    return [
-      "## Pi QA Harness 工作区与边界契约",
-      `- 被测项目名称：${project.name}`,
-      `- 被测项目根目录（100% 只读，已拉黑 .env / 密钥文件）：${project.rootDir}`,
-      `- 前端页面 URL：${project.frontendUrl || "（未配置）"}`,
-      `- 后端 API URL：${project.apiBaseUrl || "（未配置）"}`,
-      `- 测试套件可写目录（write/edit 放行）：${suitesDir}`,
-      `- 测试报告可写目录（write/edit 放行）：${reportsDir}`,
-      `- 宿主真实证据只读目录（禁止模型写入）：${evidenceDir}`,
-      `- 用户导入附件只读目录（消息尾注中的 qa-workspace/attachments/... 可直接传给 read 或浏览器上传工具）：${attachmentsDir}`,
-      "",
-      "### 核心测试准则",
-      "1. **文档定预期，源码查结构**：以项目文档作为唯一预期标准（Oracle）；可只读使用 `find`/`grep`/`read`/`ls` 查看源码路由、参数、页面选择器或失败行号，严禁照抄错代码当正确预期。",
-      "2. **先确认清单，再执行固化**：开测前先整理《待测用例清单》请用户确认；既有测试跑红且疑似缺陷时，严禁私自改松断言抹绿。",
-      "3. **共享受控浏览器探路**：执行前端 E2E 探路时直接使用 `mcp__playwright__*` 工具（与右侧浏览器画布实时同步并共享已保存的 `storageState.json` 登录态）；若遇扫码/图形验证码可提示用户在右栏浏览器人工完成后点击「保存登录态」继续。",
-      "4. **被测服务未启动时立即暂停并引导右栏终端**：右栏工作抽屉配有供用户人工启停服务的「`>_ 终端`」页签（默认位于被测项目根目录，对模型物理隐藏）。当访问前端页面或后端入口遇到 `ERR_CONNECTION_REFUSED` 等服务未启动错误时，**必须立即暂停继续刷屏编写套件或直接输出全量 `NOT_VERIFIED` 终版报告**——先根据已只读查看的项目目录结构给出建议启动命令，主动提示用户在右栏「终端」页签启动服务并等待用户确认（除非用户明确要求仅做纯静态审查）。",
-      "5. **按需加载技能**：按 `<available_skills>` 提示用 `read` 读取所需 `SKILL.md`。",
-    ].join("\n");
-  }
-
   private async buildResourceLoader(
     sessionCwd: string,
     project: ProjectProfile | null,
@@ -209,7 +172,7 @@ export class PiSessionHost {
     projectWorkspaceDir: string,
     getSessionFile: () => string,
     hasPendingSteering: () => boolean,
-    onReportWritten: (reportPath: string) => void
+    onWorkspaceDocWritten: (docPath: string, kind: WorkspaceDocKind) => void
   ): Promise<{ loader: DefaultResourceLoader; syncGuardSkillDirs: () => void }> {
     const settings = this.configStore.loadSettings();
     const skillDirs = this.getSkillDirs();
@@ -220,91 +183,18 @@ export class PiSessionHost {
       skillDirs: [...skillDirs],
     };
 
-    const guardrailExtension = (pi: ExtensionAPI) => {
-      pi.on("tool_call", async (event) => {
-        if (hasPendingSteering()) {
-          return {
-            block: true,
-            reason: "Skipped because new user input is waiting.",
-          };
-        }
-        const inputObj = (event.input ?? {}) as Record<string, unknown>;
-        rewriteWorkspaceAliasInToolArgs(inputObj, sessionCwd, projectWorkspaceDir);
-        const decision = evaluateToolCallGuard(event.toolName, inputObj, guardCtx);
-        if (!decision.allowed) {
-          return {
-            block: true,
-            reason: decision.reason ?? `安全护栏已阻止工具 "${event.toolName}"。`,
-          };
-        }
-        if (event.toolName.startsWith("mcp__playwright__")) {
-          const sFile = getSessionFile();
-          if (sFile) {
-            await this.browserHub?.beginAgentBrowserTool(effectiveProjectId, sFile);
-          }
-          const currentActivePid = this.configStore.getActiveProject()?.id ?? "_unbound";
-          if (currentActivePid === effectiveProjectId) {
-            this.callbacks.onDrawerAutoOpen({
-              tab: "browser",
-              reason: `正在执行浏览器操作 (${event.toolName})`,
-            });
-          }
-          if (
-            this.browserHub?.getVisualPacing() &&
-            INTERACTIVE_MCP_BROWSER_TOOLS.has(event.toolName)
-          ) {
-            await new Promise((r) => setTimeout(r, 90));
-          }
-        }
-        return undefined;
-      });
-
-      pi.on("tool_result", async (event) => {
-        if (event.toolName.startsWith("mcp__playwright__")) {
-          if (
-            this.browserHub?.getVisualPacing() &&
-            INTERACTIVE_MCP_BROWSER_TOOLS.has(event.toolName)
-          ) {
-            await this.browserHub.captureActiveFrame(effectiveProjectId);
-            await new Promise((r) => setTimeout(r, 420));
-            await this.browserHub.captureActiveFrame(effectiveProjectId);
-          } else {
-            void this.browserHub?.captureActiveFrame(effectiveProjectId);
-          }
-          const sFile = getSessionFile();
-          if (sFile) {
-            this.browserHub?.endAgentBrowserTool(effectiveProjectId, sFile);
-          }
-        }
-
-        if (
-          (event.toolName === "write" || event.toolName === "edit") &&
-          !event.isError &&
-          typeof event.input?.path === "string"
-        ) {
-          const resolved = path.resolve(sessionCwd, event.input.path);
-          const reportsDir = path.join(projectWorkspaceDir, "reports");
-          if (resolved.startsWith(reportsDir) && resolved.endsWith(".md")) {
-            onReportWritten(resolved);
-          }
-        }
-        if (event.toolName === "grep" || event.toolName === "find" || event.toolName === "ls") {
-          let modified = false;
-          const nextContent = event.content.map((item) => {
-            if (item.type === "text") {
-              const scrubbed = scrubSecretPathsFromToolOutput(event.toolName, item.text);
-              if (scrubbed !== item.text) {
-                modified = true;
-                return { ...item, text: scrubbed };
-              }
-            }
-            return item;
-          });
-          if (modified) return { content: nextContent };
-        }
-        return undefined;
-      });
-    };
+    const guardrailExtension = createQaGuardrailExtension({
+      sessionCwd,
+      effectiveProjectId,
+      projectWorkspaceDir,
+      guardCtx,
+      browserHub: this.browserHub,
+      getSessionFile,
+      getActiveProjectId: () => this.configStore.getActiveProject()?.id ?? "_unbound",
+      hasPendingSteering,
+      onDrawerAutoOpen: (ev) => this.callbacks.onDrawerAutoOpen(ev),
+      onWorkspaceDocWritten,
+    });
 
     const settingsMgr = SettingsManager.inMemory({
       compaction: { enabled: true },
@@ -348,7 +238,7 @@ export class PiSessionHost {
       extensionFactories: [guardrailExtension, ...mcpFactories],
       appendSystemPromptOverride: (base) => [
         ...base,
-        this.buildQaAppendPrompt(project, projectWorkspaceDir),
+        buildQaAppendPrompt(project, projectWorkspaceDir),
       ],
     });
 
@@ -562,20 +452,21 @@ export class PiSessionHost {
       ctx.projectWorkspaceDir,
       () => recordRef?.sessionFile ?? resolvedTargetFile ?? "",
       () => Boolean(recordRef && recordRef.session.getSteeringMessages().length > 0),
-      (reportPath) => {
+      (docPath, kind) => {
+        const label = kind === "cases" ? "测试用例清单" : "测试报告";
         const currentActivePid = this.configStore.getActiveProject()?.id ?? "_unbound";
         if (currentActivePid === ctx.effectiveProjectId) {
           this.callbacks.onDrawerAutoOpen({
             tab: "report",
-            reason: "测试报告已生成落盘",
-            reportFilePath: reportPath,
+            reason: `${label}已生成落盘`,
+            reportFilePath: docPath,
           });
         } else {
           const projectLabel = ctx.project?.name ?? ctx.effectiveProjectId;
           this.callbacks.onToast({
             id: crypto.randomUUID(),
             level: "info",
-            message: `后台项目「${projectLabel}」测试报告已生成落盘`,
+            message: `后台项目「${projectLabel}」${label}已生成落盘`,
           });
         }
       }
@@ -1856,8 +1747,8 @@ export class PiSessionHost {
   }
 
   readReportContent(filePath: string): { filePath: string; content: string } {
-    const resolved = path.resolve(filePath);
-    if (!resolved.startsWith(path.resolve(this.configStore.qaWorkspaceRoot))) {
+    const resolved = resolveCanonicalCandidate(filePath, this.configStore.qaWorkspaceRoot);
+    if (!isInsideDirectory(resolved, this.configStore.qaWorkspaceRoot)) {
       throw new Error("仅允许读取 qa-workspace 内的测试报告文件");
     }
     return { filePath: resolved, content: fs.readFileSync(resolved, "utf-8") };

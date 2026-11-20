@@ -1,29 +1,32 @@
 ---
 name: e2e-testing
-description: Live browser exploration via Playwright MCP (--cdp-endpoint shared browser), frontend-backend HTTP error alignment, anti-deadlock form recovery checks, and clean standard Playwright spec authoring.
+description: 通过右栏共享受控浏览器真实探路或复跑 UI 用例，验证前后端契约联动与报错防死锁恢复，沉淀带 TC-UI-xxx 编号的标准 Playwright 脚本。
 ---
 
-# Web UI End-to-End Testing
+# 前端 Web UI 端到端测试与脚本沉淀
 
-Verify real browser rendering, user interactions, frontend-to-backend HTTP contract handling, and recoverable error states using standard `@playwright/test` scripts.
+依托右栏实时同屏受控浏览器验证真实渲染、用户交互闭环与异常恢复，并维护 100% 标准可复用的 `@playwright/test` 脚本。
 
-## 1. Live Browser Exploration via Playwright MCP
-1. **Shared Right-Drawer Browser**: Navigate and inspect the live application through `mcp__playwright__*` tools (`mcp__playwright__browser_navigate`, `mcp__playwright__browser_snapshot`, `mcp__playwright__browser_click`, `mcp__playwright__browser_type`, `mcp__playwright__browser_console_messages`, `mcp__playwright__browser_take_screenshot`), which stream directly in the right-hand Browser drawer.
-2. **Target Service Not Running (`ERR_CONNECTION_REFUSED`)**:
-   - The right-hand drawer provides a human-exclusive **「`>_ 终端`」** tab rooted at the bound target project directory (physically hidden from AI tools).
-   - If `mcp__playwright__browser_navigate` fails with `net::ERR_CONNECTION_REFUSED` or an unreachable local port, **STOP immediately**—do NOT spam speculative test suites or write an all-`NOT_VERIFIED` final report. Instead, inspect the read-only repository structure to suggest the exact start command, ask the user to start the target service in the right-drawer **「`>_ 终端`」** tab, and wait for their confirmation before resuming live probing.
-3. **Evidence & Manual Auth (`storageState.json`)**:
-   - When taking evidence screenshots via `mcp__playwright__browser_take_screenshot`, omit `filename` so the host automatically archives tamper-proof artifacts under `evidence/mcp-artifacts/` (or save report-embedded copies inside `reports/`).
-   - If a page requires manual login, SSO, QR scan, or CAPTCHA, ask the user to complete it directly on the right-drawer browser canvas and click **「保存登录态」** (`evidence/auth/storageState.json`), then resume testing without hardcoding credentials.
-4. **Resilient Selectors**: Prefer `getByTestId`, `getByRole`, `getByLabel`, or semantic IDs confirmed via live accessibility snapshots and read-only frontend source inspection.
-5. **Frontend–Backend Contract Alignment**:
-   - Correlate visible DOM updates with actual HTTP status codes and console/network errors.
-   - Flag cases where frontend code mishandles `4xx`/`5xx` JSON errors as successes (e.g., rendering `"undefined"` or false success banners) or throws uncaught exceptions.
+## 1. 存量脚本复用 vs 首次真实探路（严禁盲写脚本）
+1. **先核对 `cases/` 与 `suites/*.spec.ts`**：
+   - 若对应 `TC-UI-xxx` 在 `suites/` 下**已有匹配 `.spec.ts` 脚本**，且当前会话工具列表已启用 `run_tests`，优先调用 `run_tests`（可传入 `caseIds` 精准挑跑目标编号，画面同样在右栏受控浏览器实时展示）；
+   - 若**尚无对应脚本**（或用户要求重探新流程），**严禁凭空猜测 DOM 选择器直接盲写 `.spec.ts` 充数**——必须先使用 `mcp__playwright__*` 工具在右栏共享浏览器中真实走通流程、核实无障碍快照（`browser_snapshot`）与控制台/网络表现后，再将验证过的交互同步固化为 `.spec.ts`。
+2. **环境阻塞与人工接力规则**：
+   - **服务未启动（`ERR_CONNECTION_REFUSED`）**：立即停止继续尝试或编写空泛脚本！先只读查看项目启动配置给出准确启动命令，引导用户在右栏**「`>_ 终端`」**页签启动前后端服务，待用户确认后再继续；
+   - **人工登录与验证码**：遇到扫码、SSO、MFA 或图形验证码时，提示用户直接在右栏浏览器画面人工完成登录并点击顶栏**「保存登录态」**（宿主自动存为只读 `storageState.json` 供后续复用），严禁尝试破解验证码或硬编码真实密码；
+   - **取证截图**：调用 `mcp__playwright__browser_take_screenshot` 时默认省略 `filename`，由宿主自动归档至防篡改的 `evidence/mcp-artifacts/`。
 
-## 2. Happy-Path & Anti-Deadlock Assertions
-- **Valid Flow**: Assert visible confirmation UI, hidden error banners (`toBeHidden()`), and refreshed DOM data.
-- **Error Flow (`4xx`/`5xx`)**: Assert visible error feedback (`toBeVisible()`), hidden false-confirmation UI, and **re-enabled submit buttons (`toBeEnabled()`)** so users are never trapped in a disabled-button deadlock.
+## 2. 定位器与必查交互断言准则
+1. **稳健语义定位与自动等待**：优先采用经实时快照与前端源码核实的 `getByTestId`、`getByRole`、`getByLabel` 或明确语义属性；统一使用 Playwright Web-First 自动重试断言（如 `await expect(locator).toBeVisible()`），禁止硬写脆弱的 `page.waitForTimeout()`。
+2. **正常流与异常防死锁双断言**：
+   - **正向成功流**：断言成功反馈可见、错误横幅隐藏（`toBeHidden()`），且列表/库存/状态等页面数据真实刷新（绝不能仅凭页面打开不白屏就判 `PASS`）；
+   - **异常拦截流（`4xx/5xx`）**：对照控制台与网络响应，断言前端未将 `4xx/5xx` 错误体误渲染为成功或 `"undefined"`，明确展示可读错误提示（`toBeVisible()`）、隐藏假成功横幅，并**断言提交按钮恢复可点击（`await expect(submitBtn).toBeEnabled()`）防止表单死锁**。
 
-## 3. Clean, Standard `@playwright/test` Solidification
-- Save or update `.spec.ts` files under `qa-workspace/<project>/suites/` via `write` / `edit` (Page Object classes and helper modules are allowed).
-- **100% Standard Playwright Code**: Never inject private CDP connection boilerplate or hardcoded `127.0.0.1:<port>` URLs into `.spec.ts` files—always use relative `page.goto("/")` (relying on `use.baseURL` injected by the harness runner).
+## 3. 标准 `@playwright/test` 固化与失败三方比对更新
+1. **100% 零私有胶水 + 编号强绑定**：
+   - 脚本统一写入 `qa-workspace/suites/*.spec.ts`（允许提取干净的 Page Object 或辅助函数）；
+   - **标题必须保留对应 `TC-UI-xxx` 编号**（例如：`test("TC-UI-001: 正常多件商品结算并刷新库存", async ({ page }) => { ... })`），以便后续按 `caseIds` 精准挑跑；
+   - 严禁在 `.spec.ts` 中写死 `localhost:<port>` 或私有 CDP 连接代码，统一使用相对路径 `await page.goto("/")`（由宿主运行器外部注入 `baseURL`、`storageState` 与右栏同屏连接）。
+2. **共因排查与三方比对分流**：
+   - 多条用例挂红时先查共因（服务掉线、登录态失效、公共导航组件改版）；
+   - 对失败项做 **`测试断言 <-> 需求文档 <-> 前端源码（只读）`** 比对：若业务功能正常、仅因前端合法改版导致旧定位器过期（`FAIL_AUTOMATION`），使用 `edit` 局部更新 `.spec.ts`；若页面本身违背需求契约（`FAIL_PRODUCT`），**严禁改松断言抹绿，也严禁修改被测项目代码**，保留红灯证据交由报告归因。

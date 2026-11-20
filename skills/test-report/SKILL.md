@@ -1,22 +1,47 @@
 ---
 name: test-report
-description: Synthesize verified read-only evidence artifacts, suite execution results, and source-code line-number root-cause attribution into a structured Markdown QA report under qa-workspace/<project>/reports/.
+description: 汇总只读 evidence/ 真实截图与报文收据，按三方比对执行四类失败归因与只读源码行号定位，输出图文并茂的中文《测试报告》至 reports/。
 ---
 
-# Evidence-Backed QA Report & Root-Cause Attribution
+# 证据驱动的中文《测试报告》与源码根因归因
 
-Produce trustworthy, developer-ready QA verification reports grounded strictly in captured runtime evidence and read-only source inspection.
+严格依据宿主采集的真实运行证据与只读源码审查，在 `qa-workspace/reports/` 下生成开发者可直接据以排障的中文 Markdown《测试报告》。
 
-## 1. Anti-Forgery Evidence Rules
-1. **Read-Only Evidence Source**: Inspect real execution receipts, screenshots, console/network logs, and runner summaries inside `qa-workspace/<project>/evidence/` using `ls` and `read`.
-2. **Zero Fabricated Outputs**: Never invent HTTP payloads, screenshot paths, or pass counts that do not exist in `evidence/`. If a scenario could not be executed due to missing prerequisites, mark it `NOT_VERIFIED` rather than `PASS`.
-3. **Never Mask Failures**: Never edit a failing test in `suites/` to weaken an assertion just to turn a report green.
+## 1. 证据防伪与五态归因标准（严禁捏造或抹绿）
+1. **只读核验真实证据**：动笔前使用 `ls` 与 `read` 核查 `qa-workspace/evidence/` 下的真实产物（`mcp-artifacts/` 截图、`browser/` 控制台与网络异常、`http/` 脱敏报文收据、`runs/` 脚本运行回执），严禁编造不存在的请求响应、截图文件名或通过率。
+2. **五态结论与四类失败归因严格区分**（先做 `测试断言 <-> 文档契约 <-> 源码实现` 三方比对）：
+   - `PASS`：服务可达、步骤完整跑通，且真实运行证据满足预期断言；
+   - `FAIL_PRODUCT`（产品真缺陷）：服务与自动化均正常执行，证据证实被测系统行为违背文档契约或触发 `500`/前端死锁（**严禁把环境报错误判为产品缺陷，也严禁去 `suites/` 改松断言抹绿**）；
+   - `FAIL_AUTOMATION`（测试脚本/定位器问题）：被测功能实际正常，因页面合法改版或脚本定位器/时序不当导致失败（若已在当轮用 `edit` 修复复跑通过，可在备注中如实说明）；
+   - `ENV_BLOCKED`（环境或前置阻塞）：前后端服务未启动、缺测试账号/登录态、缺测试样本文件或权限受限未能执行（严禁混入 `PASS`）；
+   - `REQUIREMENT_GAP`（需求契约空白）：文档未明确预期行为或前后矛盾，需产品/研发确认。
 
-## 2. Required Report Structure (`qa-workspace/<project>/reports/latest-report.md`)
-Write the report to `qa-workspace/<project>/reports/` (e.g., `latest-report.md` or timestamped `<topic>-report.md`) containing:
-1. **Executive Summary**: Target project, tested URLs, total scenarios (`PASS` / `FAIL` / `NOT_VERIFIED`), and overall release readiness.
-2. **Scenario Matrix**: Table mapping each confirmed scenario ID, layer (`UI E2E` / `API`), expected specification behavior, observed result, and linked evidence file/suite path.
-3. **Defect Details & Source Line-Number Attribution** (for every `FAIL`):
-   - **Reproduction Steps & Evidence**: Exact HTTP request/response receipt or UI step + screenshot/console error from `evidence/`;
-   - **Expected vs. Observed**: Specification rule vs. actual behavior;
-   - **Source Root-Cause Hypothesis (File + Line Range)**: Use read-only `grep` and `read` on the target project source code to pinpoint the exact file path, function, and line numbers responsible for the defect, plus a concrete fix recommendation.
+## 2. 本地证据截图内嵌规范（对接右栏预览与单文件 HTML 导出）
+- 当报告位于 `qa-workspace/reports/<报告名>.md` 且引用 `evidence/` 下的真实截图时，**必须使用标准 Markdown 图片语法（相对路径 `../evidence/...`）内嵌关键截图**，例如：
+  `![超库存提交后错误横幅缺失现场](../evidence/mcp-artifacts/shot-xxx.png)`
+- 这样右栏「`📄 报告与用例`」面板可直接高清渲染并点击放大截图，导出 `.html` 时也会自动将截图转为 Base64 内嵌为离线单文件网页。
+
+## 3. 中文《测试报告》标准结构（写入 `qa-workspace/reports/latest-report.md` 或专题报告）
+```markdown
+# <项目名称> 测试报告
+
+## 一、 测试结论与执行汇总
+- **被测项目与地址**：前端 `<URL>` / 后端 `<URL>`
+- **整体结论**：通过 / 存在产品缺陷不建议直接上线 / 环境阻塞待复测
+- **统计汇总**：总用例 `N` 条（`PASS`: X | `FAIL_PRODUCT`: Y | `FAIL_AUTOMATION`: Z | `ENV_BLOCKED`: W | `REQUIREMENT_GAP`: K）
+
+## 二、 用例执行结果矩阵
+| 用例编号 | 测试场景 | 层级 | 状态与归因 | 实际观测结果 | 关联脚本 / 证据路径 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `TC-UI-001` | ... | UI E2E | `PASS` / `FAIL_PRODUCT` | ... | `suites/...` / `../evidence/...` |
+
+## 三、 产品缺陷详情与源码行号归因（针对每一项 `FAIL_PRODUCT`）
+### 缺陷 1：`<关联 TC-xxx>` <简明缺陷标题>
+- **复现步骤与真实证据**：精确请求报文收据路径（`evidence/http/...`）或 UI 操作步骤 + 内嵌现场截图 `![说明](../evidence/...)`
+- **预期结果 vs 实际表现**：文档契约规定 vs 实际返回状态/页面表现
+- **源码根因定位（文件路径 + 行号区间）**：通过只读 `grep` / `read` 定位的具体业务源码文件路径、函数名与精确行号范围（如 `src/server.ts:L138-L145`），解释缺陷成因
+- **修复建议**：给出清晰的修复思路（注：测试 Agent 严禁直接修改业务源码）
+
+## 四、 环境阻塞、脚本维护记录与待确认项（若有）
+- 列出 `ENV_BLOCKED` 所需启动命令/账号补充项、`FAIL_AUTOMATION` 已更新脚本说明，或 `REQUIREMENT_GAP` 待裁决问题。
+```

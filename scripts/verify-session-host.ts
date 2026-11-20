@@ -5,6 +5,7 @@ import path from "node:path";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { ConfigStore } from "../src/main/config-store.js";
 import { PiSessionHost } from "../src/main/pi-session-host.js";
+import { buildQaAppendPrompt } from "../src/main/qa-agent-extension.js";
 import { SessionMetaCache } from "../src/main/session-meta-cache.js";
 import {
   computeUserRevisionMap,
@@ -84,6 +85,12 @@ try {
     "e2e-testing",
     "test-report",
   ]);
+  const skillByName = new Map(skills.map((s) => [s.name, s]));
+  assert.ok(skillByName.get("contract-review")?.description.includes("中文《测试用例清单》"));
+  assert.ok(skillByName.get("contract-review")?.description.includes("cases/"));
+  assert.ok(skillByName.get("e2e-testing")?.description.includes("TC-UI-xxx"));
+  assert.ok(skillByName.get("api-testing")?.description.includes("TC-API-xxx"));
+  assert.ok(skillByName.get("test-report")?.description.includes("中文《测试报告》"));
 
   // Delete session & verify fallback active session remains valid
   const afterDel = await host.deleteSession("_unbound", view2.sessionFile);
@@ -512,12 +519,119 @@ try {
     );
     await host.removeQueuedPrompt(qPromoted.id);
     await host.removeQueuedPrompt(q3.id);
+
+    // 8. Extracted `buildQaAppendPrompt` + `projectSessionTranscript` cases/ & reports/ alias projection
+    const unboundPrompt = buildQaAppendPrompt(null, unboundWsDir);
+    assert.ok(unboundPrompt.includes("尚未绑定被测项目目录"));
+
+    const extSutDir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-qa-ext-sut-"));
+    try {
+      // Create a stale `qa-workspace` folder inside the external SUT to ensure alias projection never hits it
+      fs.mkdirSync(path.join(extSutDir, "qa-workspace", "cases"), { recursive: true });
+      fs.mkdirSync(path.join(extSutDir, "qa-workspace", "demo-shop", "reports"), { recursive: true });
+
+      const demoDirs = store.ensureProjectWorkspaceDirs("demo-shop");
+      const boundPrompt = buildQaAppendPrompt(
+        {
+          id: "proj-demo",
+          name: "Demo Shop",
+          slug: "demo-shop",
+          rootDir: extSutDir,
+          frontendUrl: "http://127.0.0.1:5173",
+          apiBaseUrl: "http://127.0.0.1:3000",
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        },
+        demoDirs.projectWorkspaceDir
+      );
+      assert.ok(boundPrompt.includes(demoDirs.casesDir), "Prompt must expose writable casesDir");
+      assert.ok(boundPrompt.includes("TC-UI-xxx"));
+      assert.ok(boundPrompt.includes("FAIL_PRODUCT"));
+      assert.ok(boundPrompt.includes("ERR_CONNECTION_REFUSED"));
+
+      const docSm = SessionManager.inMemory(extSutDir);
+      docSm.appendMessage({
+        role: "user",
+        content: "请落盘测试用例清单与测试报告",
+        timestamp: Date.now(),
+      } as never);
+      docSm.appendMessage({
+        role: "assistant",
+        content: [
+          {
+            type: "toolCall",
+            id: "tc-doc-cases",
+            name: "write",
+            arguments: { path: "qa-workspace/cases/test-cases.md", content: "# Cases" },
+          },
+          {
+            type: "toolCall",
+            id: "tc-doc-report",
+            name: "edit",
+            arguments: {
+              path: "qa-workspace/demo-shop/reports/latest-report.md",
+              edits: [],
+            },
+          },
+        ],
+        api: "openai-completions",
+        provider: "openai",
+        model: "gpt-4o",
+        usage: zeroUsage,
+        stopReason: "toolUse",
+        timestamp: Date.now() + 5,
+      } as never);
+      docSm.appendMessage({
+        role: "toolResult",
+        toolCallId: "tc-doc-cases",
+        toolName: "write",
+        content: [{ type: "text", text: "Wrote test-cases.md" }],
+        isError: false,
+        durationMs: 8,
+        timestamp: Date.now() + 10,
+      } as never);
+      docSm.appendMessage({
+        role: "toolResult",
+        toolCallId: "tc-doc-report",
+        toolName: "edit",
+        content: [{ type: "text", text: "Edited latest-report.md" }],
+        isError: false,
+        durationMs: 9,
+        timestamp: Date.now() + 15,
+      } as never);
+
+      const projectedDocMsgs = projectSessionTranscript(
+        docSm,
+        [],
+        extSutDir,
+        demoDirs.reportsDir,
+        false,
+        demoDirs.projectWorkspaceDir
+      );
+      assert.equal(projectedDocMsgs.length, 2);
+      const docToolCards = projectedDocMsgs[1].toolCards ?? [];
+      assert.equal(docToolCards.length, 2);
+      assert.equal(
+        docToolCards[0].reportFilePath,
+        path.join(demoDirs.casesDir, "test-cases.md"),
+        "qa-workspace/cases/test-cases.md must project canonical casesDir reportFilePath"
+      );
+      assert.equal(docToolCards[0].summary, "qa-workspace/cases/test-cases.md");
+      assert.equal(
+        docToolCards[1].reportFilePath,
+        path.join(demoDirs.reportsDir, "latest-report.md"),
+        "qa-workspace/<slug>/reports/latest-report.md must project canonical reportsDir reportFilePath"
+      );
+      assert.equal(docToolCards[1].summary, "qa-workspace/reports/latest-report.md");
+    } finally {
+      fs.rmSync(extSutDir, { recursive: true, force: true });
+    }
   } finally {
     fs.rmSync(tmpAttachSrc, { recursive: true, force: true });
   }
 
   console.log(
-    `✅ verify-session-host: MetaCache + Delete + TreeRevisions(<1/2>) + ToolAbortRecovery + CrossStepMerge + AttachmentsIsolation + QueuedPromptsOps + Skills=[${skillNames.join(", ")}] + Models=${catalog.models.length} PASSED.`
+    `✅ verify-session-host: MetaCache + Delete + TreeRevisions(<1/2>) + ToolAbortRecovery + CrossStepMerge + AttachmentsIsolation + QueuedPromptsOps + QaExtension&DocProjection + Skills=[${skillNames.join(", ")}] + Models=${catalog.models.length} PASSED.`
   );
 
   await host.disposeAll();

@@ -1,32 +1,53 @@
 ---
 name: contract-review
-description: Read target project specifications and inspect source structure (read-only) to identify contract gaps, REST/UI invariants, concurrency & auth risks, and produce a confirmable test scenario checklist before execution.
+description: 审查需求/接口文档与源码结构，盘点存量资产、追问缺失前置条件，按业务闭环生成带 TC-xxx 编号的中文《测试用例清单》并确认落盘 cases/。
 ---
 
-# Contract Review & Test Scenario Planning
+# 契约审查与中文《测试用例清单》设计
 
-Design high-signal integration and end-to-end verification plans from project documentation without letting implementation bugs dictate expected outcomes.
+基于被测项目文档与只读源码结构，输出高信噪比、可跨会话复用的中文业务《测试用例清单》。
 
-## 1. Test Oracle Discipline (Documentation = Truth, Source = Structure)
-1. **Specifications First**: Locate and read requirement docs, OpenAPI/Swagger schemas, READMEs, and acceptance criteria in the bound target project using `find`, `ls`, and `read`.
-2. **Read-Only Source Inspection for Structure Only**:
-   - You MAY use `find`, `grep`, and `read` on the target project's source code to map exact HTTP routes, request/response field names, database schemas, and frontend DOM selectors/routes.
-   - **Never Bless Implementation Bugs**: If source code contradicts a requirement document (or omits required validation/error handling), treat the specification as the expected truth and flag the discrepancy—never copy buggy code into expected outcomes.
-3. **Clarify Ambiguities Early**: When specifications are missing or silent on critical business rules (e.g., auth headers, stock/balance boundaries, error recovery), surface concise questions to the user before locking assertions.
+## 1. 盘点存量与前置三要素核查（先弄清楚，严禁瞎编）
+1. **先查既有测试资产**：使用 `ls` / `read` 检查 `qa-workspace/cases/` 与 `qa-workspace/suites/`：
+   - 若已有存量用例文档与脚本，按「模块 + 业务角色 + 操作路径」匹配复用：**已匹配的存量用例保留原 `TC-xxx` 编号与稳定定义**，仅针对新增功能或未覆盖风险追加新编号，或对需求已变更的旧条目做局部修订，严禁每次推倒重编。
+2. **文档定对错，源码查结构（Oracle 铁律）**：
+   - 优先读取需求说明、用户手册、OpenAPI/Swagger、README 定业务预期；
+   - 允许只读使用 `find` / `grep` / `read` 查看业务源码以核实准确路由、请求/响应字段与前端页面选择器；若源码实现与文档冲突或漏写校验，一律以文档为准并标记风险，严禁把源码 Bug 当成正确预期。
+3. **一次性追问缺失前提**：若缺少①目标访问 URL、②所需登录账号/权限角色、③文件上传等测试样本（仅使用被测仓既有样本或用户导入的 `qa-workspace/attachments/`）、或④文档未定义的核心业务判定标准，**必须在生成最终用例前一次性列出简明问题请用户补充**，严禁编造假账号或臆测规则。
 
-## 2. Mandatory Scenario Coverage Checklist
-Keep scenario checklists concise, structured, and high-signal across applicable layers:
-1. **Baseline & Multi-Unit State Invariants**:
-   - Single-item happy path AND multi-unit (`quantity > 1`) or multi-step workflows where off-by-one or hardcoded `- 1` bugs hide behind `200`/`201` responses.
-2. **Idempotency & Lightweight Concurrency Race Conditions**:
-   - For finite-resource or uniqueness-sensitive endpoints (inventory, balance, coupon, booking), plan lightweight `Promise.all` burst checks (2–5 simultaneous requests) verifying zero `500` errors and zero negative stock/double deductions.
-3. **Malformed Input & Boundary Checks (Zero-`500` Tolerance)**:
-   - Missing required fields, wrong primitive types, zero/negative values, exact threshold boundaries, and unknown IDs must return clean `400`/`404`/`409`/`422` errors with untouched persisted state—never `500`.
-4. **Authentication (`401`/`403`) & Horizontal Privilege Escalation (IDOR)**:
-   - When auth applies, verify `401` on missing/invalid credentials and `403`/`404` on cross-user resource access without data leakage.
-5. **Frontend Web UI Happy Path & Error Recovery** (when a frontend URL is configured):
-   - Verify DOM confirmation + refreshed data on success, AND visible error feedback + hidden false-success banners + **re-enabled submit controls (anti-deadlock)** on `4xx`/`5xx` responses.
+## 2. 用例组织颗粒度与禁令（高信噪比原则）
+1. **按完整业务闭环串主线，拒拆点击级碎片**：
+   - 将强依赖步骤合并为一条端到端验收流（例如：`选择附件 -> 提交保存 -> 校验成功提示 -> 校验列表刷新与详情一致`），禁止把“打开页面”“点击输入框”“点击保存”拆成多条琐碎用例。
+2. **同动作多组输入合并为「数据样本表」**：
+   - 同一表单或同一接口的正常值、边界值、畸形输入（缺必填、类型错误、`0`/负数、超上限），合并在同一条 `TC-xxx` 用例下的 Markdown **数据样本表**中，避免重复堆砌同结构水词用例。
+3. **严禁混入技术伪用例**：禁止将 `npm install`、代码编译、服务启动、数据库连接或浏览器可用性检查列为业务测试用例（此类属前置环境就绪项）。
 
-## 3. Confirmation Gate Before Execution
-- Present the proposed **《待测用例清单》** grouped clearly by track (`UI E2E` / `API Integration`), stating each scenario's input, expected specification outcome, and target route/page.
-- Wait for user confirmation or adjustments in the chat before executing destructive/mutating probes or writing test suites.
+## 3. 五类高风险必查维度
+按项目实际涉及范围覆盖：
+1. **主链路与多件算术状态不变量**：覆盖单件正常流及 `quantity > 1` / 多步状态流转（防范硬编码 `- 1` 或计算偏差躲在 `200` 响应后）。
+2. **幂等性与轻量并发竞态**：对扣库存、扣余额、领券、唯一创建等敏感入口，规划 `2~5` 并发请求场景（验证零 `500`、零负库存、零重复扣款/创建）。
+3. **畸形输入与边界零 `500` 容忍**：非法 JSON、缺字段、错类型、负数、越界阈值及不存在 ID 必须返回明确的 `400/404/409/422` 且持久化状态零污染，严禁触发未捕获 `500`。
+4. **鉴权（`401/403`）与水平越权（IDOR）**：涉及登录或多用户资源时，验证未登录 `401`、低权限 `403` 及账号 A 读写删账号 B 资源时的越权拦截。
+5. **前端 UI 交互与错误恢复防死锁**（配置前端 URL 时）：同时覆盖成功态数据刷新，以及后端返回 `4xx/5xx` 时错误提示可见、无假成功提示且**提交按钮恢复可点击（防死锁）**。
+
+## 4. 确认门禁与中文 Markdown 落盘规范（`qa-workspace/cases/`）
+1. 先在对话中展示拟定的《测试用例清单》（及待确认问题），**必须等待用户明确确认或调整后**，再使用 `write` / `edit` 保存至 `qa-workspace/cases/`（如 `qa-workspace/cases/test-cases.md` 或按模块命名），确认前禁止提前编写 `suites/` 测试代码。
+2. 落盘 Markdown 推荐结构（保持清爽可读，不建复杂 JSON/YAML）：
+   ```markdown
+   # <项目名称> 测试用例清单
+
+   ## 模块覆盖概览
+   | 模块 | 核心业务闭环 | 主要风险点 | 关联用例编号 |
+   | :--- | :--- | :--- | :--- |
+
+   ## <业务模块名>
+   ### TC-UI-001：<中文一句话说明什么前提下、做什么操作、期望什么结果>
+   - **测试层级**：`UI E2E`（或 `API Integration`，API 用例编号用 `TC-API-001`）
+   - **来源依据**：`<需求文档章节 / 接口路径 / 页面路由>`
+   - **前置条件**：所需服务状态、登录角色、初始数据或附件路径
+   - **操作步骤**：1. ... 2. ... 3. ...
+   - **预期结果（Oracle）**：可观测的 DOM 变化 / HTTP 状态码 / 写后回查数据状态
+   - **数据样本**（同动作含多组正常/边界/异常输入时附表）：
+     | 样本名 | 输入参数 / 操作数据 | 预期状态与系统表现 |
+     | :--- | :--- | :--- |
+   ```

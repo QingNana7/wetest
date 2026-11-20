@@ -1,25 +1,28 @@
 ---
 name: api-testing
-description: Pure-local HTTP and persistence invariant verification, lightweight Promise.all concurrency & idempotency checks, anti-500 malformed input testing, 401/403/IDOR auth checks, and portable Vitest suite authoring.
+description: 验证后端接口写后读一致性、多件算术不变量、并发防超卖、畸形输入零 500 与 401/403/IDOR 鉴权，沉淀带 TC-API-xxx 编号的标准 Vitest 脚本。
 ---
 
-# API & Data-Flow Integration Testing
+# 后端接口契约与数据流集成测试
 
-A `200` or `201` HTTP status code alone never proves correctness. Every integration test must establish that response payloads, subsequent API reads, and persisted state honor the project specification.
+单凭 HTTP 返回 `200` / `201` 绝不代表业务正确。每一项接口验证都必须通过响应体字段与后续接口回查，证实服务端持久化状态严格符合项目契约。
 
-## 1. Cross-Layer State & Oracle Discipline
-1. **Deterministic Baseline**: Reset or seed state before probing and inside `beforeEach` in Vitest whenever a reset endpoint or setup hook is available.
-2. **Read-After-Write Verification**:
-   - After any mutating `POST` / `PUT` / `PATCH` / `DELETE` request, verify state transitions via follow-up `GET` reads (and read-only database inspection when available).
-   - Exercise `quantity > 1` or multi-step updates to verify exact arithmetic (`initial - quantity`, exact totals/discounts).
-3. **Never Weaken Assertions on Red**:
-   - Derive every `expect(...)` from the specification. When the live service violates a rule, keep the test asserting the true specification expectation so it fails cleanly (Red) until the application bug is fixed.
+## 1. 受控接口探路与存量脚本复用
+1. **工具选择与免跨域探测**：
+   - 若 `qa-workspace/suites/*.test.ts` 中已有匹配 `TC-API-xxx` 的脚本且当前会话已启用 `run_tests`，优先通过 `run_tests`（支持传入 `caseIds`）运行验证；
+   - 进行新接口探路、写后读回查或轻量并发验证时，若当前会话已启用 `http_probe`，**优先直接调用主进程 `http_probe` 工具**（无浏览器 CORS 限制、同源自动携带已保存的 `storageState.json` Cookie、自动脱敏归档真实报文收据至 `evidence/http/`），避免借用浏览器控制台手写 `fetch` 撞跨域限制；
+   - 遇到连接拒绝（服务未启动）立即暂停，结合只读源码提示启动命令并引导用户在右栏**「`>_ 终端`」**启动后端服务。
+2. **写后读回查（Read-After-Write）与算术不变量**：
+   - 任何 `POST` / `PUT` / `PATCH` / `DELETE` 变更请求后，必须紧跟 `GET` 详情或列表查询，核实状态真实落盘且未破坏相邻字段（不依赖本地直接查库工具）；
+   - 针对数量、金额、配额扣减类接口，必须覆盖 `quantity > 1` 或多步累计变更，断言精确算术差值（`initial - quantity`）。
 
-## 2. Concurrency, Idempotency & Anti-`500` Resilience
-- **Lightweight Race Check (`Promise.all`)**: Fire 2–5 simultaneous `fetch` requests competing for finite supply; assert zero `500` responses, clean `409` conflict rejection on excess demand, and non-negative final state.
-- **Malformed Inputs**: Missing fields, wrong types, negative numbers, and invalid IDs must return `400`/`404`/`409`/`422` and leave persisted data unchanged.
-- **Auth & IDOR**: Verify `401` on unauthenticated calls and `403`/`404` on cross-account access; read credentials only from runtime `process.env.*` variables (never hardcode secrets).
+## 2. 并发竞态、反 `500` 原子性与鉴权边界
+1. **轻量并发与幂等性（`2~5` 并发）**：对有限库存、余额扣减、优惠券核销或唯一单据创建接口，发起 `2~5` 路并发请求（`http_probe` `concurrency` 或脚本内 `Promise.all`），断言零 `500` 崩溃、超额请求干净返回 `409` 等业务冲突码、且回查终态绝不出现负数或重复扣减；验证 `PUT`/`DELETE` 或带幂等键请求重复调用结果一致。
+2. **畸形输入零 `500` 与失败原子性**：缺必填项、错误数据类型（如整数传 `"abc"` 或小数）、`0`/负数、空对象 `{}` 及不存在资源 ID，必须返回明确的 `400/404/409/422` 错误结构——**零容忍任何未处理的 `500`**，且被拒绝后 `GET` 回查确认原数据 100% 未被污染。
+3. **鉴权（`401/403`）与水平越权（IDOR/BOLA）**：涉及鉴权的接口必须验证缺省/无效凭证返回 `401`、越权角色返回 `403`；多用户场景下验证账号 A 操作账号 B 的资源 ID 被拦截且不泄露/不篡改 B 的数据。脚本中严禁硬编码真实密钥，统一从运行时环境变量读取。
 
-## 3. Portable Suite Storage Rules
-- Save reusable Vitest files exclusively under `qa-workspace/<project>/suites/` using `write` or update existing suites surgically with `edit`.
-- Read `process.env.SUT_API_BASE_URL` / `process.env.SUT_BASE_URL` dynamically rather than hardcoding ephemeral ports; Page Object or helper functions are welcome as long as tests assert real outcomes.
+## 3. 标准 `Vitest` 脚本固化与失败分流
+1. **零硬编码端口 + 编号强绑定**：
+   - 脚本统一保存至 `qa-workspace/suites/*.test.ts`，通过 `process.env.SUT_API_BASE_URL || process.env.SUT_BASE_URL` 动态读取后端地址，串联创建接口返回的动态 ID 而不假设固定自增主键；
+   - **标题必须保留对应 `TC-API-xxx` 编号**（例如：`test("TC-API-001: 多件商品下单扣减准确库存且回查一致", async () => { ... })`），支撑按 `caseIds` 精准复跑。
+2. **三方比对维护纪律**：当接口因需求正式变更调整字段/状态码时（`FAIL_AUTOMATION`），用 `edit` 同步更新用例与 `.test.ts`；当服务端实现违背文档契约时（`FAIL_PRODUCT`），**严禁改松 `expect(...)` 把红灯抹绿**，保留真实失败断言与 `evidence/` 收据移交报告归因。

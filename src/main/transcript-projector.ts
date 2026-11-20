@@ -7,7 +7,12 @@ import type {
   UiToolCard,
   UiWorkStep,
 } from "../shared/ipc-types.js";
-import { extractAttachmentsAndCleanText } from "./services/composer-attachments.js";
+import { resolveCanonicalCandidate } from "./guards/path-secret-guard.js";
+import { anchorCanonicalFileInDir } from "./qa-agent-extension.js";
+import {
+  extractAttachmentsAndCleanText,
+  rewriteWorkspaceAliasInToolArgs,
+} from "./services/composer-attachments.js";
 import { computeUserRevisionMap, type UserRevisionInfo } from "./session-tree-ops.js";
 
 export function compactDisplayPath(
@@ -58,19 +63,47 @@ export function formatToolArgsSummary(
   projectWorkspaceDir?: string
 ): string {
   if (typeof args.path === "string") {
-    const shownPath = compactDisplayPath(args.path, sessionCwd, projectWorkspaceDir);
+    let normalizedPath = args.path;
+    if (sessionCwd && projectWorkspaceDir) {
+      const tempObj: Record<string, unknown> = { path: args.path };
+      rewriteWorkspaceAliasInToolArgs(tempObj, sessionCwd, projectWorkspaceDir);
+      normalizedPath = String(tempObj.path);
+    }
+    const shownPath = compactDisplayPath(normalizedPath, sessionCwd, projectWorkspaceDir);
     if (toolName === "grep" && typeof args.pattern === "string") {
       return `${args.pattern} · ${shownPath}`;
     }
     return shownPath;
   }
   if (typeof args.filename === "string" && args.filename.trim()) {
-    return compactDisplayPath(args.filename, projectWorkspaceDir ?? sessionCwd, projectWorkspaceDir);
+    let normalizedFilename = args.filename;
+    if (projectWorkspaceDir) {
+      const tempObj: Record<string, unknown> = { filename: args.filename };
+      rewriteWorkspaceAliasInToolArgs(
+        tempObj,
+        projectWorkspaceDir ?? sessionCwd,
+        projectWorkspaceDir
+      );
+      normalizedFilename = String(tempObj.filename);
+    }
+    return compactDisplayPath(
+      normalizedFilename,
+      projectWorkspaceDir ?? sessionCwd,
+      projectWorkspaceDir
+    );
   }
   if (Array.isArray(args.paths) && args.paths.length > 0) {
     const shown = args.paths
       .filter((p): p is string => typeof p === "string")
-      .map((p) => compactDisplayPath(p, sessionCwd, projectWorkspaceDir));
+      .map((p) => {
+        let normalizedItem = p;
+        if (sessionCwd && projectWorkspaceDir) {
+          const tempObj: Record<string, unknown> = { path: p };
+          rewriteWorkspaceAliasInToolArgs(tempObj, sessionCwd, projectWorkspaceDir);
+          normalizedItem = String(tempObj.path);
+        }
+        return compactDisplayPath(normalizedItem, sessionCwd, projectWorkspaceDir);
+      });
     if (shown.length > 0) return shown.join(", ");
   }
   if (typeof args.pattern === "string") {
@@ -209,6 +242,10 @@ export function projectSessionTranscript(
   isSessionStreaming = false,
   projectWorkspaceDir?: string
 ): UiChatMessage[] {
+  const effectiveWorkspaceDir = projectWorkspaceDir
+    ? path.resolve(projectWorkspaceDir)
+    : path.dirname(path.resolve(reportsDir));
+  const casesDir = path.join(effectiveWorkspaceDir, "cases");
   const projection = sessionManager.buildSessionProjection();
   const revisionMap: Map<string, UserRevisionInfo> = computeUserRevisionMap(sessionManager);
 
@@ -399,9 +436,13 @@ export function projectSessionTranscript(
             !tr?.isError &&
             typeof argsObj.path === "string"
           ) {
-            const resolved = path.resolve(sessionCwd, argsObj.path);
-            if (resolved.startsWith(reportsDir) && resolved.endsWith(".md")) {
-              reportFilePath = resolved;
+            const tempObj: Record<string, unknown> = { path: argsObj.path };
+            rewriteWorkspaceAliasInToolArgs(tempObj, sessionCwd, effectiveWorkspaceDir);
+            const resolved = resolveCanonicalCandidate(String(tempObj.path), sessionCwd);
+            if (resolved.toLowerCase().endsWith(".md")) {
+              reportFilePath =
+                anchorCanonicalFileInDir(resolved, reportsDir) ??
+                anchorCanonicalFileInDir(resolved, casesDir);
             }
           }
 
