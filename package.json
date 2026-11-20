@@ -11,12 +11,14 @@
     "preview": "electron-vite preview",
     "typecheck": "tsc --noEmit",
     "lint:tokens": "node scripts/check-style-tokens.mjs",
-    "test:unit": "npm run verify:guards && npm run verify:host && npm run verify:http-probe",
+    "test:unit": "npm run verify:guards && npm run verify:host && npm run verify:http-probe && npm run verify:ast-gate",
     "verify:guards": "tsx scripts/verify-guards.ts",
     "verify:host": "tsx scripts/verify-session-host.ts",
     "verify:http-probe": "tsx scripts/verify-http-probe.ts",
-    "verify:m1": "npm run typecheck && npm run lint:tokens && npm run verify:guards && npm run verify:host && npm run verify:http-probe && npm run build",
+    "verify:ast-gate": "tsx scripts/verify-ast-gate.ts",
+    "verify:m1": "npm run typecheck && npm run lint:tokens && npm run verify:guards && npm run verify:host && npm run verify:http-probe && npm run verify:ast-gate && npm run build",
     "verify:m2": "npm run verify:m1 && tsx scripts/verify-m2.ts",
+    "verify:m3": "npm run verify:m2 && tsx scripts/verify-m3.ts",
     "pack:dir": "npm run build && electron-builder --dir",
     "dist:win": "npm run build && electron-builder --win --x64",
     "dist:mac": "npm run build && electron-builder --mac"
@@ -24,13 +26,16 @@
   "dependencies": {
     "@earendil-works/pi-coding-agent": "^1.5.2",
     "@playwright/mcp": "^0.0.85",
+    "@playwright/test": "1.66.0-alpha-2026-11-09",
     "lucide-react": "^0.511.0",
-    "playwright": "^1.66.0-alpha-2026-11-09",
+    "playwright": "1.66.0-alpha-2026-11-09",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "react-markdown": "^10.1.0",
     "remark-gfm": "^4.0.1",
-    "typebox": "^1.4.7"
+    "typebox": "^1.4.7",
+    "typescript": "^5.8.3",
+    "vitest": "^3.2.4"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
@@ -41,7 +46,6 @@
     "electron-builder": "^26.0.12",
     "electron-vite": "^3.1.0",
     "tsx": "^4.20.0",
-    "typescript": "^5.8.3",
     "vite": "^6.3.5"
   },
   "build": {
@@ -64,7 +68,13 @@
       "node_modules/@earendil-works/**",
       "node_modules/@playwright/**",
       "node_modules/playwright/**",
-      "node_modules/playwright-core/**"
+      "node_modules/playwright-core/**",
+      "node_modules/vitest/**",
+      "node_modules/@vitest/**",
+      "node_modules/vite/**",
+      "node_modules/vite-node/**",
+      "node_modules/tinypool/**",
+      "node_modules/chai/**"
     ],
     "win": {
       "target": [

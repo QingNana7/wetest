@@ -432,6 +432,7 @@ interface ProjectBrowserInstance {
   /** Same-project session-to-tab affinity (`sessionFile` -> `targetId`) */
   sessionTargetMap: Map<string, string>;
   currentExecutingSessionFile?: string;
+  lastAgentVisitedUrl?: string;
   lastHumanInputAt: number;
 
   viewportMode: BrowserViewportMode;
@@ -541,6 +542,7 @@ export class BrowserCdpHub {
         activeAuthOrigins: [],
         activeTargetId: undefined,
         sessionTargetMap: new Map(),
+        lastAgentVisitedUrl: undefined,
         lastHumanInputAt: 0,
         viewportMode: "fit",
         viewportWidth: DEFAULT_DESKTOP_VIEWPORT.width,
@@ -682,12 +684,92 @@ export class BrowserCdpHub {
     if (!inst) return;
     const normSession = path.resolve(sessionFile);
     const active = inst.activeTargetId ? inst.targetsById.get(inst.activeTargetId) : undefined;
-    if (active && this.hasValidLoadedPage(active)) {
+    if (active && this.hasValidLoadedPage(active) && !sessionFile.startsWith("__run_tests__:")) {
       inst.sessionTargetMap.set(normSession, active.targetId);
     }
     if (inst.currentExecutingSessionFile === normSession) {
       inst.currentExecutingSessionFile = undefined;
     }
+  }
+
+  /**
+   * Finalizes an E2E `run_tests` or agent browser batch:
+   * 1) Clears `currentExecutingSessionFile` via `endAgentBrowserTool`;
+   * 2) If the host browser is still alive and all surviving tabs remain on initial `about:blank`
+   *    (e.g. projects without a configured `frontendUrl`), parks the idle persistent tab onto
+   *    the most recently tested valid `http(s)://` URL (or its origin if it was a logout path)
+   *    and captures a fresh frame so the right drawer stays on the tested page instead of blanking out.
+   */
+  async finalizeAgentBrowserRun(projectId: string, sessionFile: string): Promise<void> {
+    if (sessionFile) {
+      this.endAgentBrowserTool(projectId, sessionFile);
+    }
+    const inst = this.instances.get(projectId || "_unbound");
+    if (!inst || !inst.persistentCtx || !inst.cdp) {
+      return;
+    }
+
+    const active = inst.activeTargetId ? inst.targetsById.get(inst.activeTargetId) : undefined;
+    const anyValidTarget = [...inst.targetsById.values()].some((t) =>
+      this.hasValidLoadedPage(t)
+    );
+    if (this.hasValidLoadedPage(active) || anyValidTarget) {
+      if (active && this.isRenderablePageTarget(active)) {
+        await this.captureImmediateFrame(inst, active);
+      }
+      this.emitState(inst);
+      return;
+    }
+
+    const candidateUrl = inst.lastAgentVisitedUrl?.trim() ?? "";
+    if (!/^https?:\/\//i.test(candidateUrl)) {
+      inst.lastScreencastFrame = null;
+      this.emitState(inst);
+      return;
+    }
+
+    let safeParkUrl = candidateUrl;
+    try {
+      const parsed = new URL(candidateUrl);
+      if (/\/(logout|signout|sign-out|log-out)(\/|$)/i.test(parsed.pathname)) {
+        safeParkUrl = parsed.origin;
+      }
+    } catch {
+      inst.lastScreencastFrame = null;
+      this.emitState(inst);
+      return;
+    }
+
+    const nav = await this.navigate(inst.projectId, safeParkUrl);
+    if (!nav.ok || !inst.cdp) {
+      return;
+    }
+
+    const settleDeadline = Date.now() + 1500;
+    while (Date.now() < settleDeadline && inst.cdp) {
+      const curActive = inst.activeTargetId
+        ? inst.targetsById.get(inst.activeTargetId)
+        : undefined;
+      if (!curActive || !curActive.isLoading) {
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 40));
+    }
+
+    if (!inst.cdp) return;
+    await this.captureActiveFrame(inst.projectId);
+    const refreshedActive = inst.activeTargetId
+      ? inst.targetsById.get(inst.activeTargetId)
+      : undefined;
+    if (
+      refreshedActive &&
+      this.hasValidLoadedPage(refreshedActive) &&
+      sessionFile &&
+      !sessionFile.startsWith("__run_tests__:")
+    ) {
+      inst.sessionTargetMap.set(path.resolve(sessionFile), refreshedActive.targetId);
+    }
+    this.emitState(inst);
   }
 
   /**
@@ -738,6 +820,15 @@ export class BrowserCdpHub {
       }
     }
 
+    const rawActiveUrl = active?.url ?? "";
+    const effectiveCurrentUrl =
+      (!rawActiveUrl || rawActiveUrl === "about:blank") &&
+      inst.currentExecutingSessionFile &&
+      inst.lastScreencastFrame &&
+      inst.lastAgentVisitedUrl
+        ? inst.lastAgentVisitedUrl
+        : rawActiveUrl;
+
     return {
       projectId: inst.projectId,
       running: Boolean(inst.persistentCtx && inst.cdpHttpEndpoint),
@@ -746,7 +837,7 @@ export class BrowserCdpHub {
       channelLabel: inst.channelLabel,
       cdpEndpoint: inst.cdpHttpEndpoint,
       activeTargetId: active?.targetId,
-      currentUrl: active?.url ?? "",
+      currentUrl: effectiveCurrentUrl,
       pageTitle: active?.title ?? "",
       canGoBack: Boolean(active?.canGoBack),
       canGoForward: Boolean(active?.canGoForward),
@@ -1008,6 +1099,20 @@ export class BrowserCdpHub {
     return true;
   }
 
+  private recordAgentVisitedUrlIfValid(
+    inst: ProjectBrowserInstance,
+    rawUrl?: string
+  ): void {
+    if (!inst.currentExecutingSessionFile || !rawUrl) return;
+    const trimmed = rawUrl.trim();
+    if (!trimmed || trimmed === "about:blank" || isInternalBrowserSchemeUrl(trimmed)) {
+      return;
+    }
+    if (/^https?:\/\//i.test(trimmed)) {
+      inst.lastAgentVisitedUrl = trimmed;
+    }
+  }
+
   private async attachPageTarget(
     inst: ProjectBrowserInstance,
     targetId: string,
@@ -1081,11 +1186,18 @@ export class BrowserCdpHub {
         ? inst.targetsById.get(inst.activeTargetId)
         : undefined;
       const incomingHasRealPage = this.hasValidLoadedPage(tracked);
+      if (incomingHasRealPage) {
+        this.recordAgentVisitedUrlIfValid(inst, tracked.url);
+      }
 
       if (!currentActive || incomingHasRealPage || !this.hasValidLoadedPage(currentActive)) {
         if (!currentActive || incomingHasRealPage) {
           await this.switchActiveTarget(inst, targetId);
-          if (incomingHasRealPage && inst.currentExecutingSessionFile) {
+          if (
+            incomingHasRealPage &&
+            inst.currentExecutingSessionFile &&
+            !path.basename(inst.currentExecutingSessionFile).startsWith("__run_tests__:")
+          ) {
             inst.sessionTargetMap.set(inst.currentExecutingSessionFile, targetId);
           }
         }
@@ -1117,10 +1229,14 @@ export class BrowserCdpHub {
       )
       .catch(() => undefined);
 
+    if (!inst.cdp) return;
+
     if (forceRestartScreencast && target.screencastActive) {
       target.screencastActive = false;
       await inst.cdp.send("Page.stopScreencast", {}, target.sessionId).catch(() => undefined);
     }
+
+    if (!inst.cdp) return;
 
     if (!target.screencastActive) {
       target.screencastActive = true;
@@ -1151,12 +1267,16 @@ export class BrowserCdpHub {
     const targetChanged = inst.activeTargetId !== targetId;
     if (inst.activeTargetId && targetChanged) {
       const prev = inst.targetsById.get(inst.activeTargetId);
-      if (prev && prev.screencastActive) {
+      if (prev && prev.screencastActive && inst.cdp) {
         prev.screencastActive = false;
         await inst.cdp.send("Page.stopScreencast", {}, prev.sessionId).catch(() => undefined);
       }
-      inst.lastScreencastFrame = null;
+      if (this.hasValidLoadedPage(next) || !inst.currentExecutingSessionFile) {
+        inst.lastScreencastFrame = null;
+      }
     }
+
+    if (!inst.cdp) return;
 
     inst.activeTargetId = targetId;
     next.activatedAt = Date.now();
@@ -1227,6 +1347,9 @@ export class BrowserCdpHub {
       if (cur && !cur.url.startsWith("chrome-error://")) {
         target.url = cur.url;
         target.title = cur.title || target.title;
+        if (!target.loadError) {
+          this.recordAgentVisitedUrlIfValid(inst, cur.url);
+        }
       }
       target.canGoBack = hist.currentIndex > 0;
       target.canGoForward = hist.currentIndex < (hist.entries?.length ?? 1) - 1;
@@ -1265,6 +1388,7 @@ export class BrowserCdpHub {
             const urlChanged = Boolean(!isChromeErr && info.url && info.url !== tracked.url);
             if (info.url && !isChromeErr) {
               tracked.url = info.url;
+              this.recordAgentVisitedUrlIfValid(inst, info.url);
             }
             if (info.title !== undefined && !isChromeErr) {
               tracked.title = info.title;
@@ -1428,11 +1552,17 @@ export class BrowserCdpHub {
           target.loadError = null;
           if (frame.url === "about:blank") {
             target.isLoading = false;
-            if (inst.activeTargetId === target.targetId) {
+            if (inst.activeTargetId === target.targetId && !inst.currentExecutingSessionFile) {
               inst.lastScreencastFrame = null;
             }
-          } else if (inst.currentExecutingSessionFile) {
-            inst.sessionTargetMap.set(inst.currentExecutingSessionFile, target.targetId);
+          } else {
+            this.recordAgentVisitedUrlIfValid(inst, frame.url);
+            if (
+              inst.currentExecutingSessionFile &&
+              !path.basename(inst.currentExecutingSessionFile).startsWith("__run_tests__:")
+            ) {
+              inst.sessionTargetMap.set(inst.currentExecutingSessionFile, target.targetId);
+            }
           }
         }
         void this.refreshNavigationHistory(inst, target).then(() => {
@@ -1659,13 +1789,16 @@ export class BrowserCdpHub {
 
     if (inst.activeTargetId === targetId) {
       inst.activeTargetId = undefined;
-      inst.lastScreencastFrame = null;
       const candidates = [...inst.targetsById.values()].sort((a, b) => {
         const aValid = this.hasValidLoadedPage(a) ? 1 : 0;
         const bValid = this.hasValidLoadedPage(b) ? 1 : 0;
         if (aValid !== bValid) return bValid - aValid;
         return b.activatedAt - a.activatedAt;
       });
+      const hasValidCandidate = candidates.some((c) => this.hasValidLoadedPage(c));
+      if (hasValidCandidate || !inst.currentExecutingSessionFile) {
+        inst.lastScreencastFrame = null;
+      }
       if (candidates[0]) {
         void this.switchActiveTarget(inst, candidates[0].targetId);
         return;
@@ -2147,6 +2280,7 @@ export class BrowserCdpHub {
     const key = projectId || "_unbound";
     const inst = this.instances.get(key);
     if (!inst) return;
+    inst.lastAgentVisitedUrl = undefined;
     await this.stopInstance(inst);
     this.instances.delete(key);
   }

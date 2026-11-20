@@ -3,8 +3,10 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type {
   DrawerAutoOpenEvent,
   ProjectProfile,
+  ToastNotice,
   WorkspaceDocKind,
 } from "../shared/ipc-types.js";
+import { evaluateSuiteWriteOrEditAstGate } from "./guards/ast-assertion-gate.js";
 import {
   evaluateToolCallGuard,
   isInsideDirectory,
@@ -15,6 +17,7 @@ import {
 import type { BrowserCdpHub } from "./services/browser-cdp-hub.js";
 import { rewriteWorkspaceAliasInToolArgs } from "./services/composer-attachments.js";
 import { createHttpProbeToolDefinition } from "./tools/http-probe.js";
+import { createRunTestsToolDefinition } from "./tools/run-tests.js";
 
 export type { WorkspaceDocKind };
 
@@ -77,6 +80,7 @@ export interface QaGuardrailExtensionOptions {
   hasPendingSteering: () => boolean;
   onDrawerAutoOpen: (ev: DrawerAutoOpenEvent) => void;
   onWorkspaceDocWritten: (docPath: string, kind: WorkspaceDocKind) => void;
+  onToast?: (notice: ToastNotice) => void;
 }
 
 export function anchorCanonicalFileInDir(
@@ -120,6 +124,20 @@ export function createQaGuardrailExtension(
       })
     );
 
+    pi.registerTool(
+      createRunTestsToolDefinition({
+        sessionCwd,
+        effectiveProjectId,
+        projectWorkspaceDir,
+        browserHub,
+        getProjectProfile: () => options.getProjectProfile?.() ?? null,
+        getSessionFile,
+        getActiveProjectId,
+        onDrawerAutoOpen,
+        onToast: options.onToast,
+      })
+    );
+
     pi.on("tool_call", async (event) => {
       if (hasPendingSteering()) {
         return {
@@ -134,6 +152,18 @@ export function createQaGuardrailExtension(
         return {
           block: true,
           reason: decision.reason ?? `安全护栏已阻止工具 "${event.toolName}"。`,
+        };
+      }
+      const astDecision = evaluateSuiteWriteOrEditAstGate(
+        event.toolName,
+        inputObj,
+        sessionCwd,
+        projectWorkspaceDir
+      );
+      if (!astDecision.allowed) {
+        return {
+          block: true,
+          reason: astDecision.reason ?? "安全护栏已拦截不合规的测试脚本写入。",
         };
       }
       if (event.toolName.startsWith("mcp__playwright__")) {

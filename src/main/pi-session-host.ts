@@ -204,6 +204,7 @@ export class PiSessionHost {
       hasPendingSteering,
       onDrawerAutoOpen: (ev) => this.callbacks.onDrawerAutoOpen(ev),
       onWorkspaceDocWritten,
+      onToast: (notice) => this.callbacks.onToast(notice),
     });
 
     const settingsMgr = SettingsManager.inMemory({
@@ -494,7 +495,17 @@ export class PiSessionHost {
       modelRuntime: this.catalogService.modelRuntime,
       model: selectedModel,
       thinkingLevel: settings.thinkingLevel,
-      tools: ["read", "grep", "find", "ls", "write", "edit", "http_probe", "mcp__playwright__*"],
+      tools: [
+        "read",
+        "grep",
+        "find",
+        "ls",
+        "write",
+        "edit",
+        "http_probe",
+        "run_tests",
+        "mcp__playwright__*",
+      ],
       excludeTools: [
         "bash",
         "powershell",

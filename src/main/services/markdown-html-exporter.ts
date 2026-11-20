@@ -806,6 +806,8 @@ export function renderMarkdownBodyToHtml(
   return blocks.join("\n");
 }
 
+export const exportMarkdownToStandaloneHtml = renderMarkdownDocumentToStandaloneHtml;
+
 export function renderMarkdownDocumentToStandaloneHtml(
   input: RenderStandaloneHtmlInput
 ): string {

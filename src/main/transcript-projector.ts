@@ -76,6 +76,32 @@ export function formatToolArgsSummary(
         : 1;
     return `${method} ${url}${concurrency > 1 ? ` ×${concurrency}` : ""}`.trim();
   }
+  if (toolName === "run_tests") {
+    if (Array.isArray(args.caseIds)) {
+      const validIds = args.caseIds
+        .filter((id): id is string => typeof id === "string" && id.trim().length > 0)
+        .map((id) => id.trim());
+      if (validIds.length > 0) {
+        return validIds.join(", ");
+      }
+    }
+    if (typeof args.file === "string" && args.file.trim()) {
+      let normalizedFile = args.file.trim();
+      if (sessionCwd && projectWorkspaceDir) {
+        const tempObj: Record<string, unknown> = { path: normalizedFile };
+        rewriteWorkspaceAliasInToolArgs(tempObj, sessionCwd, projectWorkspaceDir);
+        normalizedFile = String(tempObj.path);
+      }
+      return compactDisplayPath(normalizedFile, sessionCwd, projectWorkspaceDir);
+    }
+    if (typeof args.grep === "string" && args.grep.trim()) {
+      return `grep: ${args.grep.trim()}`;
+    }
+    const track = typeof args.track === "string" ? args.track.trim().toLowerCase() : "auto";
+    if (track === "api") return "api suites";
+    if (track === "e2e") return "e2e suites";
+    return "all suites";
+  }
   if (typeof args.path === "string") {
     let normalizedPath = args.path;
     if (sessionCwd && projectWorkspaceDir) {
