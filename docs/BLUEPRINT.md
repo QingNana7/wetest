@@ -1,4 +1,4 @@
-# Pi QA Harness — 架构设计蓝图与实现规格（v2.7 权威母本）
+# Pi QA Harness — 架构设计蓝图与实现规格（v2.8 权威母本）
 
 本文档为仓库内权威架构与实现规格母本。任何模块拆分、会话状态机、样式令牌、安全护栏或跨里程碑契约变更，均须第一时间同步更新本文档，严防上下文失忆与实现跑偏。
 
@@ -6,13 +6,13 @@
 
 ## 一、 产品定位与 5 条防跑偏核心铁律
 
-**一句话定义**：基于 **纯 TypeScript + Electron + React 19** 构建、底层直连 `@earendil-works/pi-coding-agent` SDK 的**独立对话式全栈 QA 桌面客户端**——零 Rust、零 C++ 原生编译包，支持 `< 0.5s` 开发热更新与直出 Windows `.exe` / macOS `.dmg`，精准吸收 `PI-Desktop` 非 Rust 三栏桌面质感，专注依据被测项目文档执行 **UI 可视化测试 + 后端接口集成测试**、沉淀可复用测试套件并输出带源码行号归因与只读证据链的《测试报告》。
+**一句话定义**：基于 **纯 TypeScript + Electron + React 19** 构建、底层直连 `@earendil-works/pi-coding-agent` SDK 的**独立对话式全栈 QA 桌面客户端**——零 Rust、零 C++ 原生编译包，支持 `< 0.5s` 开发热更新与直出 Windows `.exe` / macOS `.dmg`，精准吸收 `PI-Desktop` 非 Rust 三栏桌面质感，专注依据被测项目文档执行 **UI 可视化测试 + 后端接口集成测试**、沉淀可复用中文《测试用例》与标准测试套件，并输出带源码行号归因与只读证据链的《测试报告》。
 
 1. **反黑箱迷雾与严禁抢跑**：确认设计或关闭窗口不等于批准跨阶段写代码；未经明确指令严禁超前开发下一里程碑；每站交付必须提供 **1 分钟内在桌面窗口亲眼看到、亲手点到的实机验收步骤**。
-2. **100% 零原生编译枷锁**：全仓严禁引入 Rust 或 `node-gyp` C++ `.node` 原生模块（可选只读 SQLite 用内置 `node:sqlite`，跨平台终端用纯 Node `child_process` 流桥接并注入 `FORCE_COLOR=1`）；废除会破坏 `Vitest` `worker_threads` 与 `Playwright` 子进程的 `node --permission` 开关；通过 `process.execPath` 拉起任何 Node 子进程强制注入 `ELECTRON_RUN_AS_NODE=1`。
+2. **100% 零原生编译枷锁**：全仓严禁引入 Rust 或 `node-gyp` C++ `.node` 原生模块（跨平台终端统一用纯 Node `child_process` 流桥接并注入 `FORCE_COLOR=1`；数据状态验证统一走受控 HTTP 接口读写回查，不设冗余本地查库工具）；废除会破坏 `Vitest` `worker_threads` 与 `Playwright` 子进程的 `node --permission` 开关；通过 `process.execPath` 拉起任何 Node 子进程强制注入 `ELECTRON_RUN_AS_NODE=1`。
 3. **Pi 原生生态全打通 + `@playwright/mcp` 共享浏览器**：开启 `DefaultResourceLoader`（`noSkills: false`、`noPromptTemplates: false`），完整支持内置 Skill、外部本地目录及社区 `pi-package`（如 `@assertrx/dino`）的按需 `SKILL.md` 发现与纯提示词模板加载，并在每次 `reload()` 后动态将 `getSkills()` / `getPrompts()` 发现的真实目录并入 `guardCtx.skillDirs` 防护栏误拦；Milestone 2 复用官方 `@playwright/mcp`（`--cdp-endpoint` 共享系统 Edge/Chrome 受控实例），严禁重复手搓残血浏览器工具。
-4. **零内置靶场耦合、前后端平等、默认兼容 Windows**：仓库源码、提示词与内置 Skill 零特定示例业务硬编码；纯前端、纯后端（含 Go / Python / Java / Rust 等无 Node 依赖项目）、全栈项目均为一等公民；跨平台标题栏（macOS `hiddenInset` vs Windows/Linux `frame: false` + 自定义窗口按钮，防双排关闭按钮）、路径解析与 `electron-builder`（`skills/` 列入 `extraResources`）默认双平台兼容。
-5. **文档定预期、源码查结构 + 证据链物理防伪**：`path-secret-guard.ts` 彻底禁用 Agent 侧 `bash/powershell`，锁死只读边界并物理拉黑 `.env`/`*.pem`/`*secret*`（仅放行 `.env.example`/`.env.sample`/`.env.template`）；`write/edit` 仅限 `qa-workspace/projects/<slug>/suites/` 与 `reports/`，宿主自动采集的 `evidence/` 与被测项目源码对模型严格只读。
+4. **零内置靶场耦合、前后端平等、默认兼容 Windows**：仓库源码、提示词与内置 Skill 零特定示例业务硬编码；纯前端、纯后端（含 Go / Python / Java / Rust 等无 Node 依赖项目）、全栈项目均为一等公民；跨平台标题栏（macOS `hiddenInset` vs Windows/Linux `frame: false` + 自定义窗口按钮，防双排关闭按钮）、路径解析与 `electron-builder`（`app.isPackaged` 下 `qa-workspace` 自动落于系统可写 `userData/qa-workspace`，`skills/` 列入 `extraResources`）默认双平台兼容。
+5. **对话驱动四步测试闭环 + 五类项目工作区与证据防伪**：右栏第 3 个页签统一为 **`📄 报告与用例`**（不做脱离对话的手动跑脚本控制台），严格执行「① 先弄清楚 ➔ ② 用例确认落盘 `cases/` ➔ ③ 首次真实摸索、同步生成脚本 ➔ ④ 按编号复用与四类归因更新」纪律；`path-secret-guard.ts` 彻底禁用 Agent 侧 `bash/powershell`，锁死只读边界并物理拉黑 `.env`/`*.pem`/`*secret*`（仅放行 `.env.example`/`.env.sample`/`.env.template`）及 `evidence/auth/storageState.json`（禁止模型 `read/grep` 读取明文）；模型 `write/edit` 仅限 `qa-workspace/projects/<slug>/` 下的 `cases/`、`suites/` 与 `reports/`，宿主自动采集的 `evidence/`、用户导入的 `attachments/` 与被测项目源码对模型严格只读。
 
 ---
 
@@ -26,10 +26,10 @@
    - **一键换肤硬约束**：同时支持 `:root[data-theme="dark"]` 与 `:root[data-theme="light"]`；除 `tokens.css` 外全仓渲染层严禁出现任何硬编码裸色值。
 2. **`src/renderer/styles/shell-layout.css`**：无边框拖拽区 `.drag`/`.no-drag`、左栏折叠动画与拖拽调宽、中栏 `min-width: 450px` 保底、对话内容 `760px` 居中限宽、`.session-panes` 叠放保活（LRU 上限 5 个会话 DOM，删除后台会话时按存活列表即时过滤清理）。
 3. **`src/renderer/styles/messages-prose.css`**：
-   - **用户气泡 1:1 对齐 `PI-Desktop` 无边框实心质感**：`.user-turn-bubble` 不设 `border`，采用 `background: color-mix(in oklab, var(--ds-text-primary) 8%, transparent)` + `--radius-lg-plus` 圆角，彻底消除浅色模式下白底套白框现象；底部 `.user-action-btn` 采用 `28×28` 无描边圆形软底悬停（`--radius-pill`），顶部悬浮提示采用胶囊圆角；
+   - **用户气泡 1:1 对齐 `PI-Desktop` 无边框实心质感**：`.user-turn-bubble` 不设 `border`，采用 `background: color-mix(in oklab, var(--ds-text-primary) 8%, transparent)` + `--radius-lg-plus` 圆角，彻底消除浅色模式下白底套白框现象；支持用户气泡内图片附件缩略图网格与点击全屏灯箱放大预览、文件附件标签展示；底部 `.user-action-btn` 采用 `28×28` 无描边圆形软底悬停（`--radius-pill`），顶部悬浮提示采用胶囊圆角；
    - **`TurnProcess` 统一 `Work` 自动折叠容器与时间轴**：`.turn-process` 单行紧凑顶栏（状态脉冲点 + 动态计时 + 工具调用总次数 + 折叠态常驻 `📄 右栏查看报告` 胶囊 + 折叠箭头）、左侧贯穿高度一键收起导轨 `.turn-process-rail`（悬停高亮 `--ds-accent`）、中间过渡说明 `.turn-process-commentary`、单行摘要可展开 `Thinking` 与 `.activity-group-header` 单行对齐；内置中止/异常恢复操作栏 `.turn-interrupted-bar` 与带恢复按钮的 `.turn-error-banner`。
-4. **`src/renderer/styles/composer.css`**：悬浮圆角输入舱 `--ds-bg-composer`、向上弹出的 `/` 斜杠菜单、**向上弹出的 `ComposerModelPicker` 已就绪模型秒切与思考强度菜单（`bottom: calc(100% + 10px)`）**、以及防底边裁切的上下文统计浮层 `.context-inspector-popover`。
-5. **`src/renderer/styles/work-panel.css`**：右栏独立停靠抽屉 `--ds-bg-dock`（默认宽 `480px`，首次打开后通过 `display: none` DOM 保活）、左边缘拖拽调宽（实时扣除左栏实际占宽 `sidebarCollapsed ? 0 : sidebarWidth` 并保底中栏 `450px`）+ **双击分割线重置回 `480px`** + 一键最大化切换、三 Tab 胶囊条，以及浏览器原生主题错误引导卡与画布外置 AI 操作动画层。
+4. **`src/renderer/styles/composer.css`**：悬浮圆角输入舱 `--ds-bg-composer`、待发图片/文件附件预览条、已选技能胶囊与 `/ Skills (N)` 独立布尔开关浮层、**对齐参考设计的运行中可交互待发送队列栏（支持 `↑/↓` 调序、`立即发送`、`✎ 编辑回填`、`× 移除`）**、向上弹出的 `/` 斜杠菜单、**向上弹出的 `ComposerModelPicker` 已就绪模型秒切与思考强度菜单（`bottom: calc(100% + 10px)`）**、以及防底边裁切的上下文统计浮层 `.context-inspector-popover`。
+5. **`src/renderer/styles/work-panel.css`**：右栏独立停靠抽屉 `--ds-bg-dock`（默认宽 `480px`，首次打开后 DOM 保活；**移除 `.collapsed` 中导致瞬时塌缩的 `flex-basis: 0`，采用锁定内宽 `.work-panel-inner` + 外层 `width` / `min-width` 过渡实现展开与收起双向对称平滑滑入滑出**）、左边缘拖拽调宽（实时扣除左栏实际占宽 `sidebarCollapsed ? 0 : sidebarWidth` 并保底中栏 `450px`）+ **双击分割线重置回 `480px`** + 一键最大化切换、三 Tab 胶囊条（`🌐 浏览器` / `⌨️ 终端` / `📄 报告与用例`），以及浏览器原生主题错误引导卡与画布外置 AI 操作动画层。
 6. **`src/renderer/styles/dialogs.css`**：统一遮罩、`min(1040px, 95vw) × min(720px, 90vh)` 的统一模型服务设置工作台（极简三段式左导轨 `settings-rail`、带 `ServiceMonogram` 单字徽标的 **4 列响应式预设服务瓷砖网格**、以及纵向撑满的双栏模型选择面板）、项目绑定弹窗、FIFO 扩展交互确认框。
 
 ### 规格二：前端核心 React 组件职责映射（`src/renderer/components/`）
@@ -39,14 +39,14 @@
 3. **`SidebarLeft.tsx`**：当前绑定项目卡片、按项目分组的会话列表、运行中呼吸指示灯、右键重命名/删除会话、深浅主题与模型设置入口。
 4. **`ProjectBindDialog.tsx`**：原生目录选择绑定被测项目根目录（100% 只读保护）+ 配置前后端 URL。
 5. **`ChatSurface.tsx` + `App.tsx`**：会话顶栏、空会话快捷技能引导、**续聊发送第 0ms 乐观用户气泡上屏（`optimisticUserMessage` 无感衔接落盘消息）与发送强制贴底滚动重置**、5 格 LRU `.session-panes` 保活与删除即时回收、**整轮流式尾部 `mergeLiveTurnProcess` 无缝合并（支持将前序 `tailMsg.text` 自动降级为 `commentary` 并入 `workSteps`，杜绝多步工具调用拆碎成多个框）**、**按 `projectId` 记忆右栏 `{ activeTab, selectedReportPath }` 上下文**、底部报错横幅一键撤回/重试与“回到底部”悬浮钮。
-6. **`UserTurnRow.tsx`**：对标 `PI-Desktop` `MessageRow` 用户回合——首词 `/skill` 胶囊高亮、底部时间戳、**`< 1 / 2 >` 分支版本切换器**、复制、**原位编辑并基于父节点创建新分支重发**、整轮删除。
+6. **`UserTurnRow.tsx`**：对标 `PI-Desktop` `MessageRow` 用户回合——首词 `/skill` 胶囊高亮、**用户气泡缩略图渲染与点击全屏放大预览**、底部时间戳、**`< 1 / 2 >` 分支版本切换器**、复制、**原位编辑并基于父节点创建新分支重发**、整轮删除。
 7. **`AssistantTurn.tsx` + `TurnProcess.tsx`**：
    - **`TurnProcess.tsx`（对标 `PI-Desktop` `Work` 自动折叠时间轴）**：将同一用户提问下产生的所有思考、中间过渡进度话术（`commentary`）与工具调用包裹于唯一 `<section className="turn-process">`；思考与工具执行期间默认自动展开，一旦所有工具结束且模型开始在外部输出最终答复（或正常完成）自动平滑收起为单行摘要，同时支持用户手动点击接管（`manualOpen`）、内部文本选中/焦点阅读保护（`ownsReadingPosition`）、左侧竖线导轨一键收起防滚丢锚点，以及折叠态顶栏直达 `📄 右栏查看报告`；
    - **`AssistantTurn.tsx`**：在 `TurnProcess` 正下方独立无外框渲染最终答复 GFM Markdown，并承载全场景中断恢复操作栏（一键「撤回至输入框 / 重新生成 / 删除本轮」）。
-8. **`ToolActivityGroup.tsx`**：导出 `ReadonlyBatchGroup` 与 `SingleCardRow`——连续只读探查工具（`read/grep/find/ls`）自动折叠为单张总探查卡片（展示总耗时与子项明细），单条浏览器/写文件操作展示紧凑状态与报告跳转胶囊。
-9. **`Composer.tsx` + `ComposerModelPicker.tsx` + `SlashMenu.tsx`**：圆角输入舱、`/` 实时检索本地/社区 Skill 与提示词模板、**左下角 `ComposerModelPicker` 向上弹出秒切菜单（实时搜索按 `provider` 分组的已就绪模型、支持键盘上下键与 `Enter` 秒切、内嵌 `Off / Low / Medium / High` 思考强度切换条与底部供应商管理入口）**、运行中 `abort` 急停及打字触发 `steer` / `followUp`。
+8. **`ToolActivityGroup.tsx`**：导出 `ReadonlyBatchGroup` 与 `SingleCardRow`——连续只读探查工具（`read/grep/find/ls`）自动折叠为单张总探查卡片（展示总耗时与子项明细），单条浏览器/写文件操作展示紧凑状态与报告跳转胶囊，并为 `http_probe` 与 `run_tests` 工具卡片头部展示直观的 HTTP 状态码徽章与用例 `PASS / FAIL` 统计徽章。
+9. **`Composer.tsx` + `ComposerModelPicker.tsx` + `SlashMenu.tsx`**：圆角输入舱、**剪贴板截图粘贴（含原生右键菜单粘贴）/ 文件拖拽 / `+` 选择上传至项目隔离 `attachments/` 目录**、**`/ Skills (N)` 独立布尔开关浮层与已选技能胶囊**、`/` 实时检索本地/社区 Skill 与提示词模板、**左下角 `ComposerModelPicker` 向上弹出秒切菜单（实时搜索按 `provider` 分组的已就绪模型、支持键盘上下键与 `Enter` 秒切、内嵌 `Off / Low / Medium / High` 思考强度切换条与底部供应商管理入口）**、运行中 `abort` 急停、**对齐参考设计的 `queuedPrompts` 可交互待发送队列栏（支持 `↑/↓` 调序、`立即发送`、`✎ 编辑回填`、`× 移除`）以及 `Option/Alt+Enter` `steer` 第 0ms 即刻转向**。
 10. **`ContextUsageBadge.tsx`**：SVG 环形进度实时展示上下文占用百分比、累计 Token 与 API 费用估算，支持一键 `/compact` 压缩。
-11. **`WorkPanelRight.tsx` + `BrowserStageView.tsx` + `TerminalView.tsx`**：可收起/自动滑出停靠抽屉，承载 `🌐 浏览器`（`BrowserStageView.tsx` 按项目隔离实时画布与首帧同步对齐的 AI 光标轨迹）、`⌨️ 终端`（`TerminalView.tsx` 纯 TS 按项目隔离彩色交互终端）、`📄 报告与脚本`（支持 `.md` / 独立 `.html` 导出）。
+11. **`WorkPanelRight.tsx` + `BrowserStageView.tsx` + `TerminalView.tsx`**：支持双向对称平滑滑入滑出的停靠抽屉（锁定内宽 `.work-panel-inner` + 外层 `width` 过渡），承载 `🌐 浏览器`（`BrowserStageView.tsx` 按项目隔离实时画布与首帧同步对齐的 AI 光标轨迹）、`⌨️ 终端`（`TerminalView.tsx` 纯 TS 按项目隔离彩色交互终端）、**`📄 报告与用例`**（不做脱离对话的手动跑脚本控制台；支持 `测试报告 (reports/)` 与 `测试用例 (cases/)` 切换、本地证据图片安全解析与点击放大、`.md` / 单文件图文 `.html` 导出）。
 12. **`ModelSettingsModal.tsx` + `ExtensionPromptHost.tsx`**：
     - **`ModelSettingsModal.tsx`（统一单一模型服务体系）**：左导轨彻底移除未配置内置静态厂商干扰，仅保留「`+ 添加模型服务`」+「`已就绪供应商 (N)`」（带 `ServiceMonogram` 圆角方徽标）+「`Skills 与浏览器`」；添加视图采用 4 列预设瓷砖选择器（覆盖自定义端点及 29 项国内外主流 API Key / 本地免密服务），编辑视图自适应命名预设与自定义端点，配备纵向撑满的双栏面板（左栏「该服务的模型」支持智能防抖获取、静态目录兜底与新建首次自动调用 `pickRecommendedModels` 推荐勾选；右栏分为上方「模型设置」已选列表与底部「自定义」模型添加栏）；
     - **`ExtensionPromptHost.tsx`**：按会话维护 FIFO 队列且支持 `Escape` 自动取消防死锁的扩展交互宿主。
@@ -55,31 +55,34 @@
 
 #### 1. 主进程与共享契约核心模块（`src/shared/` + `src/main/`）
 - **`src/shared/provider-presets.ts`**：定义 `CustomProviderApi` 四协议类型、包含 `monogram` 单字徽标与 `cleanEndpoint` 域名的 30 项国内外 API Key / 本地免密预设 `PROVIDER_PRESETS`、自动过滤非对话模型并优选主力模型的 `pickRecommendedModels()`、自动裁除误粘贴操作后缀（保留 `/v1`）的 `normalizeProviderBaseUrl()` 与协议智能识别 `inferApiFromBaseUrl()`。
-- **`index.ts`**：窗口生命周期（`#181818` 底色、跨平台无冲突标题栏）、原生目录/导出对话框与类型化 IPC 路由（含 `models:discover`、`models:testConnection`、`models:deleteCustomProvider`）。
+- **`index.ts`**：窗口生命周期（`#181818` 底色、跨平台无冲突标题栏）、**打包态 `app.isPackaged === true` 时自动将 `ConfigStore` 工作区切换至 `path.join(app.getPath("userData"), "qa-workspace")`（严禁指向只读 `app.asar` 内部）**、**可编辑控件（剪切/复制/粘贴截图/全选）与只读区选中文本（复制）原生右键菜单**、原生目录/导出对话框与类型化 IPC 路由（含 `models:discover`、`models:testConnection`、`models:deleteCustomProvider`、附件导入与待发队列控制）。
 - **`subprocess-env.ts`**：统一封装 `buildNodeSubprocessEnv()`（`ELECTRON_RUN_AS_NODE=1`）、`buildTerminalSubprocessEnv()`（`FORCE_COLOR=1`）、`detectPreferredBrowserChannel()`（系统 `msedge`/`chrome` 自动探测）与打包态 `extraResources/skills` 路径解析。
-- **`config-store.ts`**：管理 `qa-workspace/` 下项目注册表、全局设置（含 `migratedBuiltinProviders` 记录存量 `auth.json` 一次性纳管状态，防止用户删除后重启复活；向后兼容旧版单 `modelId` 归一化，支持 `deleteCustomProvider` 同步清理 `auth.json`）、会话自定义标题及每项目 `{sessions,suites,reports,evidence}` 四大隔离目录。
+- **`config-store.ts`**：管理 `qa-workspace/` 下项目注册表、全局设置（含 `migratedBuiltinProviders` 记录存量 `auth.json` 一次性纳管状态，防止用户删除后重启复活；向后兼容旧版单 `modelId` 归一化，支持 `deleteCustomProvider` 同步清理 `auth.json`）、会话自定义标题及每绑定项目 `qa-workspace/projects/<slug>/` 下五类职责隔离目录：`sessions/`、`cases/`（`casesDir`，持久复用确认后的中文《测试用例》）、`suites/`、`reports/`、`evidence/` 与 `attachments/`（`attachmentsDir`）。
+- **`services/composer-attachments.ts`**（已在 `feat/milestone-3` `5766d10` 落地）：管理按项目隔离的 `qa-workspace/projects/<slug>/attachments/` 目录，支持剪贴板截图粘贴（含右键菜单粘贴）落盘、文件拖拽与 `+` 选择上传、`qa-workspace/attachments/...` 短路径别名自动解析，以及用户气泡缩略图与放大预览读取。
 - **`session-meta-cache.ts`**：**严格以规范化 `path.resolve(sessionFile)` 为唯一缓存主键**，仅用 `(size, mtimeMs, ino)` 做变更失效校验（彻底规避 Windows 下 `fs.statSync` `ino=0` 导致的跨文件撞车），免 SQLite 秒级列出会话元数据。
 - **`session-tree-ops.ts`**：基于 Pi SDK `SessionManager` 原生有向树实现 `< activeRevision / revisionCount >` 兄弟分支归组、`branchBeforeUserEntry` 编辑分叉、`activateUserSiblingBranch` 分支叶节点跳转及 `deleteUserTurnEntries`（`appendContextEdit(id, null)` 整轮无损移除）。
-- **`transcript-projector.ts`**：纯函数消息投影——包含 `parseSkillBlock` 用户命令还原、**被测目录相对路径与 `qa-workspace/projects/<slug>/...` 工作区短路径双层缩写**、**非空会话内存未落盘尾部消息（`liveMessages`）实时补齐投影**、**对标 `PI-Desktop` `projectTurnProcess` 的整轮合一投影（同一用户回合内所有 `assistant` 子步全部聚合成唯一一条 `UiChatMessage`，中间思考、过渡文本 `commentary` 与工具调用按序推入 `workSteps` 并汇总 `workStartedAt`/`workDurationMs`，仅最后一个无工具子步的正文作为外部最终答复 `msg.text`）**，以及全场景中止识别。
+- **`transcript-projector.ts`**：纯函数消息投影——包含 `parseSkillBlock` 用户命令与已选技能还原、用户附件缩略图与 `qa-workspace/attachments/...` 别名解析、**被测目录相对路径与 `qa-workspace/projects/<slug>/...` 工作区短路径双层缩写**、**非空会话内存未落盘尾部消息（`liveMessages`）实时补齐投影**、**运行中 `Option/Alt+Enter` `steer` 第 0ms 即刻投影为正式用户气泡**、**对标 `PI-Desktop` `projectTurnProcess` 的整轮合一投影（同一用户回合内所有 `assistant` 子步全部聚合成唯一一条 `UiChatMessage`，中间思考、过渡文本 `commentary` 与工具调用按序推入 `workSteps` 并汇总 `workStartedAt`/`workDurationMs`，仅最后一个无工具子步的正文作为外部最终答复 `msg.text`）**，以及全场景中止识别。
 - **`extension-ui-bridge.ts`**：桥接 Pi `ExtensionUIContext`（`select`/`confirm`/`input`/`notify`/`setStatus`）。
 - **`model-catalog-service.ts`**：收敛为单一统一供应商模型——启动时先拍下内置静态目录快照 `builtinCatalogByVendor` 并一次性平滑纳管存量 `auth.json` 已就绪凭证；`registerCustomProvider` 三路区分显式 Key、底层继承凭证与本地免密端点；`discoverProviderModels` 在 `/models` 返回 404/405 时自动回退内置静态目录（`source: "catalog"`）；`buildCatalogState()` 与 `pickEffectiveModel()` 严格仅输出用户已在 `customProviders` 中配置并勾选的模型，使 `ComposerModelPicker` 绝对纯净。
-- **`pi-session-host.ts`**：核心多会话宿主，内置 **`inFlightOpens` 单飞并发打开锁**、`sendPrompt` 启动第 0ms 视图推送、助手子步 `message_end` 落盘后微任务清空 `liveThinking`/`liveText` 防重影、**后台非激活项目写完测试报告仅弹 Toast 不抢切前景抽屉**；开启 `noSkills: false` 与 `noPromptTemplates: false`，每次 `reload()` 自动同步 `guardCtx.skillDirs`。
-- **`guards/path-secret-guard.ts`**：工具调用前物理拦截越界、符号链接逃逸、敏感密钥读取与非允许目录写入，并对目录搜索结果脱敏。
+- **`pi-session-host.ts`**：核心多会话宿主（已在 `d35c896` 落地**运行中 `queuedPrompts` 可交互队列管理——支持 `↑/↓` 调序、`立即发送`、`✎ 编辑回填`、`× 移除`，以及 `Option/Alt+Enter` `steer` 第 0ms 即刻上屏正式用户气泡、未启动排队工具自动让路与回合结算防漏单**），内置 **`inFlightOpens` 单飞并发打开锁**、`sendPrompt` 启动第 0ms 视图推送、助手子步 `message_end` 落盘后微任务清空 `liveThinking`/`liveText` 防重影、**后台非激活项目写完测试报告仅弹 Toast 不抢切前景抽屉**；开启 `noSkills: false` 与 `noPromptTemplates: false`，每次 `reload()` 自动同步 `guardCtx.skillDirs`；**严守模块化瘦身红线，严禁继续向本文件堆砌新业务代码**。
+- **`qa-agent-extension.ts`**（Milestone 3 独立抽离模块）：从 `pi-session-host.ts` 解耦抽离，专门承载 QA 系统提示词与写实四步测试闭环纪律注入、`http_probe` / `run_tests` 工具注册及安全/语法护栏扩展装配。
+- **`guards/path-secret-guard.ts`**：工具调用前物理拦截越界、符号链接逃逸、敏感密钥读取（含物理拉黑禁止模型通过 `read/grep` 直接读取 `evidence/auth/storageState.json` 明文）与非允许目录写入（仅放行 `cases/`、`suites/`、`reports/` 的 `write/edit`，锁死 `evidence/`、`attachments/` 与被测项目源码只读），并对目录搜索结果脱敏。
 
 #### 2. Milestone 2 & Milestone 3 核心模块与三条防跑偏硬契约
-1. **契约 ①：右栏浏览器实时追踪最新活跃 Page Target + `*.spec.ts` 100% 零私有胶水 + 被测目录快照校验**
+1. **契约 ①：右栏浏览器实时追踪最新活跃 Page Target + 外部 `connectOverCDP` 引导确保 `*.spec.ts` 100% 零私有胶水 + 被测目录快照校验**
    - `src/main/services/browser-cdp-hub.ts` 启动受控浏览器（优先系统 Edge/Chrome）并监听 CDP Target / BrowserContext 生命周期事件，**自动跟踪最新创建或激活的 `Page` Target 动态切换 `Page.startScreencast` 帧流与双向键鼠焦点**；
-   - 因此无论 Milestone 2 AI 通过 `@playwright/mcp`（`--cdp-endpoint`）探路新开标签页，还是 Milestone 3 外部运行标准 `*.spec.ts` 为每条用例创建全新干净的 `BrowserContext` / `Page`，右侧 `<canvas>` 均能**自动无缝切过去实时展示点击与页面变化**；
-   - 固化落盘至 `suites/` 的 `*.spec.ts` **必须保持 100% 零私有胶水的标准 `@playwright/test` 代码**（仅通过运行器外部命令行/配置注入 `baseURL`、CDP 连接或 `storageState`，脚本拷入任何标准工程均可直接独立运行）；
-   - Milestone 3 测试运行器在每次执行测试前后，自动对绑定被测项目目录计算轻量文件树快照对比，若发现任何外部服务副作用改动被测目录立即向用户显著告警。
-2. **契约 ②：内置 `Vitest` 与 `@playwright/test` 引擎，零侵入支持 Go / Python / Java 等任意后端项目**
-   - Milestone 3 的 `src/main/services/test-runner.ts` 直接复用 `pi-qa-harness` 自身内置打包的 `vitest` 与 `@playwright/test` 依赖（通过 `process.execPath` + `ELECTRON_RUN_AS_NODE=1` 指定 `qa-workspace/projects/<slug>/suites/` 执行），**绝不要求被测项目目录存在 `package.json` 或安装任何测试包**，原生支持对 Go、Python、Java、Rust 等纯后端或异构项目开箱执行 API 与 E2E 回归套件。
-3. **契约 ③：`storageState.json` 登录态跨轨自动复用**
+   - **重要协议校准**：`@playwright/test` 原生配置项 `use.connectOptions` 走 Playwright 专有 WebSocket 服务端协议，**不兼容原始 Chrome CDP 协议**；因此 Milestone 3 运行器必须在 `suites/` 之外的外部运行期目录（`.runner-runtime/`）通过 `chromium.connectOverCDP` 外部引导透明复用当前绑定项目的右栏受控浏览器（每条用例新建干净的上下文 / `Page`，执行结束仅关闭测试页与临时上下文、绝不关闭宿主受控浏览器）；
+   - 借此机制，无论 Milestone 2 AI 通过 `@playwright/mcp`（`--cdp-endpoint`）探路新开标签页，还是 Milestone 3 运行标准 `*.spec.ts` 新建测试页，右侧 `<canvas>` 均能**自动无缝切过去实时同屏直播**，且固化落盘至 `suites/*.spec.ts` 的代码 **保持 100% 零私有胶水的标准 `@playwright/test` 代码**（拷入任何标准工程均可直接独立运行）；
+   - Milestone 3 测试运行器在每次执行测试前后，自动对绑定被测项目目录计算轻量文件指纹快照对比，若发现任何外部服务副作用改动被测目录立即向用户显著告警。
+2. **契约 ②：内置锁齐同版本的 `@playwright/test` 与纯 TS `Vitest` 引擎，零侵入支持 Go / Python / Java 等任意后端项目**
+   - Milestone 3 的 `src/main/services/test-runner.ts` 直接复用 `pi-qa-harness` 自身内置打包的 `vitest` 与 `@playwright/test` 依赖（通过 `process.execPath` + `ELECTRON_RUN_AS_NODE=1` 与宿主模块解析运行，同步加入 `package.json` `build.asarUnpack`），**绝不要求被测项目目录存在 `package.json` 或安装任何测试包**，原生支持对 Go、Python、Java、Rust 等纯后端或异构项目开箱执行 API 与 E2E 回归套件；
+   - **版本精确锁齐铁律**：`@playwright/test` 的版本 **必须与仓内 `@playwright/mcp` 依赖的 `playwright` 精确锁齐同一版本（`1.66.0-alpha-2026-11-09`）**，严防双 `playwright-core` 实例冲突。
+3. **契约 ③：`storageState.json` 登录态跨轨自动复用与物理防泄密**
    - Milestone 2 在右侧受控浏览器支持人工介入完成复杂登录/扫码/验证码后，一键导出保存至项目工作区（`qa-workspace/projects/<slug>/evidence/auth/storageState.json`）；
-   - 该 `storageState.json` 在 Milestone 2 重启受控浏览器、Milestone 3 运行 `*.spec.ts`（运行器自动注入 `storageState` 配置）以及同源 `http_probe` 接口探测（宿主按域名/路径自动匹配附加 Cookie，且落盘收据自动脱敏隐去凭证原值）中**全链路自动复用**，严禁让模型在脚本里硬编码明文 Cookie / Token。
+   - 该 `storageState.json` 对模型物理拉黑（禁止 `read/grep` 直接读取明文），但在 Milestone 2 重启受控浏览器、Milestone 3 运行 `*.spec.ts`（运行器外部自动注入 `storageState`）以及同源 `http_probe` 接口探测（宿主自动匹配附加 Cookie，工具输出严禁回显明文 Cookie，且落盘收据自动脱敏隐去凭证原值）中**全链路自动复用**，严禁让模型在脚本里硬编码明文 Cookie / Token。
 4. **配套模块**：
    - `src/main/services/terminal-shell-hub.ts`（Milestone 2）：纯 Node `child_process` 交互式彩色终端（Windows `PowerShell` / macOS `zsh` + `FORCE_COLOR=1`），仅供用户人工启停服务，对测试模型物理隐藏；
-   - `src/main/tools/http-probe.ts` & `src/main/guards/ast-assertion-gate.ts`（Milestone 3）：带敏感头自动脱敏与只读 `evidence/` 收据落盘的 HTTP 探测工具 + 仅拦截语法错误与字面量恒真假断言的放宽版 AST 门禁。
+   - `src/main/tools/http-probe.ts`、`src/main/guards/ast-assertion-gate.ts` & `src/main/services/markdown-html-exporter.ts`（Milestone 3）：主进程并发取证与敏感字段脱敏 HTTP 探测工具 + 仅拦截语法错误与字面量恒真假断言的放宽版 AST 门禁 + 纯 TS 单文件 Base64 图文 `.html` 导出器。
 
 #### 3. Milestone 2 五大模块完整实现规格（吸收 `PI-Desktop` 纯 TS / UI 精华）
 1. **`BrowserStageView.tsx`（右栏按项目隔离实时双向浏览器 + 零 DOM 污染 AI 光标动画层）**
@@ -100,6 +103,32 @@
 5. **配套自动化门禁 `scripts/verify-m2.ts`（合入 `package.json` `verify:m2`）**
    - 自动化覆盖：① 非空会话未落盘尾部消息投影、并发打开 `inFlightOpens` 单飞复用与 `qa-workspace` 短路径缩写；② 按项目独立浏览器池（双独立 CDP 端口、零 Cookie 泄漏、跨项目保留 DOM/帧缓存）与 `about:blank` 不抢占；③ 零 DOM 污染 `onAgentAction` 坐标/标签上报与人工输入窗口过滤；④ `TerminalShellHub` 多项目隔离与环形缓冲回放；⑤ **`TurnProcess` 多步对话整轮合一投影（中间 `commentary`/工具进 `workSteps`，`msg.text` 仅保留最终结论，保留报告路径）**；⑥ **`normalizeProviderBaseUrl`、本地 Mock `/v1/models` 模型自动发现、多模型多协议（含 `anthropic-messages` 与免 Key 本地端点）注册及 `deleteCustomProvider` 清理**；以及 `check-style-tokens.mjs` 全仓渲染层零裸色值检查。
 
+#### 4. Milestone 3 五大模块完整实现规格
+
+1. **模块 1：打包路径修复 + `cases/` 用例持久层 + QA 扩展抽离瘦身 + 4 份内置 Skill 升级**
+   - **打包态工作区路径修复（`src/main/index.ts`）**：初始化 `ConfigStore` 时判断 `app.isPackaged`——当 `app.isPackaged === true` 时，强制将 `qa-workspace` 切换至系统可写目录 `path.join(app.getPath("userData"), "qa-workspace")`，严禁指向只读 `app.asar` 内部；开发态仍默认落于仓库根目录 `qa-workspace/`；
+   - **`cases/` 用例持久层与护栏加固（`src/main/config-store.ts` + `src/main/guards/path-secret-guard.ts`）**：`config-store.ts` 为每个绑定项目新增 `casesDir`（`qa-workspace/projects/<slug>/cases/`）；`path-secret-guard.ts` 放行模型对 `cases/`、`suites/`、`reports/` 的 `write` / `edit` 操作，保持 `evidence/`、`attachments/` 与被测项目源码严格只读，并物理拦截模型通过 `read` / `grep` 直接读取 `evidence/auth/storageState.json` 明文；
+   - **QA 扩展独立抽离瘦身（`src/main/qa-agent-extension.ts`）**：严控单文件体积，严禁继续向 `pi-session-host.ts` 堆砌新代码；抽离新建独立模块 `src/main/qa-agent-extension.ts` 专门承载 QA 系统提示词与工具/护栏扩展装配；
+   - **升级 4 份内置 Skill（`skills/{contract-review,e2e-testing,api-testing,test-report}/SKILL.md`）**：保持**零 GJB 438C 八股、零 Python 外部脚本依赖、零特定靶场硬编码**，完整落实写实对话驱动的四步测试纪律：**① 先弄清楚**（缺待测地址、测试账号或文档未定义判定标准时先一次性问清，严禁瞎猜编造）➔ **② 按完整业务流程与多样本合并落盘 `cases/`**（输出带统一编号 `TC-UI-xxx` / `TC-API-xxx` 的中文《测试用例清单》，用户确认后保存至 `cases/`，范围未变时跨会话直接复用）➔ **③ 首次真实摸索核实后同步生成脚本**（无匹配脚本时严禁盲猜页面/接口直接写脚本充数，须先通过右栏受控浏览器 MCP / `http_probe` 真实摸索核实跑通，再同步生成保留相同编号的标准脚本存入 `suites/`）➔ **④ 四类归因指导脚本更新与缺陷报告**（后续通过 `run_tests` 及 `caseIds` 按编号精准挑跑复用；遇失败严格区分 `FAIL_PRODUCT` 真缺陷禁抹绿附源码行号写报告、`FAIL_AUTOMATION` 页面/需求正常改版允许 `edit` 更新脚本、`ENV_BLOCKED` 引导右栏终端起服务或手动登录存态、`REQUIREMENT_GAP` 询问用户）。
+2. **模块 2：`src/main/tools/http-probe.ts`（受控 HTTP 接口探测与并发取证工具）**
+   - **主进程直发与轻量并发探测**：由 Electron 主进程直发 HTTP 请求（天然无视浏览器 CORS，原生支持纯后端 HTTP API 项目），支持 `method`、`url`（传入相对路径时自动拼接当前绑定项目的 `apiBaseUrl || frontendUrl`）、`headers`、`body`、`timeoutMs` 以及 `concurrency: 1..5`（基于 `Promise.all` 执行 1~5 路轻量并发竞态/幂等性探测）；
+   - **同源登录态自动附加且零明文回显**：同源请求默认自动匹配附加 `evidence/auth/storageState.json` 中的有效 Cookie（工具输出与返回结果中严禁回显明文 Cookie）；
+   - **双向敏感脱敏与只读收据落盘**：对请求/响应中的敏感头（如 `Authorization`、`Cookie`、`Set-Cookie`、`X-Api-Key` 等）与常见凭证字段（如 `password`、`secret`、`token`、`accessToken`、`apiKey` 等）自动脱敏后，写入模型只读的 `evidence/http/<timestamp>-<method>-<route>.json` 并返回证据相对路径。
+3. **模块 3：`src/main/guards/ast-assertion-gate.ts`（放宽版底线语法与防假断言门禁）**
+   - **拦截范围与 `edit` 内存推演**：基于仓内内置 `typescript` AST（`ts.createSourceFile`）对 `suites/**/*.spec.ts` 与 `suites/**/*.test.ts` 的 `write` / `edit` 操作进行校验（其中 `edit` 先在内存中读取原文件推演替换后的完整源码再解析校验）；
+   - **仅拦两类硬错误、明确放行工程化写法**：仅拦截 ① TypeScript 语法解析错误；② 字面量恒真假断言（如 `expect(true).toBe(true)`、`expect(1).toBe(1)`、`assert.ok(true)` 等静态字面量自比）；明确放行 Page Object 封装、公共辅助模块、`test.skip` 与循环内断言。
+4. **模块 4：`src/main/services/test-runner.ts`（`run_tests` 双轨脚本执行与按编号复用引擎）**
+   - **同版本锁齐与零外部 Node 依赖执行**：安装与 `@playwright/mcp` 所依赖 `playwright` 精确锁齐同版本（`1.66.0-alpha-2026-11-09`）的 `@playwright/test` 以及纯 TS `vitest`（同步加入 `package.json` `build.asarUnpack`），通过 `process.execPath` + `ELECTRON_RUN_AS_NODE=1` 与宿主模块解析运行，使外部异构后端项目零 Node 依赖即可直接跑通；
+   - **`run_tests` 工具注册与按编号精准挑跑**：注册 `run_tests` 工具，支持跑全部套件、指定单个测试文件，或传入 `caseIds: string[]`（映射 `-g` 按 `TC-xxx` 用例编号精准筛选复跑），并与当前会话 `AbortSignal`（「停止」按钮）联动跨平台干净回收测试子进程树；
+   - **外部 `.runner-runtime/` CDP 桥接实时直播**：跑 `*.spec.ts` 时在 `suites/` 之外的 `.runner-runtime/` 生成临时配置与 `chromium.connectOverCDP` 桥接连入当前项目右栏受控浏览器（自动滑出右栏浏览器实时同屏直播，自动注入 `baseURL` 与 `storageState.json`，每条用例新建干净上下文/Page 且结束仅关闭测试页不关闭宿主浏览器，`suites/*.spec.ts` 保持 100% 标准代码）；
+   - **被测目录快照告警与运行证据归档**：运行前后对绑定被测项目目录做轻量文件指纹快照比对告警，并将结构化统计结果与失败截图归档至只读 `evidence/runs/*.json`。
+5. **模块 5：右栏 `📄 报告与用例` 视图升级 + 纯 TS 单文件图文 `.html` 导出 + 过程证据徽章 + `verify:m3`**
+   - **右栏 `📄 报告与用例` 视图升级（`WorkPanelRight.tsx`）**：右栏第 3 个页签定名为 **`📄 报告与用例`**，顶栏提供 `测试报告 (reports/)` 与 `测试用例 (cases/)` 极简切换、文档下拉选择、刷新与 `.md` / `.html` 导出；
+   - **安全本地证据图片渲染与放大**：提供安全受控的本地项目证据图片读取能力，彻底修复 Markdown 引用 `evidence/` 本地截图裂图问题并支持点击放大预览；
+   - **纯 TS 单文件图文 `.html` 导出器（`src/main/services/markdown-html-exporter.ts`）**：新建纯 TS 模块（零 Python 依赖），将 Markdown 表格、代码块与本地截图（自动编码内嵌为 Base64 Data URI）渲染为独立可离线打开的单文件图文 `.html`；
+   - **工具卡片过程证据徽章（`ToolActivityGroup.tsx`）**：升级 `ToolActivityGroup.tsx`，为 `http_probe` 与 `run_tests` 工具卡片头部展示直观的 HTTP 状态码徽章与用例 `PASS / FAIL` 统计徽章；
+   - **全自动验证门禁 `scripts/verify-m3.ts`（合入 `package.json` `verify:m3`）**：全自动验证 `cases/` 可写与 `storageState.json` 物理禁读护栏、AST 语法与防假断言门禁（含 `edit` 推演与放行项）、`http_probe` 并发/Cookie 注入零回显/脱敏落盘、无 `package.json` 隔离目录双轨运行器（含 `connectOverCDP`、`caseIds` 精准筛选与被测目录快照零篡改校验）及单文件 Base64 `.html` 导出。
+
 ### 规格四：洁净室版权合规与自动化裸色值门禁
 
 - **100% 洁净室实现**：不拷贝 `PI-Desktop` 源码文件，彻底规避 `LGPL-3.0` 传染。
@@ -111,5 +140,5 @@
 
 1. **Milestone 1（已完成封板 `v0.1.0-m1`）**：对齐四大规格的三栏桌面工作台、用户消息分支树与全场景中断恢复、跨步探查聚合、`path-secret-guard.ts`、原生 Skill/提示词模板生态打通与 `verify:m1` 自动化门禁。
 2. **Milestone 2（已完成封板 `v0.2.0-m2`）**：落地按项目隔离受控浏览器池 `browser-cdp-hub.ts`（含零 DOM 污染 AI 光标动画、演示/极速切换与 `storageState.json` 保存）+ `@playwright/mcp` 共享浏览器桥 + 按项目隔离彩色人工终端池 + 预设厂商瓷砖与多协议 `/models` 自动发现选模工作台 + `TurnProcess` 统一 `Work` 自动折叠时间轴。
-3. **Milestone 3（分支 `feat/milestone-3`）**：落地 `http_probe` 脱敏取证（复用 `storageState.json`）+ 放宽版 `ast-assertion-gate.ts` + 内置 `Vitest`/`Playwright` 运行器（右栏实时同步画面 + 被测目录前后快照校验）+ 带源码行号归因的测试报告预览与导出。
+3. **Milestone 3（分支 `feat/milestone-3`）**：在已完成项目隔离附件/`/ Skills` 浮层、原生右键菜单、运行中待发队列与 `steer` 转向气泡及右栏双向平滑抽屉基础上，落地打包路径修复与 `cases/` 用例持久层、`qa-agent-extension.ts` 抽离与 4 份内置 Skill 升级、`http_probe` 并发脱敏取证、放宽版 `ast-assertion-gate.ts`、基于 `connectOverCDP` 的内置 `Vitest`/`Playwright` 双轨运行器（支持 `caseIds` 挑跑 + 被测目录前后快照校验）、右栏 `📄 报告与用例` 视图与纯 TS 单文件 Base64 图文 `.html` 导出及 `verify:m3` 门禁。
 4. **Milestone 4（分支 `feat/milestone-4`）**：外部独立被测项目端到端闭环验收 + Windows `.exe` / macOS `.dmg` 打包验证 + 一键替换参考项目 `tokens.css` 色系与 `BrandLogo`。

@@ -12,7 +12,7 @@
 
 2. **100% 零原生编译枷锁 & 严防连锁副作用**
    - **全仓严禁引入 Rust 或任何需要 `node-gyp` / `electron-rebuild` 编译的 C++ `.node` 原生模块**（如 `node-pty`、`better-sqlite3` 等）。
-   - 可选只读 SQLite 统一使用内置 `node:sqlite`；跨平台终端统一使用纯 Node `child_process` 流桥接并默认注入 `FORCE_COLOR=1`。
+   - 跨平台终端统一使用纯 Node `child_process` 流桥接并默认注入 `FORCE_COLOR=1`；数据状态验证统一走受控 HTTP 接口读写回查，不设冗余本地查库工具。
    - 严禁启用会拦截 `Vitest` `worker_threads` 或导致 `Playwright` 子进程异常的 `node --permission` 实验性开关。
 
 3. **Pi 原生与活跃社区优先，100% 纯本地免云账号**
@@ -25,9 +25,13 @@
    - 纯前端（Web UI）、纯后端（HTTP API）与全栈项目均为一等公民；测试运行器必须直接复用 `pi-qa-harness` 内置的 `vitest` 与 `@playwright/test` 依赖，**严禁要求 Go / Python / Java / Rust 等外部被测项目自行安装 Node 测试包**。
    - 会话缓存必须以规范化 `path.resolve(sessionFile)` 为主键（严禁用 Windows 下恒为 `0` 的 `ino` 做主键）；窗口标题栏、子进程拉起与打包配置默认按 **Windows + macOS 双平台开箱即用** 标准实现。
 
-5. **真多轮对话主控 + 重要变更即时同步文档**
+5. **真多轮对话主控 + 测试闭环四步纪律 + 重要变更即时同步文档**
    - 应用核心交互永远是人与单一持久化 Pi `AgentSession` 的自由多轮对话（完整支持 `< 1 / 2 >` 会话树分支、原位编辑重发与全场景中止撤回恢复），严禁退化为死板的单向批处理脚本。
-   - 严格坚守两道测试纪律：**① 开测前先结合项目文档输出《待测用例清单》由用户确认；② 既有测试脚本跑红且疑似业务缺陷时，严禁私自改松断言抹绿**。
+   - 严格坚守写实对话驱动的四步测试纪律：
+     1. **① 先弄清楚**：缺待测地址、测试账号或文档未定义判定标准时先一次性问清，严禁瞎猜编造；
+     2. **② 用例确认落盘**：按完整业务闭环与同动作多样本合并原则，输出带统一编号 `TC-UI-xxx` / `TC-API-xxx` 的中文《测试用例清单》，用户确认后保存至 `qa-workspace/projects/<slug>/cases/`，范围未变时跨会话直接复用；
+     3. **③ 首次真实摸索、同步生成脚本**：无匹配脚本时严禁盲猜页面直接写脚本充数，须先通过右栏受控浏览器 MCP / `http_probe` 真实摸索跑通，再同步生成保留同编号的标准脚本存入 `suites/`；
+     4. **④ 按编号复用与四类归因更新**：后续在对话中通过 `run_tests` 复用脚本并支持按 `caseIds` 精准挑跑；遇失败严格区分四类归因——`FAIL_PRODUCT`（真缺陷，严禁私自改松断言抹绿，须附源码行号写报告）、`FAIL_AUTOMATION`（页面/需求正常改版导致选择器或预期过时，允许 `edit` 更新脚本）、`ENV_BLOCKED`（引导右栏终端起服务或手动登录存态）、`REQUIREMENT_GAP`（文档空白或歧义，询问用户定夺）。
    - 架构调整、关键决策与跨里程碑契约必须同步更新至 [`docs/BLUEPRINT.md`](./docs/BLUEPRINT.md)。
 
 ---
@@ -36,16 +40,22 @@
 
 1. **只读项目边界与敏感密钥黑名单（`src/main/guards/path-secret-guard.ts`）**
    - 彻底禁用 Agent 侧的 `bash` 与 `powershell` 工具。
-   - 原生只读工具（`read` / `grep` / `find` / `ls`）严格限制在 **当前绑定被测项目目录**、**当前项目 `qa-workspace/<slug>/`** 与 **动态汇总的已注册只读 Skill / Prompt 目录** 内，拦截一切 `..` 越界与符号链接逃逸。
-   - 物理拉黑 `.env`（含 `.env.*`）、`*.pem`、`*.key`、`*.p12`、`*.pfx`、`*secret*`、`*credential*` 等敏感密钥文件，仅白名单放行 `.env.example` / `.env.sample` / `.env.template`；目录检索输出中的敏感文件名行必须自动脱敏过滤。
+   - 原生只读工具（`read` / `grep` / `find` / `ls`）严格限制在 **当前绑定被测项目目录**、**当前项目 `qa-workspace/projects/<slug>/`** 与 **动态汇总的已注册只读 Skill / Prompt 目录** 内，拦截一切 `..` 越界与符号链接逃逸。
+   - 物理拉黑 `.env`（含 `.env.*`）、`*.pem`、`*.key`、`*.p12`、`*.pfx`、`*secret*`、`*credential*` 等敏感密钥文件以及登录态明文文件 `evidence/auth/storageState.json`（禁止模型通过 `read` / `grep` 读取明文），仅白名单放行 `.env.example` / `.env.sample` / `.env.template`；目录检索输出中的敏感文件名行必须自动脱敏过滤。
 
-2. **写权限隔离、证据防伪与脚本纯净契约**
-   - 模型的 `write` / `edit` 工具 **仅允许写入 `qa-workspace/<slug>/suites/` 与 `qa-workspace/<slug>/reports/`**；被测项目源码与宿主自动采集的 `qa-workspace/<slug>/evidence/`（真实截图、Console/Network 报错、HTTP 脱敏收据、`storageState.json`、运行结果 JSON）对模型 **严格只读**。
+2. **写权限隔离、五类项目工作区边界、证据防伪与脚本纯净契约**
+   - 每个绑定项目隔离工作区 `qa-workspace/projects/<slug>/` 包含五类职责目录：
+     - `sessions/`：会话持久化记录；
+     - **`cases/`**：确认后的中文《测试用例》Markdown，对模型 `write` / `edit` 放行，跨会话持久复用；
+     - **`suites/`**：标准 Playwright / Vitest 测试脚本，对模型 `write` / `edit` 放行；
+     - **`reports/`**：结构化《测试报告》，对模型 `write` / `edit` 放行；
+     - **`evidence/` 与 `attachments/`**：宿主自动采集的真实截图、Console/Network 异常、HTTP 脱敏收据、套件运行回执、`storageState.json` 及用户导入附件，与被测项目源码同级对模型 **严格只读**（其中 `evidence/auth/storageState.json` 进一步物理拉黑，禁止模型通过 `read` / `grep` 读取明文）。
    - `browser-cdp-hub.ts` 必须自动跟踪最新活跃的 `Page` Target 切换 `Screencast` 画面源，确保外部跑标准 `*.spec.ts` 开新上下文时同样在右栏实时直播，且生成的 `*.spec.ts` 保持 **100% 零私有胶水的标准 Playwright 代码**；运行测试前后须做被测目录快照对比告警；`storageState.json` 在 Playwright 运行器与同源 `http_probe` 中自动复用。
 
 3. **换肤解耦、单文件体积控制与 Electron 打包规范**
    - **裸色值零容忍**：除 `src/renderer/styles/tokens.css` 外禁止出现任何硬编码 `#hex` / `rgb()` / `hsl()` 色值（每次提交前必过 `npm run lint:tokens`）；品牌标识集中在 `src/renderer/components/BrandLogo.tsx`。
    - **模块化拆分**：按职责拆分为独立精悍模块，严禁继续堆砌超长巨型单文件。
+   - **打包态工作区路径红线**：当 `app.isPackaged === true` 时，`ConfigStore` 必须将 `qa-workspace` 落于系统可写目录 `path.join(app.getPath("userData"), "qa-workspace")`，严禁指向只读 `app.asar` 内部。
    - **子进程防弹窗与资源解包**：`process.execPath` 拉起 Node 脚本时强制注入 `ELECTRON_RUN_AS_NODE=1`；受控浏览器优先复用系统 `msedge` / `chrome`；`electron-builder` 必须将 `skills/` 列入 `extraResources` 并解包相关子进程依赖。
 
 ---
