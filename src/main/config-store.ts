@@ -171,6 +171,7 @@ export class ConfigStore {
   ensureProjectWorkspaceDirs(slug: string): {
     projectWorkspaceDir: string;
     sessionsDir: string;
+    casesDir: string;
     suitesDir: string;
     reportsDir: string;
     evidenceDir: string;
@@ -178,6 +179,7 @@ export class ConfigStore {
   } {
     const projectWorkspaceDir = path.join(this.qaWorkspaceRoot, "projects", slug);
     const sessionsDir = path.join(projectWorkspaceDir, "sessions");
+    const casesDir = path.join(projectWorkspaceDir, "cases");
     const suitesDir = path.join(projectWorkspaceDir, "suites");
     const reportsDir = path.join(projectWorkspaceDir, "reports");
     const evidenceDir = path.join(projectWorkspaceDir, "evidence");
@@ -186,6 +188,7 @@ export class ConfigStore {
     for (const d of [
       projectWorkspaceDir,
       sessionsDir,
+      casesDir,
       suitesDir,
       reportsDir,
       evidenceDir,
@@ -196,6 +199,7 @@ export class ConfigStore {
     return {
       projectWorkspaceDir,
       sessionsDir,
+      casesDir,
       suitesDir,
       reportsDir,
       evidenceDir,

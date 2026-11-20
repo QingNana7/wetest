@@ -398,7 +398,11 @@ export function resolvePromptAttachments(
       );
     }
 
-    if (isBlockedSecretPath(resolvedPath) || isBlockedSecretPath(path.basename(resolvedPath))) {
+    if (
+      isBlockedSecretPath(resolvedPath) ||
+      isBlockedSecretPath(path.basename(resolvedPath)) ||
+      isBlockedSecretPath(stripAttachmentUuidPrefix(path.basename(resolvedPath)))
+    ) {
       throw new Error(
         `敏感密钥保护拦截：禁止投递敏感文件 "${path.basename(resolvedPath)}"。`
       );
@@ -554,34 +558,116 @@ export function extractAttachmentsAndCleanText(
   return { cleanText, attachments };
 }
 
+const WORKSPACE_KNOWN_SUBDIRS = new Set([
+  "sessions",
+  "cases",
+  "suites",
+  "reports",
+  "evidence",
+  "attachments",
+]);
+
+function sameResolvedPath(a: string, b: string): boolean {
+  const normA = path.resolve(a);
+  const normB = path.resolve(b);
+  return process.platform === "win32"
+    ? normA.toLowerCase() === normB.toLowerCase()
+    : normA === normB;
+}
+
+function sameSlugSegment(a: string, b: string): boolean {
+  return process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
+}
+
 /**
- * Normalizes `qa-workspace/<subpath>` arguments on read-only FS tools and browser upload tools
- * to the active project's isolated `projectWorkspaceDir` when `sessionCwd` is an external `rootDir`.
+ * Normalizes `qa-workspace/...`, `qa-workspace/<slug>/...`, and `qa-workspace/projects/<slug>/...`
+ * arguments on FS tools and MCP browser upload/output tools to the active project's isolated
+ * `projectWorkspaceDir`. When `sessionCwd !== projectWorkspaceDir`, never falls back to a stale
+ * `qa-workspace/` folder inside the external read-only repository.
  */
 export function rewriteWorkspaceAliasInToolArgs(
   inputObj: Record<string, unknown>,
   sessionCwd: string,
   projectWorkspaceDir: string
 ): void {
+  const resolvedWsDir = path.resolve(projectWorkspaceDir);
+  const projectSlug = path.basename(resolvedWsDir);
+  const wsParentDir = path.dirname(resolvedWsDir);
+  const qaWorkspaceRoot =
+    path.basename(wsParentDir).toLowerCase() === "projects"
+      ? path.dirname(wsParentDir)
+      : wsParentDir;
+  const cwdIsWorkspace = sameResolvedPath(sessionCwd, resolvedWsDir);
+
   const expandOne = (raw: string): string => {
     const trimmed = raw.trim();
-    const posix = trimmed.replace(/\\/g, "/");
-    if (!posix.startsWith("qa-workspace/") || posix.startsWith("qa-workspace/projects/")) {
+    if (!trimmed) return raw;
+    const posix = trimmed.replace(/\\/g, "/").replace(/^(?:\.\/)+/, "");
+
+    if (posix === "qa-workspace" || posix === "qa-workspace/") {
+      if (cwdIsWorkspace) {
+        const directCandidate = path.resolve(sessionCwd, trimmed);
+        if (fs.existsSync(directCandidate)) {
+          return raw;
+        }
+      }
+      return resolvedWsDir;
+    }
+
+    if (!posix.startsWith("qa-workspace/")) {
       return raw;
     }
-    const directCandidate = path.resolve(sessionCwd, trimmed);
-    if (fs.existsSync(directCandidate)) {
-      return raw;
+
+    if (cwdIsWorkspace) {
+      const directCandidate = path.resolve(sessionCwd, trimmed);
+      if (fs.existsSync(directCandidate)) {
+        return raw;
+      }
     }
-    const subPath = posix.slice("qa-workspace/".length);
-    return path.join(projectWorkspaceDir, subPath);
+
+    const afterPrefix = posix.slice("qa-workspace/".length).replace(/\/+$/, "");
+    if (!afterPrefix) {
+      return resolvedWsDir;
+    }
+
+    if (afterPrefix === "projects") {
+      return path.join(qaWorkspaceRoot, "projects");
+    }
+
+    if (afterPrefix.startsWith("projects/")) {
+      const afterProjects = afterPrefix.slice("projects/".length);
+      const slashIdx = afterProjects.indexOf("/");
+      const targetSlug = slashIdx === -1 ? afterProjects : afterProjects.slice(0, slashIdx);
+      const rest = slashIdx === -1 ? "" : afterProjects.slice(slashIdx + 1);
+      if (sameSlugSegment(targetSlug, projectSlug)) {
+        return rest ? path.join(resolvedWsDir, rest) : resolvedWsDir;
+      }
+      return path.join(qaWorkspaceRoot, "projects", afterProjects);
+    }
+
+    const slashIdx = afterPrefix.indexOf("/");
+    const firstSeg = slashIdx === -1 ? afterPrefix : afterPrefix.slice(0, slashIdx);
+    const rest = slashIdx === -1 ? "" : afterPrefix.slice(slashIdx + 1);
+
+    if (sameSlugSegment(firstSeg, projectSlug)) {
+      if (!WORKSPACE_KNOWN_SUBDIRS.has(firstSeg.toLowerCase())) {
+        return rest ? path.join(resolvedWsDir, rest) : resolvedWsDir;
+      }
+      // Edge case: project slug itself matches a known subdir name (e.g. "cases")
+      const nextSeg = rest.split("/")[0]?.toLowerCase() ?? "";
+      if (nextSeg && WORKSPACE_KNOWN_SUBDIRS.has(nextSeg)) {
+        return path.join(resolvedWsDir, rest);
+      }
+    }
+
+    return path.join(resolvedWsDir, afterPrefix);
   };
 
   if (typeof inputObj.path === "string" && inputObj.path.trim()) {
     inputObj.path = expandOne(inputObj.path);
   }
-  for (const singleKey of ["file", "filePath"]) {
-    if (typeof inputObj[singleKey] === "string") {
+  for (const singleKey of ["file", "filePath", "filename"]) {
+    if (typeof inputObj[singleKey] === "string" && (inputObj[singleKey] as string).trim()) {
       inputObj[singleKey] = expandOne(inputObj[singleKey] as string);
     }
   }

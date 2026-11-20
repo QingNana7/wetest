@@ -573,7 +573,9 @@ function registerIpcHandlers(): void {
 }
 
 app.whenReady().then(async () => {
-  configStore = new ConfigStore();
+  configStore = new ConfigStore(
+    app.isPackaged ? path.join(app.getPath("userData"), "qa-workspace") : undefined
+  );
   const initialProj = configStore.getActiveProject();
   const initialDirs = configStore.ensureProjectWorkspaceDirs(initialProj?.slug ?? "_unbound");
 

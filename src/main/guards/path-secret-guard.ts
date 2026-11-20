@@ -39,6 +39,7 @@ const EXACT_SECRET_FILENAMES = new Set([
   "id_dsa",
   "id_ecdsa",
   "id_ed25519",
+  "storagestate.json",
 ]);
 
 export interface GuardBoundaryContext {
@@ -104,16 +105,19 @@ export function isInsideDirectory(candidateAbsPath: string, rootDir: string): bo
 
 /**
  * Determine whether a filename or relative path segment refers to a sensitive
- * secret/credential file. Explicitly allows `.env.example` / `.env.sample` / `.env.template`.
+ * secret/credential/auth-state file. Explicitly allows `.env.example` / `.env.sample` / `.env.template`.
  */
 export function isBlockedSecretPath(filePath: string): boolean {
   const normalized = filePath.replace(/\\/g, "/");
   const segments = normalized.split("/").filter(Boolean);
   if (segments.length === 0) return false;
 
-  for (const seg of segments) {
-    const lower = seg.toLowerCase();
+  for (let i = 0; i < segments.length; i++) {
+    const lower = segments[i].toLowerCase();
     if (lower === ".aws" || lower === ".ssh" || lower === ".gnupg") {
+      return true;
+    }
+    if (lower === "evidence" && i + 1 < segments.length && segments[i + 1].toLowerCase() === "auth") {
       return true;
     }
   }
@@ -150,6 +154,20 @@ export function isBlockedSecretPath(filePath: string): boolean {
   return false;
 }
 
+function isBlockedSecretGlobPattern(pattern: string): boolean {
+  if (isBlockedSecretPath(pattern)) {
+    return true;
+  }
+  const stripped = pattern.replace(/[*?[\]{}]+/g, "").trim();
+  if (!stripped) return false;
+  if (isBlockedSecretPath(stripped)) {
+    return true;
+  }
+  const strippedSegments = stripped.replace(/\\/g, "/").split("/").filter(Boolean);
+  const strippedBase = (strippedSegments[strippedSegments.length - 1] ?? "").toLowerCase();
+  return strippedBase === "storagestate";
+}
+
 export function evaluateToolCallGuard(
   toolName: string,
   input: Record<string, unknown>,
@@ -181,20 +199,29 @@ export function evaluateToolCallGuard(
       };
     }
 
-    if (isBlockedSecretPath(rawPath) || isBlockedSecretPath(path.basename(resolved))) {
+    if (
+      isBlockedSecretPath(rawPath) ||
+      isBlockedSecretPath(resolved) ||
+      isBlockedSecretPath(path.basename(resolved))
+    ) {
       return {
         allowed: false,
         resolvedPath: resolved,
-        reason: `敏感密钥保护拦截：禁止读取密钥或环境变量私钥文件 "${rawPath}"（仅允许读取 .env.example / .env.sample / .env.template）。`,
+        reason: `敏感密钥保护拦截：禁止读取密钥、环境变量私钥或登录态明文文件 "${rawPath}"（仅允许读取 .env.example / .env.sample / .env.template）。`,
       };
     }
 
-    const globArg = typeof input.glob === "string" ? input.glob : typeof input.pattern === "string" && toolName === "find" ? input.pattern : undefined;
-    if (globArg && isBlockedSecretPath(globArg)) {
+    const globArg =
+      typeof input.glob === "string"
+        ? input.glob
+        : typeof input.pattern === "string" && toolName === "find"
+          ? input.pattern
+          : undefined;
+    if (globArg && isBlockedSecretGlobPattern(globArg)) {
       return {
         allowed: false,
         resolvedPath: resolved,
-        reason: `敏感密钥保护拦截：禁止通过匹配模式 "${globArg}" 枚举敏感密钥文件。`,
+        reason: `敏感密钥保护拦截：禁止通过匹配模式 "${globArg}" 枚举敏感密钥或登录态文件。`,
       };
     }
 
@@ -211,15 +238,17 @@ export function evaluateToolCallGuard(
     }
 
     const resolved = resolveCanonicalCandidate(rawPath, ctx.sessionCwd);
+    const casesDir = path.join(ctx.projectWorkspaceDir, "cases");
     const suitesDir = path.join(ctx.projectWorkspaceDir, "suites");
     const reportsDir = path.join(ctx.projectWorkspaceDir, "reports");
     const evidenceDir = path.join(ctx.projectWorkspaceDir, "evidence");
+    const attachmentsDir = path.join(ctx.projectWorkspaceDir, "attachments");
 
     if (ctx.targetRootDir && isInsideDirectory(resolved, ctx.targetRootDir)) {
       return {
         allowed: false,
         resolvedPath: resolved,
-        reason: `只读红线拦截：严禁修改被测项目目录内的任何文件（"${rawPath}"）。测试代码与报告必须写入 ${suitesDir} 或 ${reportsDir}。`,
+        reason: `只读红线拦截：严禁修改被测项目目录内的任何文件（"${rawPath}"）。测试用例、测试脚本与报告必须写入 ${casesDir}、${suitesDir} 或 ${reportsDir}。`,
       };
     }
 
@@ -231,18 +260,32 @@ export function evaluateToolCallGuard(
       };
     }
 
+    if (isInsideDirectory(resolved, attachmentsDir)) {
+      return {
+        allowed: false,
+        resolvedPath: resolved,
+        reason: `附件防伪拦截：attachments/ 目录为用户导入只读附件区，禁止模型写入或篡改（"${rawPath}"）。`,
+      };
+    }
+
     const inWritableScope =
-      isInsideDirectory(resolved, suitesDir) || isInsideDirectory(resolved, reportsDir);
+      isInsideDirectory(resolved, casesDir) ||
+      isInsideDirectory(resolved, suitesDir) ||
+      isInsideDirectory(resolved, reportsDir);
 
     if (!inWritableScope) {
       return {
         allowed: false,
         resolvedPath: resolved,
-        reason: `写边界拦截：工具 "${toolName}" 仅允许写入 qa-workspace/<项目>/suites/ 或 reports/ 目录（当前目标：${rawPath}）。`,
+        reason: `写边界拦截：工具 "${toolName}" 仅允许写入 qa-workspace/projects/<项目>/cases/、suites/ 或 reports/ 目录（当前目标：${rawPath}）。`,
       };
     }
 
-    if (isBlockedSecretPath(rawPath) || isBlockedSecretPath(path.basename(resolved))) {
+    if (
+      isBlockedSecretPath(rawPath) ||
+      isBlockedSecretPath(resolved) ||
+      isBlockedSecretPath(path.basename(resolved))
+    ) {
       return {
         allowed: false,
         resolvedPath: resolved,
@@ -329,11 +372,15 @@ function evaluateMcpToolGuard(
           reason: `路径越界拦截：浏览器文件上传工具 "${toolName}" 禁止读取绑定项目与工作区之外的文件（目标：${rawUploadPath}）。`,
         };
       }
-      if (isBlockedSecretPath(rawUploadPath) || isBlockedSecretPath(path.basename(resolved))) {
+      if (
+        isBlockedSecretPath(rawUploadPath) ||
+        isBlockedSecretPath(resolved) ||
+        isBlockedSecretPath(path.basename(resolved))
+      ) {
         return {
           allowed: false,
           resolvedPath: resolved,
-          reason: `敏感密钥保护拦截：禁止通过浏览器上传敏感密钥或 .env 文件 "${rawUploadPath}"。`,
+          reason: `敏感密钥保护拦截：禁止通过浏览器上传敏感密钥、登录态或 .env 文件 "${rawUploadPath}"。`,
         };
       }
     }
@@ -345,6 +392,7 @@ function evaluateMcpToolGuard(
   if (typeof input.filename === "string" && input.filename.trim()) {
     const rawFilename = input.filename.trim();
     const resolvedFromWorkspace = resolveCanonicalCandidate(rawFilename, ctx.projectWorkspaceDir);
+    const casesDir = path.join(ctx.projectWorkspaceDir, "cases");
     const suitesDir = path.join(ctx.projectWorkspaceDir, "suites");
     const reportsDir = path.join(ctx.projectWorkspaceDir, "reports");
     const evidenceDir = path.join(ctx.projectWorkspaceDir, "evidence");
@@ -366,6 +414,7 @@ function evaluateMcpToolGuard(
     }
 
     const inWritableScope =
+      isInsideDirectory(resolvedFromWorkspace, casesDir) ||
       isInsideDirectory(resolvedFromWorkspace, suitesDir) ||
       isInsideDirectory(resolvedFromWorkspace, reportsDir);
 
@@ -373,12 +422,13 @@ function evaluateMcpToolGuard(
       return {
         allowed: false,
         resolvedPath: resolvedFromWorkspace,
-        reason: `写边界拦截：工具 "${toolName}" 显式指定 filename 时仅允许写入 suites/ 或 reports/ 目录（当前目标：${rawFilename}）。`,
+        reason: `写边界拦截：工具 "${toolName}" 显式指定 filename 时仅允许写入 cases/、suites/ 或 reports/ 目录（当前目标：${rawFilename}）。`,
       };
     }
 
     if (
       isBlockedSecretPath(rawFilename) ||
+      isBlockedSecretPath(resolvedFromWorkspace) ||
       isBlockedSecretPath(path.basename(resolvedFromWorkspace))
     ) {
       return {
@@ -394,9 +444,27 @@ function evaluateMcpToolGuard(
   return { allowed: true };
 }
 
+function extractCandidatePathFromToolLine(toolName: string, trimmedLine: string): string {
+  if (toolName === "grep") {
+    const matchLine = /^(.+?):\d+:/.exec(trimmedLine);
+    if (matchLine) {
+      return matchLine[1].replace(/[\\/]+$/, "");
+    }
+    const contextLine = /^(.+?)-\d+-(?:\s|$)/.exec(trimmedLine);
+    if (contextLine) {
+      return contextLine[1].replace(/[\\/]+$/, "");
+    }
+    const colonFallback = /^((?:[a-zA-Z]:[\\/])?[^:]+):/.exec(trimmedLine);
+    if (colonFallback) {
+      return colonFallback[1].replace(/[\\/]+$/, "");
+    }
+  }
+  return trimmedLine.replace(/[\\/]+$/, "");
+}
+
 /**
  * Scrubs lines referencing blocked secret files from directory-wide `grep` / `find` / `ls` results
- * so secrets inside `.env` or `*.pem` can never leak through wildcard searches.
+ * so secrets inside `.env`, `*.pem`, or `evidence/auth/storageState.json` can never leak through wildcard searches.
  */
 export function scrubSecretPathsFromToolOutput(toolName: string, text: string): string {
   if (!READ_ONLY_FS_TOOLS.has(toolName) || toolName === "read" || !text) {
@@ -407,10 +475,10 @@ export function scrubSecretPathsFromToolOutput(toolName: string, text: string): 
   const filtered = lines.map((line) => {
     const trimmed = line.trim();
     if (!trimmed) return line;
-    // Match `path/to/.env:12:...` (grep) or `path/to/.env` (find/ls)
-    const candidateToken = trimmed.split(":")[0]?.replace(/\/$/, "") ?? "";
+    const candidateToken = extractCandidatePathFromToolLine(toolName, trimmed);
     if (candidateToken && isBlockedSecretPath(candidateToken)) {
-      return `[REDACTED_SECRET_FILE: ${path.basename(candidateToken)}]`;
+      const displayBase = path.posix.basename(candidateToken.replace(/\\/g, "/")) || candidateToken;
+      return `[REDACTED_SECRET_FILE: ${displayBase}]`;
     }
     return line;
   });
