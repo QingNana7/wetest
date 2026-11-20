@@ -53,6 +53,15 @@ export const SingleCardRow: React.FC<{
         </div>
 
         <div className="activity-header-right">
+          {card.badges &&
+            card.badges.map((b, idx) => (
+              <span
+                key={`${b.label}-${idx}`}
+                className={b.tone === "neutral" ? "badge-pill" : `badge-pill ${b.tone}`}
+              >
+                {b.label}
+              </span>
+            ))}
           {card.durationMs !== undefined && (
             <span style={{ fontSize: 11, color: "var(--ds-text-faint)" }}>
               {formatMs(card.durationMs)}

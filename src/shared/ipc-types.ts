@@ -96,6 +96,13 @@ export interface SessionSummary {
   isStreaming: boolean;
 }
 
+export type UiToolBadgeTone = "neutral" | "brand" | "pass" | "warn" | "fail";
+
+export interface UiToolBadge {
+  label: string;
+  tone: UiToolBadgeTone;
+}
+
 export interface UiToolCard {
   toolCallId: string;
   toolName: string;
@@ -104,6 +111,7 @@ export interface UiToolCard {
   argsPreview: string;
   resultPreview?: string;
   reportFilePath?: string;
+  badges?: UiToolBadge[];
   durationMs?: number;
   startedAt: string;
   completedAt?: string;

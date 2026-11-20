@@ -14,6 +14,7 @@ import {
 } from "./guards/path-secret-guard.js";
 import type { BrowserCdpHub } from "./services/browser-cdp-hub.js";
 import { rewriteWorkspaceAliasInToolArgs } from "./services/composer-attachments.js";
+import { createHttpProbeToolDefinition } from "./tools/http-probe.js";
 
 export type { WorkspaceDocKind };
 
@@ -70,6 +71,7 @@ export interface QaGuardrailExtensionOptions {
   projectWorkspaceDir: string;
   guardCtx: GuardBoundaryContext;
   browserHub?: BrowserCdpHub;
+  getProjectProfile?: () => ProjectProfile | null;
   getSessionFile: () => string;
   getActiveProjectId: () => string;
   hasPendingSteering: () => boolean;
@@ -109,6 +111,15 @@ export function createQaGuardrailExtension(
   } = options;
 
   return (pi: ExtensionAPI) => {
+    pi.registerTool(
+      createHttpProbeToolDefinition({
+        sessionCwd,
+        projectWorkspaceDir,
+        guardCtx,
+        getProjectProfile: () => options.getProjectProfile?.() ?? null,
+      })
+    );
+
     pi.on("tool_call", async (event) => {
       if (hasPendingSteering()) {
         return {

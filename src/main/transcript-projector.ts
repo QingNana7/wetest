@@ -4,6 +4,7 @@ import { parseSkillBlock, type SessionManager } from "@earendil-works/pi-coding-
 import type {
   UiChatMessage,
   UiMessageAttachment,
+  UiToolBadge,
   UiToolCard,
   UiWorkStep,
 } from "../shared/ipc-types.js";
@@ -14,6 +15,7 @@ import {
   rewriteWorkspaceAliasInToolArgs,
 } from "./services/composer-attachments.js";
 import { computeUserRevisionMap, type UserRevisionInfo } from "./session-tree-ops.js";
+import { redactHttpProbeArgsForPreview } from "./tools/http-probe.js";
 
 export function compactDisplayPath(
   rawPath: string,
@@ -62,6 +64,18 @@ export function formatToolArgsSummary(
   sessionCwd?: string,
   projectWorkspaceDir?: string
 ): string {
+  if (toolName === "http_probe") {
+    const method =
+      typeof args.method === "string" && args.method.trim()
+        ? args.method.trim().toUpperCase()
+        : "GET";
+    const url = typeof args.url === "string" ? args.url.trim() : "";
+    const concurrency =
+      typeof args.concurrency === "number" && args.concurrency > 1
+        ? args.concurrency
+        : 1;
+    return `${method} ${url}${concurrency > 1 ? ` ×${concurrency}` : ""}`.trim();
+  }
   if (typeof args.path === "string") {
     let normalizedPath = args.path;
     if (sessionCwd && projectWorkspaceDir) {
@@ -296,7 +310,13 @@ export function projectSessionTranscript(
 
   const toolResultById = new Map<
     string,
-    { text: string; isError: boolean; durationMs?: number; timestamp?: number }
+    {
+      text: string;
+      isError: boolean;
+      durationMs?: number;
+      timestamp?: number;
+      badges?: UiToolBadge[];
+    }
   >();
 
   for (const { msg } of items) {
@@ -307,12 +327,24 @@ export function projectSessionTranscript(
         isError: boolean;
         durationMs?: number;
         timestamp?: number;
+        details?: { badges?: unknown };
       };
+      const rawBadges = tr.details?.badges;
+      const badges = Array.isArray(rawBadges)
+        ? rawBadges.filter(
+            (b): b is UiToolBadge =>
+              Boolean(b) &&
+              typeof b === "object" &&
+              typeof (b as UiToolBadge).label === "string" &&
+              typeof (b as UiToolBadge).tone === "string"
+          )
+        : undefined;
       toolResultById.set(tr.toolCallId, {
         text: extractTextFromContent(tr.content),
         isError: Boolean(tr.isError),
         durationMs: tr.durationMs,
         timestamp: tr.timestamp,
+        badges: badges && badges.length > 0 ? badges : undefined,
       });
     }
   }
@@ -470,14 +502,18 @@ export function projectSessionTranscript(
             stepMaxToolEndMs = tcEndMs;
           }
 
+          const safePreviewObj =
+            tc.name === "http_probe" ? redactHttpProbeArgsForPreview(argsObj) : argsObj;
+
           return {
             toolCallId: tc.id,
             toolName: tc.name,
             status,
             summary: formatToolArgsSummary(tc.name, argsObj, sessionCwd, projectWorkspaceDir),
-            argsPreview: JSON.stringify(argsObj, null, 2),
+            argsPreview: JSON.stringify(safePreviewObj, null, 2),
             resultPreview: tr?.text.slice(0, 1200),
             reportFilePath,
+            badges: tr?.badges,
             durationMs: tr?.durationMs,
             startedAt: stepIsoTs,
             completedAt: tr ? new Date(tcEndMs).toISOString() : undefined,

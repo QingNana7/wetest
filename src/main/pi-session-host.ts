@@ -31,6 +31,7 @@ import type {
   SkillItem,
   ToastNotice,
   UiMessageAttachment,
+  UiToolBadge,
   UiToolCard,
   UiWorkStep,
 } from "../shared/ipc-types.js";
@@ -64,6 +65,7 @@ import {
 } from "./services/composer-attachments.js";
 import { createPlaywrightMcpExtensionFactories } from "./services/playwright-mcp-bridge.js";
 import { resolveBundledSkillsDir } from "./subprocess-env.js";
+import { redactHttpProbeArgsForPreview } from "./tools/http-probe.js";
 import {
   cleanUserDisplayText,
   extractTextFromContent,
@@ -185,12 +187,18 @@ export class PiSessionHost {
       skillDirs: [...skillDirs],
     };
 
+    const getLatestProject = (): ProjectProfile | null =>
+      effectiveProjectId === "_unbound"
+        ? null
+        : (this.getProjectContext(effectiveProjectId).project ?? project);
+
     const guardrailExtension = createQaGuardrailExtension({
       sessionCwd,
       effectiveProjectId,
       projectWorkspaceDir,
       guardCtx,
       browserHub: this.browserHub,
+      getProjectProfile: getLatestProject,
       getSessionFile,
       getActiveProjectId: () => this.configStore.getActiveProject()?.id ?? "_unbound",
       hasPendingSteering,
@@ -240,7 +248,7 @@ export class PiSessionHost {
       extensionFactories: [guardrailExtension, ...mcpFactories],
       appendSystemPromptOverride: (base) => [
         ...base,
-        buildQaAppendPrompt(project, projectWorkspaceDir),
+        buildQaAppendPrompt(getLatestProject(), projectWorkspaceDir),
       ],
     });
 
@@ -486,7 +494,7 @@ export class PiSessionHost {
       modelRuntime: this.catalogService.modelRuntime,
       model: selectedModel,
       thinkingLevel: settings.thinkingLevel,
-      tools: ["read", "grep", "find", "ls", "write", "edit", "mcp__playwright__*"],
+      tools: ["read", "grep", "find", "ls", "write", "edit", "http_probe", "mcp__playwright__*"],
       excludeTools: [
         "bash",
         "powershell",
@@ -613,6 +621,8 @@ export class PiSessionHost {
         string,
         unknown
       >;
+      const safePreviewObj =
+        ev.toolName === "http_probe" ? redactHttpProbeArgsForPreview(argsObj) : argsObj;
       record.toolStartMsById.set(ev.toolCallId, Date.now());
       record.liveToolCards = [
         ...record.liveToolCards,
@@ -626,7 +636,7 @@ export class PiSessionHost {
             record.session.sessionManager.getCwd(),
             record.projectWorkspaceDir
           ),
-          argsPreview: JSON.stringify(argsObj, null, 2),
+          argsPreview: JSON.stringify(safePreviewObj, null, 2),
           startedAt: new Date().toISOString(),
         },
       ];
@@ -636,6 +646,16 @@ export class PiSessionHost {
         ev.durationMs ?? (startedMs !== undefined ? Math.max(0, Date.now() - startedMs) : undefined);
       const outText = extractTextFromContent(ev.result?.content);
       const isBlocked = ev.isError && outText.includes("拦截");
+      const rawBadges = (ev.result?.details as { badges?: unknown } | undefined)?.badges;
+      const badges = Array.isArray(rawBadges)
+        ? (rawBadges.filter(
+            (b): b is UiToolBadge =>
+              Boolean(b) &&
+              typeof b === "object" &&
+              typeof (b as UiToolBadge).label === "string" &&
+              typeof (b as UiToolBadge).tone === "string"
+          ))
+        : undefined;
       record.liveToolCards = record.liveToolCards.map((card) =>
         card.toolCallId !== ev.toolCallId
           ? card
@@ -643,6 +663,7 @@ export class PiSessionHost {
               ...card,
               status: isBlocked ? "blocked" : ev.isError ? "error" : "done",
               resultPreview: outText.slice(0, 1200),
+              badges: badges && badges.length > 0 ? badges : card.badges,
               durationMs,
               completedAt: new Date().toISOString(),
             }
