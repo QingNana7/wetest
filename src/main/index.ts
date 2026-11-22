@@ -28,7 +28,11 @@ import {
   resolveWorkspaceDocOwner,
 } from "./services/markdown-html-exporter.js";
 import { TerminalShellHub } from "./services/terminal-shell-hub.js";
-import { hydrateGuiProcessPath } from "./subprocess-env.js";
+import {
+  hydrateGuiProcessPath,
+  resolveAppIconPngPath,
+  resolveBundledSkillsDir,
+} from "./subprocess-env.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -81,13 +85,16 @@ function broadcastToRenderer(channel: string, payload: unknown): void {
 
 async function createWindow(): Promise<void> {
   const isMac = process.platform === "darwin";
+  const windowIconPath = !isMac ? resolveAppIconPngPath(app.isPackaged) : undefined;
 
   mainWindow = new BrowserWindow({
     width: 1440,
     height: 900,
     minWidth: 1024,
     minHeight: 680,
+    show: process.env.PI_QA_SMOKE_HEADLESS === "1" ? false : true,
     title: "Pi QA Harness",
+    ...(windowIconPath ? { icon: windowIconPath } : {}),
     // macOS uses hiddenInset for native traffic lights; Windows/Linux uses frameless
     // so custom WindowControls never collide with a duplicate native titlebar.
     frame: isMac,
@@ -601,6 +608,13 @@ function registerIpcHandlers(): void {
   );
 }
 
+const customTestUserData = process.env.PI_QA_TEST_USER_DATA?.trim();
+if (customTestUserData) {
+  const resolvedCustomUserData = path.resolve(customTestUserData);
+  fs.mkdirSync(resolvedCustomUserData, { recursive: true });
+  app.setPath("userData", resolvedCustomUserData);
+}
+
 app.whenReady().then(async () => {
   hydrateGuiProcessPath();
   configStore = new ConfigStore(
@@ -638,6 +652,26 @@ app.whenReady().then(async () => {
   await sessionHost.initialize();
   registerIpcHandlers();
   await createWindow();
+
+  const smokeOut = process.env.PI_QA_PACKAGED_SMOKE_OUT?.trim();
+  if (smokeOut) {
+    const skills = await sessionHost.listDiscoveredSkills();
+    const smokeReceipt = {
+      ok: true,
+      isPackaged: app.isPackaged,
+      userDataDir: app.getPath("userData"),
+      qaWorkspaceRoot: configStore.qaWorkspaceRoot,
+      bundledSkillsDir: resolveBundledSkillsDir(app.isPackaged),
+      discoveredSkillNames: skills.map((s) => s.name).sort(),
+      hydratedPath: process.env.PATH ?? "",
+      rendererUrl: mainWindow?.webContents.getURL() ?? "",
+    };
+    const resolvedSmokeOut = path.resolve(smokeOut);
+    fs.mkdirSync(path.dirname(resolvedSmokeOut), { recursive: true });
+    fs.writeFileSync(resolvedSmokeOut, JSON.stringify(smokeReceipt, null, 2), "utf8");
+    setImmediate(() => app.quit());
+    return;
+  }
 
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) {

@@ -171,6 +171,20 @@ export function resolveBundledSkillsDir(isPackaged: boolean): string {
   return path.join(resolveRepoRoot(), "skills");
 }
 
+export function resolveAppIconPngPath(isPackaged: boolean): string | undefined {
+  if (isPackaged && typeof process.resourcesPath === "string") {
+    const packagedIcon = path.join(process.resourcesPath, "icon.png");
+    if (fs.existsSync(packagedIcon)) {
+      return packagedIcon;
+    }
+  }
+  const devIcon = path.join(resolveRepoRoot(), "build", "icon.png");
+  if (fs.existsSync(devIcon)) {
+    return devIcon;
+  }
+  return undefined;
+}
+
 /**
  * Resolves host `node_modules` directory, mapping `app.asar` to `app.asar.unpacked`
  * so external zero-`package.json` test suites can resolve `@playwright/test` and `vitest`.
