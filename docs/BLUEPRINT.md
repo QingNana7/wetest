@@ -1,4 +1,4 @@
-# Pi QA Harness — 架构设计蓝图与实现规格（v2.8 权威母本）
+# Pi QA Harness — 架构设计蓝图与实现规格（v2.9 权威母本）
 
 本文档为仓库内权威架构与实现规格母本。任何模块拆分、会话状态机、样式令牌、安全护栏或跨里程碑契约变更，均须第一时间同步更新本文档，严防上下文失忆与实现跑偏。
 
@@ -67,6 +67,7 @@
 - **`pi-session-host.ts`**：核心多会话宿主（已在 `d35c896` 落地**运行中 `queuedPrompts` 可交互队列管理——支持 `↑/↓` 调序、`立即发送`、`✎ 编辑回填`、`× 移除`，以及 `Option/Alt+Enter` `steer` 第 0ms 即刻上屏正式用户气泡、未启动排队工具自动让路与回合结算防漏单**），内置 **`inFlightOpens` 单飞并发打开锁**、`sendPrompt` 启动第 0ms 视图推送、助手子步 `message_end` 落盘后微任务清空 `liveThinking`/`liveText` 防重影、**后台非激活项目写完测试报告仅弹 Toast 不抢切前景抽屉**；开启 `noSkills: false` 与 `noPromptTemplates: false`，每次 `reload()` 自动同步 `guardCtx.skillDirs`；**严守模块化瘦身红线，严禁继续向本文件堆砌新业务代码**。
 - **`qa-agent-extension.ts`**（Milestone 3 独立抽离模块）：从 `pi-session-host.ts` 解耦抽离，专门承载 QA 系统提示词与写实四步测试闭环纪律注入、`http_probe` / `run_tests` 工具注册及安全/语法护栏扩展装配。
 - **`guards/path-secret-guard.ts`**：工具调用前物理拦截越界、符号链接逃逸、敏感密钥读取（含物理拉黑禁止模型通过 `read/grep` 直接读取 `evidence/auth/storageState.json` 明文）与非允许目录写入（仅放行 `cases/`、`suites/`、`reports/` 的 `write/edit`，锁死 `evidence/`、`attachments/` 与被测项目源码只读），并对目录搜索结果脱敏。
+- **`guards/qa-workflow-gate.ts`**（Milestone 4 轻量工作流微护栏）：纯函数实现每轮 `context_with_system` 内存克隆尾随注入单行工作区实时资产快照（零 `.jsonl` 污染、零 System Prompt 缓存击穿）、排除 `auth/` 与连接拒绝假收据的有效执行证据统计、无有效证据时拦截向 `reports/*.md` 写入正向 `PASS` 结论（放行 `PASS: 0` 的 `ENV_BLOCKED` 诚实报告），以及仅在当轮刚检测到服务连接拒绝（`ECONNREFUSED` / `ERR_CONNECTION_REFUSED`）且无存量有效证据时拦截盲写新测试脚本（不干预正常对话新建与修改脚本）。
 
 #### 2. Milestone 2 & Milestone 3 核心模块与三条防跑偏硬契约
 1. **契约 ①：右栏浏览器实时追踪最新活跃 Page Target + 外部 `connectOverCDP` 引导确保 `*.spec.ts` 100% 零私有胶水 + 被测目录快照校验**
@@ -129,6 +130,23 @@
    - **工具卡片过程证据徽章（`ToolActivityGroup.tsx`）**：升级 `ToolActivityGroup.tsx`，为 `http_probe` 与 `run_tests` 工具卡片头部展示直观的 HTTP 状态码徽章与用例 `PASS / FAIL` 统计徽章；
    - **全自动验证门禁 `scripts/verify-m3.ts`（合入 `package.json` `verify:m3`）**：全自动验证 `cases/` 可写与 `storageState.json` 物理禁读护栏、AST 语法与防假断言门禁（含 `edit` 推演与放行项）、`http_probe` 并发/Cookie 注入零回显/脱敏落盘、无 `package.json` 隔离目录双轨运行器（含 `connectOverCDP`、`caseIds` 精准筛选与被测目录快照零篡改校验）及单文件 Base64 `.html` 导出。
 
+#### 5. Milestone 4 四大模块完整实现规格
+
+1. **模块 1：轻量防失忆与报告防伪微护栏（`src/main/guards/qa-workflow-gate.ts` + `src/main/qa-agent-extension.ts`）**
+   - **尾随实时工作区快照**：`before_agent_start` 采样冻结当轮 `cases/`、`suites/`、`reports/`、有效运行证据数与 `storageState.json` 状态，通过 `context_with_system` 瞬态追加至最后一条 `user` 消息末尾（不落盘 `.jsonl`、不改头部 System Prompt、不产生连续 `user` 消息）；
+   - **有效证据防伪门禁**：递归统计 `evidence/{http,runs,mcp-artifacts,browser}` 真实有效文件（排除 `auth/storageState.json`、隐藏文件及纯 `CONN_ERR` / `ERR_CONNECTION_REFUSED` 失败记录）；无有效运行证据时拦截 `write`/`edit` 向 `reports/*.md` 写入正向通过结论（`PASS >= 1`、表格 `| PASS |` 或整体结论 `通过`），100% 放行 `PASS: 0` 的阻塞报告；
+   - **克制型防连接拒绝盲写**：仅在当轮刚发生连接拒绝且无有效证据时拦截盲目新建 `suites/` 脚本，正常对话新建或编辑脚本完全放行。
+2. **模块 2：打包态运行环境加固——macOS Finder 登录 `PATH` 补齐与 `asarUnpack` 传递依赖完整性（`src/main/subprocess-env.ts` + `src/main/services/terminal-shell-hub.ts` + `package.json`）**
+   - **GUI 启动 `PATH` 补齐与登录 Shell**：修复 macOS/Linux 从 Finder 双击 `.app` 启动时 `PATH` 仅含 `/usr/bin:/bin` 导致右栏终端与子进程找不到 `npm`/`docker`/`go`/`python3` 的问题，启动时通过登录 Shell 探测并兜底合并 `/opt/homebrew/bin`、`/usr/local/bin` 等常用路径，同时为 Unix 终端默认附加 `-l` 登录参数；
+   - **`asarUnpack` 完整覆盖运行时依赖链**：更新 `package.json` `build.asarUnpack`（覆盖 `node_modules/**` 运行时包及 `@esbuild` 原生可执行文件），彻底消除 `app.asar.unpacked` 下 `Vitest` / `@playwright/test` / `@playwright/mcp` 子进程的 ESM 传递依赖或二进制缺失报错。
+3. **模块 3：正式桌面应用图标套件、macOS 权限配置与独立 `.app` 闭环验证门禁 `verify:m4`**
+   - **多平台图标与权限描述**：新增 `build/icon.png`（1024×1024）、`build/icon.icns`（macOS）、`build/icon.ico`（Windows）及 `build/entitlements.mac.plist`（允许 Apple Silicon 下 Electron V8 JIT 与子进程运行），并在非 macOS 窗口挂载应用图标；
+   - **打包产物自动化门禁 `scripts/verify-m4.ts`（合入 `package.json` `verify:m4`）**：实跑 `npm run pack:dir` 生成独立应用目录后，直接驱动打包产物内部的 Electron 二进制与 `app.asar` / `app.asar.unpacked` / `extraResources/skills`，实测验证打包态 `userData/qa-workspace` 隔离、`skills` 加载、`@playwright/mcp`、`Vitest` 与 `@playwright/test` 子进程闭环零报错。
+4. **模块 4：跨平台安装包交付（macOS `.dmg/.zip` + GitHub Actions Windows `.exe`）与 `README.md` 封板**
+   - **本机安装包产出**：实跑 `npm run dist:mac` 产出可双击安装的 `.dmg` 与 `.zip`；
+   - **跨平台自动化构建工作流（`.github/workflows/release.yml`）**：支持 `workflow_dispatch` 手动触发与 `v*` 标签触发，在 `windows-latest` 与 `macos-latest` 自动执行门禁并构建上传 Windows NSIS `.exe`、Portable `.exe` 及 macOS `.dmg/.zip` 制品；
+   - **项目根文档 `README.md` 与 `v0.4.0-m4` 封板**：编写完整中文使用与构建指南；主线通用版封板 `v0.4.0-m4` 后，支持零侵入切出独立分支通过替换 `tokens.css` 与 `BrandLogo` 完成参赛定制换肤。
+
 ### 规格四：洁净室版权合规与自动化裸色值门禁
 
 - **100% 洁净室实现**：不拷贝 `PI-Desktop` 源码文件，彻底规避 `LGPL-3.0` 传染。
@@ -141,4 +159,4 @@
 1. **Milestone 1（已完成封板 `v0.1.0-m1`）**：对齐四大规格的三栏桌面工作台、用户消息分支树与全场景中断恢复、跨步探查聚合、`path-secret-guard.ts`、原生 Skill/提示词模板生态打通与 `verify:m1` 自动化门禁。
 2. **Milestone 2（已完成封板 `v0.2.0-m2`）**：落地按项目隔离受控浏览器池 `browser-cdp-hub.ts`（含零 DOM 污染 AI 光标动画、演示/极速切换与 `storageState.json` 保存）+ `@playwright/mcp` 共享浏览器桥 + 按项目隔离彩色人工终端池 + 预设厂商瓷砖与多协议 `/models` 自动发现选模工作台 + `TurnProcess` 统一 `Work` 自动折叠时间轴。
 3. **Milestone 3（已完成封板 `v0.3.0-m3`）**：在已完成项目隔离附件/`/ Skills` 浮层、原生右键菜单、运行中待发队列与 `steer` 转向气泡及右栏双向平滑抽屉基础上，落地打包路径修复与 `cases/` 用例持久层、`qa-agent-extension.ts` 抽离与 4 份内置 Skill 升级、`http_probe` 并发脱敏取证、放宽版 `ast-assertion-gate.ts`、基于 `connectOverCDP` 的内置 `Vitest`/`Playwright` 双轨运行器（支持 `caseIds` 挑跑 + 被测目录前后快照校验）、右栏 `📄 报告与用例` 视图与纯 TS 单文件 Base64 图文 `.html` 导出及 `verify:m3` 门禁。
-4. **Milestone 4（分支 `feat/milestone-4`）**：外部独立被测项目端到端闭环验收 + Windows `.exe` / macOS `.dmg` 打包验证 + 一键替换参考项目 `tokens.css` 色系与 `BrandLogo`。
+4. **Milestone 4（分支 `feat/milestone-4`）**：落地轻量防失忆与报告防伪微护栏 `qa-workflow-gate.ts`、macOS Finder 登录 `PATH` 补齐与 `asarUnpack` 运行时传递依赖加固、正式多平台桌面应用图标套件与 `entitlements.mac.plist` 及独立 `.app` 闭环门禁 `verify:m4`、macOS `.dmg/.zip` 本机安装包与 GitHub Actions Windows `.exe` 跨平台交付工作流，以及项目根文档 `README.md` 与主线通用品牌 `v0.4.0-m4` 封板（参赛主题通过后续独立分支替换 `tokens.css` 与 `BrandLogo` 一键换肤）。
