@@ -21,7 +21,12 @@ import {
   detectAvailableShells,
   TerminalShellHub,
 } from "../src/main/services/terminal-shell-hub.js";
-import { resolvePlaywrightMcpCliPath } from "../src/main/subprocess-env.js";
+import {
+  hydrateGuiProcessPath,
+  mergeEnvPathEntries,
+  resolvePlaywrightMcpCliPath,
+  resolveRepoRoot,
+} from "../src/main/subprocess-env.js";
 import {
   compactDisplayPath,
   projectSessionTranscript,
@@ -246,8 +251,81 @@ async function main(): Promise<void> {
     );
 
     // -------------------------------------------------------------------------
-    // 3. Verify Per-Project Terminal Pool, Ring-Buffer Replay, FORCE_COLOR=1 & ANSI
+    // 3. Verify Per-Project Terminal Pool, Ring-Buffer Replay, FORCE_COLOR=1,
+    //    GUI Login PATH Hydration, Unix `-l` Login Flag & `asarUnpack`
     // -------------------------------------------------------------------------
+    assert.equal(
+      mergeEnvPathEntries(
+        ["/opt/homebrew/bin:/usr/local/bin", " /opt/homebrew/bin ", "/Opt/Custom", "bad\ndir"],
+        ["/usr/bin:/bin", "/usr/local/bin", "/opt/custom", ""],
+        "darwin"
+      ),
+      "/opt/homebrew/bin:/usr/local/bin:/Opt/Custom:/usr/bin:/bin:/opt/custom",
+      "POSIX mergeEnvPathEntries must preserve primary priority, strip blank/newline items, and dedupe case-sensitively"
+    );
+    assert.equal(
+      mergeEnvPathEntries(
+        ["C:\\Program Files\\nodejs;C:\\Git\\cmd"],
+        ["c:\\program files\\nodejs", "C:\\Windows\\System32", "bad\r\nentry"],
+        "win32"
+      ),
+      "C:\\Program Files\\nodejs;C:\\Git\\cmd;C:\\Windows\\System32",
+      "win32 mergeEnvPathEntries must preserve primary priority and dedupe case-insensitively"
+    );
+
+    if (process.platform !== "win32") {
+      const originalPathEnv = process.env.PATH;
+      try {
+        process.env.PATH = "/usr/bin:/bin";
+        const hydratedPath = hydrateGuiProcessPath({ forceRefresh: true });
+        assert.equal(process.env.PATH, hydratedPath);
+        const hydratedSegments = hydratedPath.split(":").filter(Boolean);
+        assert.ok(
+          hydratedSegments.length > 2,
+          `hydrateGuiProcessPath must expand Finder minimal PATH beyond 2 entries, got: ${hydratedPath}`
+        );
+        if (fs.existsSync("/opt/homebrew/bin")) {
+          assert.ok(hydratedSegments.includes("/opt/homebrew/bin"));
+        }
+        if (fs.existsSync("/usr/local/bin")) {
+          assert.ok(hydratedSegments.includes("/usr/local/bin"));
+        }
+        // Cached fast-path check without forceRefresh
+        assert.equal(hydrateGuiProcessPath(), hydratedPath);
+      } finally {
+        if (originalPathEnv !== undefined) {
+          process.env.PATH = mergeEnvPathEntries(
+            [originalPathEnv],
+            process.env.PATH ? [process.env.PATH] : [],
+            process.platform
+          );
+        }
+      }
+    }
+
+    const darwinShells = detectAvailableShells("darwin");
+    for (const shOpt of darwinShells) {
+      const exeBase = path.basename(shOpt.executable).toLowerCase();
+      if (exeBase === "zsh" || exeBase === "bash") {
+        assert.deepEqual(
+          shOpt.args,
+          ["-l"],
+          `Unix ${exeBase} shell (${shOpt.id}) must pass ["-l"] login flag`
+        );
+      } else if (exeBase === "sh") {
+        assert.deepEqual(shOpt.args, [], "POSIX sh fallback must keep empty args []");
+      }
+    }
+
+    const pkgJsonRaw = JSON.parse(
+      fs.readFileSync(path.join(resolveRepoRoot(), "package.json"), "utf8")
+    ) as { build?: { asarUnpack?: string[] } };
+    assert.ok(
+      Array.isArray(pkgJsonRaw.build?.asarUnpack) &&
+        pkgJsonRaw.build!.asarUnpack!.includes("node_modules/**"),
+      'package.json build.asarUnpack must include "node_modules/**" for full transitive runtime safety'
+    );
+
     const shells = detectAvailableShells();
     assert.ok(shells.length >= 1, "Must detect at least one available system shell");
 

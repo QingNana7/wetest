@@ -28,6 +28,7 @@ import {
   resolveWorkspaceDocOwner,
 } from "./services/markdown-html-exporter.js";
 import { TerminalShellHub } from "./services/terminal-shell-hub.js";
+import { hydrateGuiProcessPath } from "./subprocess-env.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -601,6 +602,7 @@ function registerIpcHandlers(): void {
 }
 
 app.whenReady().then(async () => {
+  hydrateGuiProcessPath();
   configStore = new ConfigStore(
     app.isPackaged ? path.join(app.getPath("userData"), "qa-workspace") : undefined
   );

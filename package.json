@@ -65,16 +65,7 @@
       }
     ],
     "asarUnpack": [
-      "node_modules/@earendil-works/**",
-      "node_modules/@playwright/**",
-      "node_modules/playwright/**",
-      "node_modules/playwright-core/**",
-      "node_modules/vitest/**",
-      "node_modules/@vitest/**",
-      "node_modules/vite/**",
-      "node_modules/vite-node/**",
-      "node_modules/tinypool/**",
-      "node_modules/chai/**"
+      "node_modules/**"
     ],
     "win": {
       "target": [

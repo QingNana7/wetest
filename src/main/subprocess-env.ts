@@ -1,11 +1,152 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import { createRequire } from "node:module";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const esmRequire = createRequire(import.meta.url);
+
+let guiPathHydrated = false;
+
+/**
+ * Merges and deduplicates PATH segments across platforms:
+ * - Splits by `;` on `win32` and `:` on POSIX;
+ * - Strips surrounding whitespace, empty entries, and entries containing newlines;
+ * - Preserves `primaryEntries` ahead of `secondaryEntries` so user toolchains
+ *   (Homebrew / nvm / conda / cargo / go) shadow `/usr/bin` system stubs;
+ * - Deduplicates case-insensitively on `win32` and exact-match on POSIX.
+ */
+export function mergeEnvPathEntries(
+  primaryEntries: string[],
+  secondaryEntries: string[],
+  platform: NodeJS.Platform = process.platform
+): string {
+  const sep = platform === "win32" ? ";" : ":";
+  const seen = new Set<string>();
+  const merged: string[] = [];
+
+  for (const rawGroup of [...primaryEntries, ...secondaryEntries]) {
+    if (typeof rawGroup !== "string" || !rawGroup) {
+      continue;
+    }
+    for (const part of rawGroup.split(sep)) {
+      const trimmed = part.trim();
+      if (!trimmed || trimmed.includes("\n") || trimmed.includes("\r")) {
+        continue;
+      }
+      const dedupeKey = platform === "win32" ? trimmed.toLowerCase() : trimmed;
+      if (seen.has(dedupeKey)) {
+        continue;
+      }
+      seen.add(dedupeKey);
+      merged.push(trimmed);
+    }
+  }
+
+  return merged.join(sep);
+}
+
+function isExecutableAbsoluteFile(candidate: string | undefined): candidate is string {
+  if (!candidate || !path.isAbsolute(candidate)) {
+    return false;
+  }
+  try {
+    const stat = fs.statSync(candidate);
+    if (!stat.isFile()) {
+      return false;
+    }
+    fs.accessSync(candidate, fs.constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Hydrates `process.env.PATH` when launched from macOS Finder / Linux desktop launchers
+ * where GUI apps only inherit `/usr/bin:/bin:/usr/sbin:/sbin`.
+ */
+export function hydrateGuiProcessPath(options?: { forceRefresh?: boolean }): string {
+  if (!options?.forceRefresh && guiPathHydrated) {
+    return process.env.PATH ?? "";
+  }
+
+  if (process.platform === "win32") {
+    guiPathHydrated = true;
+    return process.env.PATH ?? process.env.Path ?? "";
+  }
+
+  const envShell = process.env.SHELL?.trim();
+  const probeShell = isExecutableAbsoluteFile(envShell)
+    ? envShell
+    : isExecutableAbsoluteFile("/bin/zsh")
+      ? "/bin/zsh"
+      : isExecutableAbsoluteFile("/bin/bash")
+        ? "/bin/bash"
+        : null;
+
+  const probeCmd = 'printf "__PI_QA_PATH_START__%s__PI_QA_PATH_END__" "$PATH"';
+  const sentinelRe = /__PI_QA_PATH_START__([^\r\n]+?)__PI_QA_PATH_END__/;
+  let probedDirs: string[] = [];
+
+  if (probeShell) {
+    for (const shellFlag of ["-ilc", "-lc"]) {
+      try {
+        const res = spawnSync(probeShell, [shellFlag, probeCmd], {
+          stdio: ["ignore", "pipe", "pipe"],
+          encoding: "utf8",
+          timeout: 2500,
+          env: {
+            ...process.env,
+            TERM: "dumb",
+            DISABLE_AUTO_UPDATE: "true",
+          },
+        });
+        const combinedOutput = `${res.stdout ?? ""}\n${res.stderr ?? ""}`;
+        const match = sentinelRe.exec(combinedOutput);
+        if (match?.[1]) {
+          probedDirs = [match[1]];
+          break;
+        }
+      } catch {
+        // Ignore shell probe failures and fall back to next flag / static paths
+      }
+    }
+  }
+
+  const home = os.homedir();
+  const fallbackCandidates = [
+    "/opt/homebrew/bin",
+    "/opt/homebrew/sbin",
+    "/usr/local/bin",
+    "/usr/local/sbin",
+    path.join(home, ".local/bin"),
+    path.join(home, ".cargo/bin"),
+    path.join(home, "go/bin"),
+    path.join(home, ".volta/bin"),
+    path.join(home, ".bun/bin"),
+  ];
+  const existingFallbackDirs = fallbackCandidates.filter((dir) => {
+    try {
+      return fs.existsSync(dir);
+    } catch {
+      return false;
+    }
+  });
+
+  const currentPathDirs = process.env.PATH ? [process.env.PATH] : [];
+  const merged = mergeEnvPathEntries(
+    probedDirs,
+    [...currentPathDirs, ...existingFallbackDirs],
+    process.platform
+  );
+
+  process.env.PATH = merged;
+  guiPathHydrated = true;
+  return merged;
+}
 
 function toUnpackedAsarPath(rawPath: string): string {
   return rawPath.replace(/([\\/])app\.asar([\\/])/, "$1app.asar.unpacked$2");

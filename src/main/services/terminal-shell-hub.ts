@@ -36,6 +36,14 @@ function findExecutableInPath(binName: string): string | null {
   return null;
 }
 
+function defaultUnixShellArgs(executablePath: string): string[] {
+  const base = path.basename(executablePath).toLowerCase();
+  if (base === "zsh" || base === "bash" || base === "fish") {
+    return ["-l"];
+  }
+  return [];
+}
+
 /**
  * Cross-platform shell discovery distilled from PI-Desktop `command-shells`:
  * - Windows: probes `pwsh` (PowerShell 7), `powershell` (Windows PowerShell), `cmd`, and `git-bash`
@@ -134,7 +142,7 @@ export function detectAvailableShells(
       id: `env-${base}`,
       label: `${base} (默认 $SHELL)`,
       executable: envShell,
-      args: [],
+      args: defaultUnixShellArgs(envShell),
     });
   }
 
@@ -163,7 +171,7 @@ export function detectAvailableShells(
         id: cand.id,
         label: cand.label,
         executable: found,
-        args: [],
+        args: defaultUnixShellArgs(found),
       });
     }
   }
