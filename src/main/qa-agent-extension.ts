@@ -14,6 +14,12 @@ import {
   scrubSecretPathsFromToolOutput,
   type GuardBoundaryContext,
 } from "./guards/path-secret-guard.js";
+import {
+  buildWorkspaceAssetSnapshot,
+  CONNECTION_REFUSED_TEXT_RE,
+  evaluateQaWorkflowGate,
+  injectSnapshotIntoContextMessages,
+} from "./guards/qa-workflow-gate.js";
 import type { BrowserCdpHub } from "./services/browser-cdp-hub.js";
 import { rewriteWorkspaceAliasInToolArgs } from "./services/composer-attachments.js";
 import { createHttpProbeToolDefinition } from "./tools/http-probe.js";
@@ -114,6 +120,9 @@ export function createQaGuardrailExtension(
     onWorkspaceDocWritten,
   } = options;
 
+  let frozenTurnSnapshot = "";
+  let recentConnectionRefused = false;
+
   return (pi: ExtensionAPI) => {
     pi.registerTool(
       createHttpProbeToolDefinition({
@@ -137,6 +146,28 @@ export function createQaGuardrailExtension(
         onToast: options.onToast,
       })
     );
+
+    pi.on("before_agent_start", () => {
+      recentConnectionRefused = false;
+      if (options.getProjectProfile?.()) {
+        frozenTurnSnapshot = buildWorkspaceAssetSnapshot(projectWorkspaceDir);
+      } else {
+        frozenTurnSnapshot = "";
+      }
+    });
+
+    pi.on("context_with_system", (event) => {
+      if (!options.getProjectProfile?.()) {
+        return undefined;
+      }
+      const snap =
+        frozenTurnSnapshot || buildWorkspaceAssetSnapshot(projectWorkspaceDir);
+      const injected = injectSnapshotIntoContextMessages(event.messages, snap);
+      if (injected) {
+        return { messages: injected };
+      }
+      return undefined;
+    });
 
     pi.on("tool_call", async (event) => {
       if (hasPendingSteering()) {
@@ -166,6 +197,19 @@ export function createQaGuardrailExtension(
           reason: astDecision.reason ?? "安全护栏已拦截不合规的测试脚本写入。",
         };
       }
+      const wfDecision = evaluateQaWorkflowGate({
+        toolName: event.toolName,
+        input: inputObj,
+        sessionCwd,
+        projectWorkspaceDir,
+        recentConnectionRefused,
+      });
+      if (!wfDecision.allowed) {
+        return {
+          block: true,
+          reason: wfDecision.reason ?? "测试纪律护栏已拦截当前写入操作。",
+        };
+      }
       if (event.toolName.startsWith("mcp__playwright__")) {
         const sFile = getSessionFile();
         if (sFile) {
@@ -189,6 +233,23 @@ export function createQaGuardrailExtension(
     });
 
     pi.on("tool_result", async (event) => {
+      if (
+        event.toolName === "http_probe" ||
+        event.toolName.startsWith("mcp__playwright__")
+      ) {
+        const resultText = event.content
+          .filter((item): item is { type: "text"; text: string } => item.type === "text")
+          .map((item) => item.text)
+          .join("\n");
+        if (CONNECTION_REFUSED_TEXT_RE.test(resultText)) {
+          recentConnectionRefused = true;
+        } else if (!event.isError) {
+          recentConnectionRefused = false;
+        }
+      } else if (event.toolName === "run_tests" && !event.isError) {
+        recentConnectionRefused = false;
+      }
+
       if (event.toolName.startsWith("mcp__playwright__")) {
         if (
           browserHub?.getVisualPacing() &&
