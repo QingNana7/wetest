@@ -27,6 +27,7 @@ import type {
 import { BrowserStageView } from "./BrowserStageView.js";
 import { MarkdownCodeBlock } from "./MarkdownCodeBlock.js";
 import { TerminalView } from "./TerminalView.js";
+import { ThemedSelectDropdown } from "./ThemedSelectDropdown.js";
 
 export const DEFAULT_DRAWER_WIDTH = 480;
 const MIN_DRAWER_WIDTH = 340;
@@ -629,34 +630,41 @@ export const WorkPanelRight: React.FC<WorkPanelRightProps> = ({
                   </button>
                 </div>
 
-                <select
-                  className="form-input"
-                  style={{ flex: 1, minWidth: 0, height: 30, fontSize: 12 }}
+                <ThemedSelectDropdown
+                  variant="field"
+                  className="work-panel-doc-dropdown"
                   value={currentReportPath ?? ""}
-                  onChange={async (e) => {
-                    const p = e.target.value;
+                  options={reports.map((r) => ({
+                    value: r.filePath,
+                    label: r.name,
+                  }))}
+                  emptyLabel={
+                    docKind === "cases"
+                      ? "暂无已落盘用例 (cases/)"
+                      : "暂无已落盘报告 (reports/)"
+                  }
+                  title={
+                    currentReportPath
+                      ? (reports.find((r) => r.filePath === currentReportPath)?.name ??
+                        currentReportPath)
+                      : docKind === "cases"
+                        ? "选择测试用例文档"
+                        : "选择测试报告文档"
+                  }
+                  ariaLabel={
+                    docKind === "cases" ? "选择测试用例文档" : "选择测试报告文档"
+                  }
+                  popoverMinWidth={240}
+                  onChange={(p) => {
                     if (!p) return;
-                    const loaded = await window.qaDesktop.readReport(p);
-                    setCurrentReportPath(loaded.filePath);
-                    setReportContent(loaded.content);
-                    lastSyncedExternalPathRef.current = loaded.filePath;
-                    onSelectReportPath(loaded.filePath);
+                    void window.qaDesktop.readReport(p).then((loaded) => {
+                      setCurrentReportPath(loaded.filePath);
+                      setReportContent(loaded.content);
+                      lastSyncedExternalPathRef.current = loaded.filePath;
+                      onSelectReportPath(loaded.filePath);
+                    });
                   }}
-                >
-                  {reports.length === 0 ? (
-                    <option value="">
-                      {docKind === "cases"
-                        ? "暂无已落盘用例 (cases/)"
-                        : "暂无已落盘报告 (reports/)"}
-                    </option>
-                  ) : (
-                    reports.map((r) => (
-                      <option key={r.filePath} value={r.filePath}>
-                        {r.name}
-                      </option>
-                    ))
-                  )}
-                </select>
+                />
 
                 <button
                   type="button"

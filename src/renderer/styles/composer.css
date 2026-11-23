@@ -1,8 +1,16 @@
 /* ==========================================================================
- * composer.css — 悬浮圆角输入舱、向上弹出 SlashMenu 与 ContextUsageBadge 环
+ * composer.css — 悬浮无分割线圆角输入舱、向上弹出 SlashMenu 与 @container 自适应
  * ========================================================================== */
 
 .composer-dock-wrap {
+  container-type: inline-size;
+  container-name: composer-dock;
+  position: relative;
+  z-index: 30;
+  width: 100%;
+}
+
+.composer-dock-inner {
   padding: 6px 24px 16px;
 }
 
@@ -13,9 +21,11 @@
   border: 1px solid var(--ds-border-default);
   border-radius: var(--radius-lg-plus);
   box-shadow: var(--ds-shadow-md);
-  padding: 10px 13px 8px;
+  padding: 10px 12px 9px;
   position: relative;
-  transition: border-color var(--motion-duration-fast) ease;
+  transition:
+    border-color var(--motion-duration-fast) ease,
+    box-shadow var(--motion-duration-fast) ease;
 }
 .composer-capsule:focus-within {
   border-color: var(--ds-border-strong);
@@ -394,17 +404,22 @@
   flex-shrink: 0;
 }
 
+/* Controlled 1~7 line auto-expanding textarea (no internal horizontal divider below) */
 .composer-textarea {
+  display: block;
   width: 100%;
-  min-height: 50px;
-  max-height: 180px;
+  min-height: 26px;
+  max-height: 158px;
+  height: 26px;
+  padding: 2px;
   resize: none;
   background: transparent;
   border: none;
   outline: none;
   color: var(--ds-text-primary);
   font-size: 13.8px;
-  line-height: 1.54;
+  line-height: 22px;
+  overflow-y: hidden;
 }
 .composer-textarea::placeholder {
   color: var(--ds-text-faint);
@@ -415,8 +430,8 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding-top: 6px;
-  border-top: 1px solid var(--ds-border-subtle);
+  margin-top: 6px;
+  padding-top: 0;
 }
 
 .composer-left-controls,
@@ -424,13 +439,18 @@
   display: flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
+}
+
+.composer-left-controls {
+  flex-shrink: 0;
 }
 
 .composer-add-btn {
   width: 28px;
   height: 28px;
   padding: 0;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-pill);
   border: 1px solid var(--ds-border-subtle);
   background: var(--ds-bg-surface);
   color: var(--ds-text-secondary);
@@ -439,6 +459,7 @@
   justify-content: center;
   cursor: pointer;
   flex-shrink: 0;
+  user-select: none;
   transition: background var(--motion-duration-fast) ease, color var(--motion-duration-fast) ease,
     border-color var(--motion-duration-fast) ease;
 }
@@ -464,6 +485,8 @@
   align-items: center;
   gap: 5px;
   cursor: pointer;
+  white-space: nowrap;
+  user-select: none;
 }
 .composer-pill-btn:hover:not(:disabled) {
   background: var(--ds-bg-hover);
@@ -486,41 +509,66 @@
   color: var(--ds-accent);
 }
 
-.stop-run-btn {
-  height: 28px;
-  padding: 0 11px;
+/* Single-slot 30x30 icon-only circular submit / abort button (PI-Desktop §11.3) */
+.composer-action-circle-btn {
+  position: relative;
+  width: 30px;
+  height: 30px;
+  padding: 0;
   border-radius: var(--radius-pill);
-  border: 1px solid var(--ds-status-fail);
-  background: var(--ds-status-fail-soft);
-  color: var(--ds-status-fail);
-  font-size: 12px;
-  font-weight: 600;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  justify-content: center;
+  flex-shrink: 0;
   cursor: pointer;
+  user-select: none;
+  transition:
+    background var(--motion-duration-fast) ease,
+    border-color var(--motion-duration-fast) ease,
+    color var(--motion-duration-fast) ease,
+    opacity var(--motion-duration-fast) ease;
 }
 
-.send-round-btn {
-  height: 28px;
-  padding: 0 12px;
-  border-radius: var(--radius-pill);
+.composer-action-circle-btn.send-mode {
   border: none;
   background: var(--ds-accent);
   color: var(--ds-text-inverse);
-  font-size: 12px;
-  font-weight: 600;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  cursor: pointer;
 }
-.send-round-btn:hover {
+.composer-action-circle-btn.send-mode:hover:not(:disabled) {
   background: var(--ds-accent-hover);
 }
-.send-round-btn:disabled {
-  opacity: 0.36;
+.composer-action-circle-btn.send-mode:disabled {
+  opacity: 0.34;
   cursor: not-allowed;
+}
+
+.composer-action-circle-btn.stop-mode {
+  border: 1px solid color-mix(in oklab, var(--ds-status-fail) 48%, transparent);
+  background: var(--ds-status-fail-soft);
+  color: var(--ds-status-fail);
+}
+.composer-action-circle-btn.stop-mode:hover {
+  background: var(--ds-status-fail);
+  border-color: var(--ds-status-fail);
+  color: var(--ds-text-inverse);
+}
+
+.composer-action-circle-btn[data-tooltip]:hover:not(:disabled)::after {
+  content: attr(data-tooltip);
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 8px);
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--ds-bg-elevated);
+  border: 1px solid var(--ds-border-default);
+  box-shadow: var(--ds-shadow-sm);
+  color: var(--ds-text-primary);
+  font-size: 11.4px;
+  font-weight: 500;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 70;
 }
 
 /* SlashMenu 向上弹出过滤面板 */
@@ -585,6 +633,7 @@
   position: relative;
   display: inline-flex;
   align-items: center;
+  flex-shrink: 0;
 }
 
 .context-ring-trigger {
@@ -599,6 +648,8 @@
   align-items: center;
   gap: 6px;
   cursor: pointer;
+  white-space: nowrap;
+  user-select: none;
 }
 .context-ring-trigger:hover {
   background: var(--ds-bg-hover);
@@ -634,6 +685,11 @@
   position: relative;
   display: inline-flex;
   align-items: center;
+  min-width: 0;
+}
+
+.composer-model-trigger {
+  min-width: 0;
 }
 
 .composer-model-trigger.active {
@@ -644,6 +700,7 @@
 
 .composer-model-trigger-name {
   max-width: 196px;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -655,6 +712,7 @@
   border-radius: var(--radius-pill);
   background: var(--ds-bg-hover);
   color: var(--ds-text-muted);
+  flex-shrink: 0;
 }
 
 .composer-model-popover {
@@ -827,4 +885,52 @@
 .composer-model-manage-btn:hover {
   background: var(--ds-bg-hover);
   color: var(--ds-text-primary);
+}
+
+/* Progressive narrow-pane compaction via @container (when right drawer squeezes center pane toward 450px) */
+@container composer-dock (max-width: 540px) {
+  .composer-dock-inner {
+    padding: 6px 12px 12px;
+  }
+
+  .composer-capsule {
+    padding: 9px 10px 8px;
+  }
+
+  .composer-bottom-bar {
+    gap: 6px;
+  }
+
+  .composer-left-controls,
+  .composer-right-controls {
+    gap: 5px;
+  }
+
+  .composer-pill-btn {
+    padding: 0 8px;
+  }
+
+  .composer-skills-count {
+    display: none;
+  }
+
+  .composer-model-thinking-chip {
+    display: none;
+  }
+
+  .composer-model-trigger-name {
+    max-width: 116px;
+  }
+
+  .composer-queue-hint {
+    display: none;
+  }
+
+  .composer-model-popover {
+    width: min(336px, calc(100cqw - 20px));
+  }
+
+  .context-inspector-popover {
+    width: min(256px, calc(100cqw - 20px));
+  }
 }

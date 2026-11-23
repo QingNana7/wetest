@@ -1,17 +1,19 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
-  ArrowDown,
   ArrowUp,
   ChevronDown,
   FileText,
   Image as ImageIcon,
-  Paperclip,
-  Pencil,
   Plus,
-  Send,
   Square,
   X,
-  Zap,
 } from "lucide-react";
 import type {
   ActiveSessionView,
@@ -24,12 +26,16 @@ import type {
   SkillItem,
   ToastNotice,
 } from "../../shared/ipc-types.js";
+import { computeMarkdownListContinuation } from "../../shared/markdown-list-continuation.js";
 import { ComposerModelPicker } from "./ComposerModelPicker.js";
+import { ComposerQueuePanel } from "./ComposerQueuePanel.js";
 import { ContextUsageBadge } from "./ContextUsageBadge.js";
 import { SlashMenu, type SlashCandidateItem } from "./SlashMenu.js";
 
 const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;
 const MAX_COMPOSER_ATTACHMENTS = 10;
+const COMPOSER_MIN_HEIGHT = 26;
+const COMPOSER_MAX_HEIGHT = 158; // ~7 lines (7 * 22px + 4px vertical padding)
 
 function formatAttachmentSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -118,10 +124,74 @@ export const Composer: React.FC<ComposerProps> = ({
   const skillsBtnRef = useRef<HTMLButtonElement | null>(null);
   const dragDepthRef = useRef(0);
   const prevProjectIdRef = useRef<string | undefined>(sessionView?.projectId);
+  const pendingCaretRef = useRef<number | null>(null);
 
   const isStreaming = Boolean(sessionView?.isStreaming);
   const isCompacting = Boolean(sessionView?.isCompacting);
   const queuedPrompts = sessionView?.queuedPrompts ?? [];
+
+  // Controlled 1~7 line auto-resize + synchronous caret restoration for Shift+Enter list continuation
+  const syncTextareaHeight = useCallback(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+
+    if (!input) {
+      el.style.height = `${COMPOSER_MIN_HEIGHT}px`;
+      el.style.overflowY = "hidden";
+      el.scrollTop = 0;
+      if (pendingCaretRef.current !== null) {
+        const nextCaret = pendingCaretRef.current;
+        pendingCaretRef.current = null;
+        el.setSelectionRange(nextCaret, nextCaret);
+      }
+      return;
+    }
+
+    const prevScrollTop = el.scrollTop;
+    el.style.height = "0px";
+    const rawScrollHeight = el.scrollHeight;
+    const clampedHeight = Math.max(
+      COMPOSER_MIN_HEIGHT,
+      Math.min(COMPOSER_MAX_HEIGHT, rawScrollHeight)
+    );
+    el.style.height = `${clampedHeight}px`;
+    const shouldScroll = rawScrollHeight > COMPOSER_MAX_HEIGHT;
+    el.style.overflowY = shouldScroll ? "auto" : "hidden";
+
+    if (pendingCaretRef.current !== null) {
+      const nextCaret = pendingCaretRef.current;
+      pendingCaretRef.current = null;
+      el.setSelectionRange(nextCaret, nextCaret);
+    }
+
+    if (shouldScroll) {
+      const caretAtEnd = (el.selectionStart ?? 0) >= input.length;
+      el.scrollTop = caretAtEnd ? rawScrollHeight : prevScrollTop;
+    } else {
+      el.scrollTop = 0;
+    }
+  }, [input, textareaRef]);
+
+  useLayoutEffect(() => {
+    syncTextareaHeight();
+  }, [syncTextareaHeight, sessionView?.sessionFile]);
+
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el || !input) return;
+    let prevWidth = Math.round(el.clientWidth);
+    const ro = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      if (!entry) return;
+      const nextWidth = Math.round(entry.contentRect.width);
+      if (nextWidth > 0 && nextWidth !== prevWidth) {
+        prevWidth = nextWidth;
+        syncTextareaHeight();
+      }
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [input, syncTextareaHeight, textareaRef]);
 
   // Clear staged workspace-scoped attachments & unsent quote when switching across distinct projects
   useEffect(() => {
@@ -492,429 +562,363 @@ export const Composer: React.FC<ComposerProps> = ({
     }
     const draft = await onEditQueuedPrompt(item.id);
     if (!draft) return;
-    onChangeInput(draft.rawInputText ?? "");
+    const restoredText = draft.rawInputText ?? "";
+    pendingCaretRef.current = restoredText.length;
+    onChangeInput(restoredText);
     setSelectedSkill(draft.selectedSkill ?? null);
     setAttachments(draft.attachments ?? []);
     requestAnimationFrame(() => {
-      const el = textareaRef.current;
-      if (el) {
-        el.focus();
-        el.setSelectionRange(el.value.length, el.value.length);
-      }
+      textareaRef.current?.focus();
     });
   };
-
-  const firstNormalQueueIdx = queuedPrompts.findIndex((q) => !q.promoted);
-  let lastNormalQueueIdx = -1;
-  for (let i = queuedPrompts.length - 1; i >= 0; i--) {
-    if (!queuedPrompts[i].promoted) {
-      lastNormalQueueIdx = i;
-      break;
-    }
-  }
 
   const hasTopTray = selectedSkill !== null || attachments.length > 0;
 
   return (
-    <div className="composer-dock-wrap">
-      <div
-        className={`composer-capsule ${isDragOver ? "drag-over" : ""}`}
-        onDragEnter={(e) => {
-          if (!Array.from(e.dataTransfer.types).includes("Files")) return;
-          e.preventDefault();
-          dragDepthRef.current += 1;
-          setIsDragOver(true);
-        }}
-        onDragOver={(e) => {
-          if (!Array.from(e.dataTransfer.types).includes("Files")) return;
-          e.preventDefault();
-          e.dataTransfer.dropEffect = "copy";
-          if (!isDragOver) setIsDragOver(true);
-        }}
-        onDragLeave={(e) => {
-          if (!Array.from(e.dataTransfer.types).includes("Files")) return;
-          e.preventDefault();
-          dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
-          if (dragDepthRef.current === 0) {
-            setIsDragOver(false);
-          }
-        }}
-        onDrop={(e) => {
-          dragDepthRef.current = 0;
-          setIsDragOver(false);
-          if (!e.dataTransfer.files || e.dataTransfer.files.length === 0) return;
-          e.preventDefault();
-          void importBrowserFiles(Array.from(e.dataTransfer.files));
-        }}
-      >
-        <SlashMenu
-          menuRef={slashMenuRef}
-          mode={menuMode}
-          candidates={visibleMenuCandidates}
-          selectedIndex={slashIndex}
-          onSelect={applyCandidate}
-          onHoverIndex={setSlashIndex}
-        />
+    <>
+      <div className="composer-dock-wrap">
+        <div className="composer-dock-inner">
+          <div
+            className={`composer-capsule ${isDragOver ? "drag-over" : ""}`}
+            onDragEnter={(e) => {
+              if (!Array.from(e.dataTransfer.types).includes("Files")) return;
+              e.preventDefault();
+              dragDepthRef.current += 1;
+              setIsDragOver(true);
+            }}
+            onDragOver={(e) => {
+              if (!Array.from(e.dataTransfer.types).includes("Files")) return;
+              e.preventDefault();
+              e.dataTransfer.dropEffect = "copy";
+              if (!isDragOver) setIsDragOver(true);
+            }}
+            onDragLeave={(e) => {
+              if (!Array.from(e.dataTransfer.types).includes("Files")) return;
+              e.preventDefault();
+              dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+              if (dragDepthRef.current === 0) {
+                setIsDragOver(false);
+              }
+            }}
+            onDrop={(e) => {
+              dragDepthRef.current = 0;
+              setIsDragOver(false);
+              if (!e.dataTransfer.files || e.dataTransfer.files.length === 0) return;
+              e.preventDefault();
+              void importBrowserFiles(Array.from(e.dataTransfer.files));
+            }}
+          >
+            <SlashMenu
+              menuRef={slashMenuRef}
+              mode={menuMode}
+              candidates={visibleMenuCandidates}
+              selectedIndex={slashIndex}
+              onSelect={applyCandidate}
+              onHoverIndex={setSlashIndex}
+            />
 
-        {queuedPrompts.length > 0 && (
-          <div className="composer-queue-panel">
-            <div className="composer-queue-header">
-              <span className="composer-queue-title">
-                待发送消息 ({queuedPrompts.length})
-              </span>
-              <span className="composer-queue-hint">
-                Option/Alt+Enter 立即插话发送
-              </span>
-            </div>
-            <div className="composer-queue-list">
-              {queuedPrompts.map((item, idx) => {
-                const canMoveUp =
-                  !item.promoted &&
-                  firstNormalQueueIdx >= 0 &&
-                  idx > firstNormalQueueIdx;
-                const canMoveDown =
-                  !item.promoted &&
-                  lastNormalQueueIdx >= 0 &&
-                  idx < lastNormalQueueIdx;
-                const summaryBody =
-                  item.rawInputText.trim() ||
-                  (item.selectedSkill ? "" : item.text) ||
-                  (item.attachments?.length ? "请结合所附文件/截图进行分析与测试" : "");
+            <ComposerQueuePanel
+              queuedPrompts={queuedPrompts}
+              onReorderQueuedPrompt={onReorderQueuedPrompt}
+              onRemoveQueuedPrompt={onRemoveQueuedPrompt}
+              onEditQueuedRow={handleEditQueuedRow}
+              onSendQueuedNow={onSendQueuedNow}
+            />
 
-                return (
-                  <div key={item.id} className="composer-queue-row">
-                    <div className="composer-queue-summary">
-                      <span className="composer-queue-index">{idx + 1}</span>
-                      {item.selectedSkill && (
-                        <code className="composer-queue-skill-tag">
-                          /{item.selectedSkill}
-                        </code>
-                      )}
-                      {summaryBody && (
-                        <span className="composer-queue-text" title={summaryBody}>
-                          {summaryBody}
-                        </span>
-                      )}
-                      {item.attachments && item.attachments.length > 0 && (
-                        <span
-                          className="composer-queue-attach-badge"
-                          title={item.attachments.map((a) => a.name).join(", ")}
-                        >
-                          <Paperclip size={11} />
-                          <span>{item.attachments.length}</span>
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="composer-queue-actions">
-                      <button
-                        type="button"
-                        className="composer-queue-icon-btn"
-                        title="上移顺序"
-                        aria-label="上移顺序"
-                        disabled={!canMoveUp}
-                        onClick={() => void onReorderQueuedPrompt(item.id, "up")}
-                      >
-                        <ArrowUp size={12.5} />
-                      </button>
-                      <button
-                        type="button"
-                        className="composer-queue-icon-btn"
-                        title="下移顺序"
-                        aria-label="下移顺序"
-                        disabled={!canMoveDown}
-                        onClick={() => void onReorderQueuedPrompt(item.id, "down")}
-                      >
-                        <ArrowDown size={12.5} />
-                      </button>
-                      <button
-                        type="button"
-                        className="composer-queue-send-now-btn"
-                        title="立即转向插话至当前运行回合 (Steer)"
-                        onClick={() => void onSendQueuedNow(item)}
-                      >
-                        <Zap size={11} />
-                        <span>立即发送</span>
-                      </button>
-                      <button
-                        type="button"
-                        className="composer-queue-icon-btn"
-                        title="撤回至输入框重新编辑"
-                        aria-label="编辑待发送消息"
-                        onClick={() => void handleEditQueuedRow(item)}
-                      >
-                        <Pencil size={12} />
-                      </button>
-                      <button
-                        type="button"
-                        className="composer-queue-icon-btn danger"
-                        title="从待发送队列移除"
-                        aria-label="移除待发送消息"
-                        onClick={() => void onRemoveQueuedPrompt(item.id)}
-                      >
-                        <X size={13} />
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        )}
-
-        {hasQuotedText && (
-          <div className="composer-quote-banner">
-            <div className="composer-quote-bar" aria-hidden="true" />
-            <div className="composer-quote-content" title={quotedText!.trim()}>
-              {quotedText!.trim()}
-            </div>
-            <button
-              type="button"
-              className="composer-quote-remove-btn"
-              title="移除引用内容"
-              aria-label="移除引用内容"
-              onClick={() => {
-                onClearQuotedText?.();
-                textareaRef.current?.focus();
-              }}
-            >
-              <X size={12.5} />
-            </button>
-          </div>
-        )}
-
-        {hasTopTray && (
-          <div className="composer-attachments-bar">
-            {selectedSkill && (
-              <span className="composer-skill-chip" title={`已挂载技能 /${selectedSkill}`}>
-                <span className="composer-skill-chip-label">/{selectedSkill}</span>
+            {hasQuotedText && (
+              <div className="composer-quote-banner">
+                <div className="composer-quote-bar" aria-hidden="true" />
+                <div className="composer-quote-content" title={quotedText!.trim()}>
+                  {quotedText!.trim()}
+                </div>
                 <button
                   type="button"
-                  className="composer-chip-remove-btn"
-                  aria-label={`移除技能 /${selectedSkill}`}
-                  title="移除技能胶囊"
+                  className="composer-quote-remove-btn"
+                  title="移除引用内容"
+                  aria-label="移除引用内容"
                   onClick={() => {
-                    setSelectedSkill(null);
+                    onClearQuotedText?.();
                     textareaRef.current?.focus();
                   }}
                 >
-                  <X size={12} />
+                  <X size={12.5} />
                 </button>
-              </span>
+              </div>
             )}
 
-            {attachments.map((att) =>
-              att.kind === "image" ? (
-                <div
-                  key={att.id}
-                  className="composer-image-thumb-item"
-                  title={`${att.name} (${formatAttachmentSize(att.sizeBytes)})`}
-                >
-                  {att.previewDataUrl ? (
+            {hasTopTray && (
+              <div className="composer-attachments-bar">
+                {selectedSkill && (
+                  <span
+                    className="composer-skill-chip"
+                    title={`已挂载技能 /${selectedSkill}`}
+                  >
+                    <span className="composer-skill-chip-label">/{selectedSkill}</span>
                     <button
                       type="button"
-                      className="composer-image-thumb-preview-btn"
-                      onClick={() =>
-                        setLightboxImage({
-                          name: att.name,
-                          dataUrl: att.previewDataUrl!,
-                        })
-                      }
+                      className="composer-chip-remove-btn"
+                      aria-label={`移除技能 /${selectedSkill}`}
+                      title="移除技能胶囊"
+                      onClick={() => {
+                        setSelectedSkill(null);
+                        textareaRef.current?.focus();
+                      }}
                     >
-                      <img
-                        src={att.previewDataUrl}
-                        alt={att.name}
-                        className="composer-image-thumb-img"
-                      />
+                      <X size={12} />
                     </button>
-                  ) : (
-                    <div className="composer-image-thumb-fallback">
-                      <ImageIcon size={16} />
-                    </div>
-                  )}
-                  <button
-                    type="button"
-                    className="composer-thumb-remove-btn"
-                    aria-label={`移除图片 ${att.name}`}
-                    title="移除图片"
-                    onClick={() =>
-                      setAttachments((prev) => prev.filter((item) => item.id !== att.id))
-                    }
-                  >
-                    <X size={10} />
-                  </button>
-                </div>
-              ) : (
-                <div
-                  key={att.id}
-                  className="composer-file-chip-item"
-                  title={`${att.name} (${formatAttachmentSize(att.sizeBytes)})`}
-                >
-                  <FileText size={13.5} className="composer-file-chip-icon" />
-                  <span className="composer-file-chip-name">{att.name}</span>
-                  <span className="composer-file-chip-size">
-                    {formatAttachmentSize(att.sizeBytes)}
                   </span>
+                )}
+
+                {attachments.map((att) =>
+                  att.kind === "image" ? (
+                    <div
+                      key={att.id}
+                      className="composer-image-thumb-item"
+                      title={`${att.name} (${formatAttachmentSize(att.sizeBytes)})`}
+                    >
+                      {att.previewDataUrl ? (
+                        <button
+                          type="button"
+                          className="composer-image-thumb-preview-btn"
+                          onClick={() =>
+                            setLightboxImage({
+                              name: att.name,
+                              dataUrl: att.previewDataUrl!,
+                            })
+                          }
+                        >
+                          <img
+                            src={att.previewDataUrl}
+                            alt={att.name}
+                            className="composer-image-thumb-img"
+                          />
+                        </button>
+                      ) : (
+                        <div className="composer-image-thumb-fallback">
+                          <ImageIcon size={16} />
+                        </div>
+                      )}
+                      <button
+                        type="button"
+                        className="composer-thumb-remove-btn"
+                        aria-label={`移除图片 ${att.name}`}
+                        title="移除图片"
+                        onClick={() =>
+                          setAttachments((prev) =>
+                            prev.filter((item) => item.id !== att.id)
+                          )
+                        }
+                      >
+                        <X size={10} />
+                      </button>
+                    </div>
+                  ) : (
+                    <div
+                      key={att.id}
+                      className="composer-file-chip-item"
+                      title={`${att.name} (${formatAttachmentSize(att.sizeBytes)})`}
+                    >
+                      <FileText size={13.5} className="composer-file-chip-icon" />
+                      <span className="composer-file-chip-name">{att.name}</span>
+                      <span className="composer-file-chip-size">
+                        {formatAttachmentSize(att.sizeBytes)}
+                      </span>
+                      <button
+                        type="button"
+                        className="composer-chip-remove-btn"
+                        aria-label={`移除文件 ${att.name}`}
+                        title="移除附件"
+                        onClick={() =>
+                          setAttachments((prev) =>
+                            prev.filter((item) => item.id !== att.id)
+                          )
+                        }
+                      >
+                        <X size={12} />
+                      </button>
+                    </div>
+                  )
+                )}
+              </div>
+            )}
+
+            <textarea
+              ref={textareaRef}
+              rows={1}
+              className="composer-textarea"
+              placeholder={
+                isStreaming
+                  ? "运行中：Enter 加入队列，Option/Alt+Enter 立即插话…"
+                  : selectedSkill
+                    ? `已挂载 /${selectedSkill}：输入补充测试说明，或按 Enter 执行…`
+                    : "自由对话驱动测试，支持粘贴截图 / 拖入文件，或输入 / 唤醒 Skill…"
+              }
+              value={input}
+              onChange={(e) => onChangeInput(e.target.value)}
+              onPaste={handlePaste}
+              onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+
+                // Shift + Enter: smart Markdown ordered / unordered / task list continuation
+                if (
+                  e.key === "Enter" &&
+                  e.shiftKey &&
+                  !e.altKey &&
+                  !e.ctrlKey &&
+                  !e.metaKey
+                ) {
+                  const el = e.currentTarget;
+                  const cont = computeMarkdownListContinuation(
+                    input,
+                    el.selectionStart ?? input.length,
+                    el.selectionEnd ?? input.length
+                  );
+                  if (cont.handled) {
+                    e.preventDefault();
+                    pendingCaretRef.current = cont.nextCaret;
+                    onChangeInput(cont.nextValue);
+                  }
+                  return;
+                }
+
+                // Alt/Option + Enter: immediate `steer` when composer has content,
+                // or promote & steer the first waiting item when composer is empty!
+                if (e.key === "Enter" && e.altKey && !e.shiftKey) {
+                  e.preventDefault();
+                  if (canSubmit) {
+                    void triggerSubmit(isStreaming ? "steer" : undefined);
+                  } else if (isStreaming && queuedPrompts.length > 0) {
+                    const firstWaiting =
+                      queuedPrompts.find((q) => !q.promoted) ?? queuedPrompts[0];
+                    if (firstWaiting) {
+                      void onSendQueuedNow(firstWaiting);
+                    }
+                  }
+                  return;
+                }
+
+                if (isMenuVisible) {
+                  if (e.key === "ArrowDown") {
+                    e.preventDefault();
+                    setSlashIndex((i) => (i + 1) % visibleMenuCandidates.length);
+                    return;
+                  }
+                  if (e.key === "ArrowUp") {
+                    e.preventDefault();
+                    setSlashIndex(
+                      (i) =>
+                        (i - 1 + visibleMenuCandidates.length) %
+                        visibleMenuCandidates.length
+                    );
+                    return;
+                  }
+                  if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) {
+                    e.preventDefault();
+                    const chosen =
+                      visibleMenuCandidates[slashIndex] ?? visibleMenuCandidates[0];
+                    if (chosen) {
+                      applyCandidate(chosen.cmd);
+                    }
+                    return;
+                  }
+                }
+
+                if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  void triggerSubmit(isStreaming ? "followUp" : undefined);
+                }
+              }}
+            />
+
+            <div className="composer-bottom-bar">
+              <div className="composer-left-controls">
+                <button
+                  type="button"
+                  className="composer-add-btn"
+                  title="添加图片或测试参考文件（支持直接粘贴截图或拖拽文件）"
+                  aria-label="添加图片或测试参考文件"
+                  disabled={isImportingFiles}
+                  onClick={() => void handlePickFiles()}
+                >
+                  <Plus size={15} />
+                </button>
+
+                <button
+                  ref={skillsBtnRef}
+                  type="button"
+                  className={`composer-pill-btn composer-skills-trigger ${
+                    skillPopoverOpen || selectedSkill ? "active" : ""
+                  }`}
+                  title={`展开 / 收起 QA Skills 菜单（共 ${skills.length} 项）`}
+                  aria-expanded={skillPopoverOpen}
+                  onClick={() => setSkillPopoverOpen((v) => !v)}
+                >
+                  <span className="composer-skills-slash">/</span>
+                  <span className="composer-skills-label">
+                    Skills<span className="composer-skills-count"> ({skills.length})</span>
+                  </span>
+                  <ChevronDown
+                    size={11}
+                    style={{
+                      opacity: 0.72,
+                      transform: skillPopoverOpen ? "rotate(180deg)" : "none",
+                      transition: "transform var(--motion-duration-fast) ease",
+                    }}
+                  />
+                </button>
+              </div>
+
+              <div className="composer-right-controls">
+                <ContextUsageBadge
+                  usage={sessionView?.contextUsage}
+                  stats={sessionView?.sessionStats}
+                  isCompacting={isCompacting}
+                  isStreaming={isStreaming}
+                  onCompact={onCompact}
+                />
+
+                <ComposerModelPicker
+                  catalog={catalog}
+                  activeModelLabel={sessionView?.activeModelLabel ?? "配置模型"}
+                  thinkingLevel={
+                    sessionView?.thinkingLevel ?? catalog?.thinkingLevel ?? "medium"
+                  }
+                  onSelectModel={onSelectModel}
+                  onChangeThinkingLevel={onChangeThinkingLevel}
+                  onOpenModelSettings={onOpenModelSettings}
+                  onAfterSelectFocus={() => textareaRef.current?.focus()}
+                />
+
+                {isStreaming && !canSubmit ? (
                   <button
                     type="button"
-                    className="composer-chip-remove-btn"
-                    aria-label={`移除文件 ${att.name}`}
-                    title="移除附件"
+                    className="composer-action-circle-btn stop-mode"
+                    aria-label="立即中止当前运行"
+                    data-tooltip="停止运行"
+                    onClick={() => void onAbort()}
+                  >
+                    <Square size={11} fill="currentColor" strokeWidth={2} />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="composer-action-circle-btn send-mode"
+                    disabled={!canSubmit || isImportingFiles}
+                    aria-label={isStreaming ? "加入待发送队列" : "发送消息"}
+                    data-tooltip={
+                      isStreaming
+                        ? "加入队列 (Enter) · Alt+Enter 插话"
+                        : "发送 (Enter)"
+                    }
                     onClick={() =>
-                      setAttachments((prev) => prev.filter((item) => item.id !== att.id))
+                      void triggerSubmit(isStreaming ? "followUp" : undefined)
                     }
                   >
-                    <X size={12} />
+                    <ArrowUp size={15} strokeWidth={2.4} />
                   </button>
-                </div>
-              )
-            )}
-          </div>
-        )}
-
-        <textarea
-          ref={textareaRef}
-          className="composer-textarea"
-          placeholder={
-            isStreaming
-              ? "运行中：Enter 加入待发送队列，Option/Alt+Enter 立即插话转向…"
-              : selectedSkill
-                ? `已挂载 /${selectedSkill}：输入补充测试说明，或直接按 Enter 执行…`
-                : "自由对话驱动测试，支持直接粘贴截图 / 拖入参考文件，或输入 / 唤醒 QA Skill…"
-          }
-          value={input}
-          onChange={(e) => onChangeInput(e.target.value)}
-          onPaste={handlePaste}
-          onKeyDown={(e) => {
-            if (e.nativeEvent.isComposing) return;
-
-            // Alt/Option + Enter: immediate `steer` when composer has content,
-            // or promote & steer the first waiting item when composer is empty!
-            if (e.key === "Enter" && e.altKey && !e.shiftKey) {
-              e.preventDefault();
-              if (canSubmit) {
-                void triggerSubmit(isStreaming ? "steer" : undefined);
-              } else if (isStreaming && queuedPrompts.length > 0) {
-                const firstWaiting =
-                  queuedPrompts.find((q) => !q.promoted) ?? queuedPrompts[0];
-                if (firstWaiting) {
-                  void onSendQueuedNow(firstWaiting);
-                }
-              }
-              return;
-            }
-
-            if (isMenuVisible) {
-              if (e.key === "ArrowDown") {
-                e.preventDefault();
-                setSlashIndex((i) => (i + 1) % visibleMenuCandidates.length);
-                return;
-              }
-              if (e.key === "ArrowUp") {
-                e.preventDefault();
-                setSlashIndex(
-                  (i) =>
-                    (i - 1 + visibleMenuCandidates.length) % visibleMenuCandidates.length
-                );
-                return;
-              }
-              if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) {
-                e.preventDefault();
-                const chosen =
-                  visibleMenuCandidates[slashIndex] ?? visibleMenuCandidates[0];
-                if (chosen) {
-                  applyCandidate(chosen.cmd);
-                }
-                return;
-              }
-            }
-
-            if (e.key === "Enter" && !e.shiftKey) {
-              e.preventDefault();
-              void triggerSubmit(isStreaming ? "followUp" : undefined);
-            }
-          }}
-        />
-
-        <div className="composer-bottom-bar">
-          <div className="composer-left-controls">
-            <button
-              type="button"
-              className="composer-add-btn"
-              title="添加图片或测试参考文件（支持直接粘贴截图或拖拽文件）"
-              aria-label="添加图片或测试参考文件"
-              disabled={isImportingFiles}
-              onClick={() => void handlePickFiles()}
-            >
-              <Plus size={15} />
-            </button>
-
-            <button
-              ref={skillsBtnRef}
-              type="button"
-              className={`composer-pill-btn composer-skills-trigger ${
-                skillPopoverOpen || selectedSkill ? "active" : ""
-              }`}
-              title="展开 / 收起 QA Skills 菜单"
-              aria-expanded={skillPopoverOpen}
-              onClick={() => setSkillPopoverOpen((v) => !v)}
-            >
-              <span className="composer-skills-slash">/</span>
-              <span>Skills ({skills.length})</span>
-              <ChevronDown
-                size={11}
-                style={{
-                  opacity: 0.72,
-                  transform: skillPopoverOpen ? "rotate(180deg)" : "none",
-                  transition: "transform var(--motion-duration-fast) ease",
-                }}
-              />
-            </button>
-          </div>
-
-          <div className="composer-right-controls">
-            <ContextUsageBadge
-              usage={sessionView?.contextUsage}
-              stats={sessionView?.sessionStats}
-              isCompacting={isCompacting}
-              isStreaming={isStreaming}
-              onCompact={onCompact}
-            />
-
-            <ComposerModelPicker
-              catalog={catalog}
-              activeModelLabel={sessionView?.activeModelLabel ?? "配置模型"}
-              thinkingLevel={sessionView?.thinkingLevel ?? catalog?.thinkingLevel ?? "medium"}
-              onSelectModel={onSelectModel}
-              onChangeThinkingLevel={onChangeThinkingLevel}
-              onOpenModelSettings={onOpenModelSettings}
-              onAfterSelectFocus={() => textareaRef.current?.focus()}
-            />
-
-            {isStreaming && !canSubmit ? (
-              <button
-                type="button"
-                className="stop-run-btn"
-                title="立即中止当前运行 (abort)"
-                onClick={() => void onAbort()}
-              >
-                <Square size={11} fill="currentColor" /> 停止
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="send-round-btn"
-                disabled={!canSubmit || isImportingFiles}
-                title={
-                  isStreaming
-                    ? "发送待执行消息 (Enter) · Option/Alt+Enter 立即插话"
-                    : "发送消息 (Enter)"
-                }
-                onClick={() => void triggerSubmit(isStreaming ? "followUp" : undefined)}
-              >
-                <Send size={12} /> 发送
-              </button>
-            )}
+                )}
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -945,6 +949,6 @@ export const Composer: React.FC<ComposerProps> = ({
           </div>
         </div>
       )}
-    </div>
+    </>
   );
 };

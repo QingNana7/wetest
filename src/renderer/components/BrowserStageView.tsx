@@ -738,7 +738,7 @@ export const BrowserStageView: React.FC<BrowserStageViewProps> = ({
           onClick={() => void handleTogglePacing()}
         >
           {visualPacing ? <Eye size={11.5} /> : <Zap size={11.5} />}
-          {visualPacing ? "演示" : "极速"}
+          <span className="browser-btn-label">{visualPacing ? "演示" : "极速"}</span>
         </button>
 
         <button
@@ -752,7 +752,9 @@ export const BrowserStageView: React.FC<BrowserStageViewProps> = ({
           onClick={() => void handleToggleViewportMode()}
         >
           {viewportMode === "fit" ? <Maximize2 size={11} /> : <Monitor size={11} />}
-          {viewportMode === "fit" ? "自适应" : "1280×800"}
+          <span className="browser-btn-label">
+            {viewportMode === "fit" ? "自适应" : "1280×800"}
+          </span>
         </button>
 
         <button
@@ -766,8 +768,12 @@ export const BrowserStageView: React.FC<BrowserStageViewProps> = ({
           }
           onClick={() => void handleSaveAuth()}
         >
-          {stageState?.hasSavedAuth ? <Check size={12} /> : <KeyRound size={12} />}
-          保存登录态
+          {stageState?.hasSavedAuth ? (
+            <Check size={12} strokeWidth={2.4} />
+          ) : (
+            <KeyRound size={11.5} />
+          )}
+          <span>{stageState?.hasSavedAuth ? "已存态" : "存登录态"}</span>
         </button>
       </div>
 

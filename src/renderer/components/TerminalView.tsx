@@ -5,6 +5,7 @@ import type {
   TerminalOutputChunk,
   TerminalSessionState,
 } from "../../shared/ipc-types.js";
+import { ThemedSelectDropdown } from "./ThemedSelectDropdown.js";
 
 interface AnsiSpan {
   text: string;
@@ -402,25 +403,33 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
       className="terminal-root"
       onClick={(e) => {
         if (window.getSelection()?.toString()) return;
-        if ((e.target as HTMLElement).tagName !== "SELECT") {
-          cmdInputRef.current?.focus();
+        const target = e.target instanceof Element ? e.target : null;
+        if (
+          target?.closest(
+            ".terminal-toolbar, [data-custom-select-portal], button, a, input, [role='listbox']"
+          )
+        ) {
+          return;
         }
+        cmdInputRef.current?.focus();
       }}
     >
       <div className="terminal-toolbar">
         <div className="terminal-toolbar-left">
-          <select
-            className="terminal-shell-select"
+          <ThemedSelectDropdown
+            variant="pill"
+            className="terminal-shell-dropdown"
             value={termState?.shellId ?? ""}
+            options={(termState?.availableShells ?? []).map((sh) => ({
+              value: sh.id,
+              label: sh.label,
+            }))}
+            emptyLabel="默认 Shell"
             title="切换当前项目的命令行 Shell"
-            onChange={(e) => void handleSwitchShell(e.target.value)}
-          >
-            {(termState?.availableShells ?? []).map((sh) => (
-              <option key={sh.id} value={sh.id}>
-                {sh.label}
-              </option>
-            ))}
-          </select>
+            ariaLabel="切换当前项目的命令行 Shell"
+            popoverMinWidth={190}
+            onChange={(nextShellId) => void handleSwitchShell(nextShellId)}
+          />
 
           <span className="terminal-cwd-badge" title={termState?.cwd}>
             {termState?.cwd || activeProject?.rootDir || ""}

@@ -5,6 +5,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { BRAND_CONFIG } from "../src/shared/brand-config.js";
+import { computeMarkdownListContinuation } from "../src/shared/markdown-list-continuation.js";
 import { ConfigStore } from "../src/main/config-store.js";
 import { PiSessionHost } from "../src/main/pi-session-host.js";
 import { buildQaAppendPrompt } from "../src/main/qa-agent-extension.js";
@@ -29,6 +30,99 @@ try {
   // 1. Subprocess environment safeguards
   assert.equal(buildNodeSubprocessEnv().ELECTRON_RUN_AS_NODE, "1");
   assert.equal(buildTerminalSubprocessEnv().FORCE_COLOR, "1");
+
+  // 1b. Markdown list continuation pure helper boundary assertions (Shift+Enter)
+  {
+    // Ordered list: `1. -> 2.`
+    const ord1 = computeMarkdownListContinuation("1. 核查登录接口", 9, 9);
+    assert.deepEqual(ord1, {
+      handled: true,
+      nextValue: "1. 核查登录接口\n2. ",
+      nextCaret: 13,
+    });
+
+    // Ordered list with `)` delimiter & multi-digit roll-over: `9) -> 10)`
+    const ord9 = computeMarkdownListContinuation("9) 第九项检查", 8, 8);
+    assert.deepEqual(ord9, {
+      handled: true,
+      nextValue: "9) 第九项检查\n10) ",
+      nextCaret: 13,
+    });
+
+    // Indented unordered list: `  - ->   -`
+    const indentedDash = computeMarkdownListContinuation("  - 子级用例验证", 10, 10);
+    assert.deepEqual(indentedDash, {
+      handled: true,
+      nextValue: "  - 子级用例验证\n  - ",
+      nextCaret: 15,
+    });
+
+    // Star unordered list: `* -> *`
+    const starBullet = computeMarkdownListContinuation("* 边界异常断言", 8, 8);
+    assert.deepEqual(starBullet, {
+      handled: true,
+      nextValue: "* 边界异常断言\n* ",
+      nextCaret: 11,
+    });
+
+    // Task list: `- [x] -> - [ ]`
+    const checkedTask = computeMarkdownListContinuation("- [x] 已完成探路", 11, 11);
+    assert.deepEqual(checkedTask, {
+      handled: true,
+      nextValue: "- [x] 已完成探路\n- [ ] ",
+      nextCaret: 18,
+    });
+
+    // Empty list item pressed again -> strips list prefix back to plain line (preserving indentation)
+    const emptyOrderedAfterCont = computeMarkdownListContinuation(
+      ord1.nextValue,
+      ord1.nextCaret,
+      ord1.nextCaret
+    );
+    assert.deepEqual(emptyOrderedAfterCont, {
+      handled: true,
+      nextValue: "1. 核查登录接口\n",
+      nextCaret: 10,
+    });
+
+    const emptyIndentedDash = computeMarkdownListContinuation("  - ", 4, 4);
+    assert.deepEqual(emptyIndentedDash, {
+      handled: true,
+      nextValue: "  ",
+      nextCaret: 2,
+    });
+
+    const emptyTaskItem = computeMarkdownListContinuation("- [ ] ", 6, 6);
+    assert.deepEqual(emptyTaskItem, {
+      handled: true,
+      nextValue: "",
+      nextCaret: 0,
+    });
+
+    // Mid-line cursor split inside ordered list item
+    const midSplit = computeMarkdownListContinuation("1. 前半段后半段", 6, 6);
+    assert.deepEqual(midSplit, {
+      handled: true,
+      nextValue: "1. 前半段\n2. 后半段",
+      nextCaret: 10,
+    });
+
+    // Plain text line -> `handled === false`
+    const plainLine = computeMarkdownListContinuation("普通对话文本行", 7, 7);
+    assert.deepEqual(plainLine, {
+      handled: false,
+      nextValue: "普通对话文本行",
+      nextCaret: 7,
+    });
+
+    // Non-collapsed selection -> `handled === false`
+    const nonCollapsed = computeMarkdownListContinuation("1. 选中部分文本", 3, 7);
+    assert.deepEqual(nonCollapsed, {
+      handled: false,
+      nextValue: "1. 选中部分文本",
+      nextCaret: 3,
+    });
+  }
 
   // 2. SessionMetaCache path-keyed non-collision & invalidation check
   const sessDir = path.join(tmpWs, "mock-sessions");
