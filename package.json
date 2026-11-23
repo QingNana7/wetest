@@ -22,8 +22,8 @@
     "verify:m4": "npm run verify:m3 && npm run pack:dir && tsx scripts/verify-m4.ts",
     "generate:icons": "tsx scripts/generate-app-icons.ts",
     "pack:dir": "npm run build && electron-builder --dir",
-    "dist:win": "npm run build && electron-builder --win --x64",
-    "dist:mac": "npm run build && electron-builder --mac"
+    "dist:win": "npm run build && electron-builder --win --x64 --publish never",
+    "dist:mac": "npm run build && electron-builder --mac --publish never"
   },
   "dependencies": {
     "@earendil-works/pi-coding-agent": "^1.5.2",
