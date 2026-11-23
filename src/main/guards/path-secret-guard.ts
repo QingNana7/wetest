@@ -76,7 +76,12 @@ export function resolveCanonicalCandidate(rawPath: string, baseCwd: string): str
   while (true) {
     if (fs.existsSync(probe)) {
       try {
-        const realExisting = fs.realpathSync(probe);
+        let realExisting: string;
+        try {
+          realExisting = fs.realpathSync.native(probe);
+        } catch {
+          realExisting = fs.realpathSync(probe);
+        }
         return trailingParts.length > 0
           ? path.join(realExisting, ...trailingParts.reverse())
           : realExisting;

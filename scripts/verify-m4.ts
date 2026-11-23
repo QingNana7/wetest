@@ -494,6 +494,7 @@ async function main(): Promise<void> {
         "  },",
         "  server: {",
         "    fs: {",
+        "      strict: false,",
         `      allow: ${JSON.stringify([
           canonicalSuitesDir,
           canonicalRuntimeDir,
@@ -646,7 +647,16 @@ async function main(): Promise<void> {
       mockServer.closeAllConnections?.();
       await new Promise<void>((resolve) => mockServer!.close(() => resolve()));
     }
-    fs.rmSync(tmpRoot, { recursive: true, force: true });
+    try {
+      fs.rmSync(tmpRoot, {
+        recursive: true,
+        force: true,
+        maxRetries: 5,
+        retryDelay: 300,
+      });
+    } catch {
+      // Ignore transient EBUSY handle release race on Windows exit
+    }
   }
 }
 

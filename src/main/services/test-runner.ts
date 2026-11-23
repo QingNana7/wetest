@@ -1012,6 +1012,7 @@ export async function executeDualTrackTests(
         "  },",
         "  server: {",
         "    fs: {",
+        "      strict: false,",
         `      allow: ${JSON.stringify([
           canonicalSuitesDir,
           suitesDir,
