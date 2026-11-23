@@ -12,6 +12,7 @@ import {
   Maximize2,
   Minimize2,
   Minus,
+  PanelRightClose,
   RefreshCw,
   Square,
   Terminal,
@@ -533,10 +534,10 @@ export const WorkPanelRight: React.FC<WorkPanelRightProps> = ({
             <button
               type="button"
               className="icon-btn"
-              title="收起右栏抽屉 (Cmd/Ctrl+J)"
+              title="收起工作台面板 (Cmd/Ctrl+J)"
               onClick={onClose}
             >
-              <X size={14.5} />
+              <PanelRightClose size={15} />
             </button>
 
             {!isMac && (

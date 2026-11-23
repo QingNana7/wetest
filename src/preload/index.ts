@@ -4,6 +4,7 @@ import type {
   BrowserAgentActionEvent,
   BrowserScreencastFrame,
   BrowserStageState,
+  CloseGuardPromptPayload,
   DrawerAutoOpenEvent,
   ExtensionDialogRequest,
   QaDesktopApi,
@@ -19,10 +20,17 @@ const api: QaDesktopApi = {
   minimizeWindow: () => ipcRenderer.invoke("window:minimize"),
   toggleMaximizeWindow: () => ipcRenderer.invoke("window:toggle-maximize"),
   closeWindow: () => ipcRenderer.invoke("window:close"),
+  confirmForceCloseWindow: () => ipcRenderer.invoke("window:confirm-force-close"),
+  cancelCloseWindow: () => ipcRenderer.invoke("window:cancel-close"),
   onWindowMaximizedChanged: (cb) => {
     const handler = (_ev: unknown, isMax: boolean) => cb(isMax);
     ipcRenderer.on("window:maximized", handler);
     return () => ipcRenderer.removeListener("window:maximized", handler);
+  },
+  onCloseGuardPrompt: (cb) => {
+    const handler = (_ev: unknown, payload: CloseGuardPromptPayload) => cb(payload);
+    ipcRenderer.on("window:close-guard-prompt", handler);
+    return () => ipcRenderer.removeListener("window:close-guard-prompt", handler);
   },
 
   listProjects: () => ipcRenderer.invoke("projects:list"),

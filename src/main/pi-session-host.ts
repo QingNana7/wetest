@@ -152,6 +152,20 @@ export class PiSessionHost {
     return false;
   }
 
+  getActiveStreamingSessionCount(): number {
+    let count = 0;
+    for (const rec of this.records.values()) {
+      if (rec.session.isStreaming || Boolean(rec.pendingUserPrompt)) {
+        count += 1;
+      }
+    }
+    return count;
+  }
+
+  hasActiveStreamingSession(): boolean {
+    return this.getActiveStreamingSessionCount() > 0;
+  }
+
   async initialize(): Promise<void> {
     await this.catalogService.initialize();
   }

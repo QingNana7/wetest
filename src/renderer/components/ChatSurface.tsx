@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import {
   ArrowDown,
   Copy,
+  FolderOpen,
   FolderSearch,
   Minus,
   PanelLeftOpen,
@@ -211,6 +212,7 @@ interface ChatSurfaceProps {
   onOpenReportInDrawer: (reportPath: string) => void;
   onOpenBindModal: () => void;
   onOpenModelSettings: () => void;
+  onRenameSession: (projectId: string, sessionFile: string, title: string) => Promise<void>;
   onSelectModel: (
     provider: string,
     modelId: string,
@@ -592,6 +594,7 @@ export const ChatSurface: React.FC<ChatSurfaceProps> = ({
   onOpenReportInDrawer,
   onOpenBindModal,
   onOpenModelSettings,
+  onRenameSession,
   onSelectModel,
   onSendPrompt,
   onReorderQueuedPrompt,
@@ -610,10 +613,58 @@ export const ChatSurface: React.FC<ChatSurfaceProps> = ({
   const [forceScrollSignal, setForceScrollSignal] = useState(0);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
+  // Topbar inline borderless session title editing state (`PI-Desktop` §2.2)
+  const [isEditingTitle, setIsEditingTitle] = useState(false);
+  const [titleDraft, setTitleDraft] = useState("");
+  const titleInputRef = useRef<HTMLInputElement>(null);
+  const titleCommitLockRef = useRef(false);
+
   // LRU cache of up to 5 recent ActiveSessionViews for scroll-position keepalive
   const [lruViews, setLruViews] = useState<ActiveSessionView[]>([]);
   const [showScrollFab, setShowScrollFab] = useState(false);
   const scrollActiveFnRef = useRef<() => void>(() => {});
+
+  useEffect(() => {
+    setIsEditingTitle(false);
+    setTitleDraft("");
+    titleCommitLockRef.current = false;
+  }, [sessionView?.sessionFile]);
+
+  useEffect(() => {
+    if (isEditingTitle && titleInputRef.current) {
+      titleInputRef.current.focus();
+      titleInputRef.current.select();
+    }
+  }, [isEditingTitle]);
+
+  const currentSessionTitle = sessionView?.title ?? "新建测试会话";
+  const canRenameSession = Boolean(sessionView?.sessionFile);
+
+  const beginTitleRename = () => {
+    if (!sessionView?.sessionFile) return;
+    titleCommitLockRef.current = false;
+    setTitleDraft(currentSessionTitle);
+    setIsEditingTitle(true);
+  };
+
+  const cancelTitleRename = () => {
+    titleCommitLockRef.current = true;
+    setIsEditingTitle(false);
+    setTitleDraft(currentSessionTitle);
+  };
+
+  const commitTitleRename = async () => {
+    if (titleCommitLockRef.current) return;
+    titleCommitLockRef.current = true;
+    const targetView = sessionView;
+    const nextTitle = titleDraft.trim();
+    setIsEditingTitle(false);
+    if (!targetView?.sessionFile || !nextTitle || nextTitle === targetView.title) {
+      return;
+    }
+    const targetProjectId = targetView.projectId || activeProject?.id || "_unbound";
+    await onRenameSession(targetProjectId, targetView.sessionFile, nextTitle);
+  };
 
   const handleSendPromptWithScroll = async (
     text: string,
@@ -684,23 +735,69 @@ export const ChatSurface: React.FC<ChatSurfaceProps> = ({
               <PanelLeftOpen size={15} />
             </button>
           )}
-          <span className="topbar-title">{sessionView?.title ?? "新建测试会话"}</span>
           {activeProject && (
-            <span className="badge-pill pass" title="path-secret-guard 已激活">
-              🔒 只读保护 · 密钥已拉黑
-            </span>
+            <>
+              <span className="topbar-breadcrumb-project" title={activeProject.rootDir}>
+                <FolderOpen size={13.5} className="topbar-breadcrumb-icon" />
+                <span className="topbar-breadcrumb-name">{activeProject.name}</span>
+              </span>
+              <span className="topbar-breadcrumb-sep" aria-hidden="true">
+                /
+              </span>
+            </>
+          )}
+          {isEditingTitle ? (
+            <input
+              ref={titleInputRef}
+              type="text"
+              className="topbar-title-input"
+              value={titleDraft}
+              aria-label="重命名当前会话"
+              onChange={(e) => setTitleDraft(e.target.value)}
+              onBlur={() => void commitTitleRename()}
+              onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing || e.keyCode === 229) {
+                  return;
+                }
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  void commitTitleRename();
+                } else if (e.key === "Escape") {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  cancelTitleRename();
+                }
+              }}
+            />
+          ) : (
+            <button
+              type="button"
+              className="topbar-title-btn"
+              title={canRenameSession ? "点击重命名当前会话" : undefined}
+              disabled={!canRenameSession}
+              onClick={beginTitleRename}
+            >
+              <span className="topbar-title">{currentSessionTitle}</span>
+            </button>
+          )}
+          {sessionView?.isStreaming && (
+            <span className="pulse-dot" title="测试会话正在运行中" />
           )}
         </div>
 
         <div className="topbar-right no-drag">
           <button
             type="button"
-            className="btn-secondary"
-            title="展开/收起右侧工作抽屉 (Cmd/Ctrl+J)"
+            className={`icon-btn ${drawerOpen ? "active" : ""}`}
+            title={
+              drawerOpen
+                ? "收起工作台面板 (Cmd/Ctrl+J)"
+                : "展开工作台面板 (Cmd/Ctrl+J)"
+            }
+            aria-pressed={drawerOpen}
             onClick={() => onToggleDrawer()}
           >
-            {drawerOpen ? <PanelRightClose size={14} /> : <PanelRightOpen size={14} />}
-            <span>{drawerOpen ? "收起抽屉" : "工作台抽屉"}</span>
+            {drawerOpen ? <PanelRightClose size={15} /> : <PanelRightOpen size={15} />}
           </button>
 
           {showWinControlsHere && (

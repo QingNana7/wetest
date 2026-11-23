@@ -231,6 +231,211 @@ export async function killProcessTree(pid: number): Promise<void> {
   }
 }
 
+function isIgnoredPosixShellHelper(baseName: string): boolean {
+  const lower = baseName.toLowerCase();
+  return lower.startsWith("gitstatusd") || lower === "path_helper";
+}
+
+function isIgnoredWin32ConsoleHelper(name: string): boolean {
+  const lower = path.win32.basename(name.trim()).toLowerCase();
+  return (
+    lower === "conhost.exe" ||
+    lower === "conhost" ||
+    lower === "openconsole.exe" ||
+    lower === "openconsole" ||
+    lower === "chcp.com" ||
+    lower === "chcp.exe" ||
+    lower === "chcp"
+  );
+}
+
+/**
+ * Counts real active child subprocesses spawned beneath alive interactive shell PIDs.
+ * - Never counts an idle shell itself (`inst.proc.pid`).
+ * - POSIX: inspects child tree via `ps` (with `pgrep -P` fallback), ignoring zombies,
+ *   `gitstatusd*` prompt daemons (including p10k wrapper subshells), and `path_helper`.
+ * - Windows: queries `Win32_Process` filtering out `conhost.exe` / `OpenConsole.exe` / `chcp`.
+ */
+function countActiveSubprocessesForShellPids(
+  shellPids: number[],
+  platform: NodeJS.Platform = process.platform
+): number {
+  const validShellPids = shellPids.filter((pid) => Number.isInteger(pid) && pid > 0);
+  if (validShellPids.length === 0) return 0;
+
+  if (platform === "win32") {
+    const shellPidSet = new Set(validShellPids);
+    const parentOrClause = validShellPids.map((pid) => `ParentProcessId = ${pid}`).join(" OR ");
+    const cimFilter = `(${parentOrClause}) AND Name <> 'conhost.exe' AND Name <> 'OpenConsole.exe'`;
+    const psExeCandidates = [
+      path.join(
+        process.env.SystemRoot ?? "C:\\Windows",
+        "System32\\WindowsPowerShell\\v1.0\\powershell.exe"
+      ),
+      "powershell.exe",
+    ];
+    const psExe =
+      psExeCandidates.find((p) => p === "powershell.exe" || fs.existsSync(p)) ??
+      "powershell.exe";
+    try {
+      const psRes = spawnSync(
+        psExe,
+        [
+          "-NoProfile",
+          "-NonInteractive",
+          "-ExecutionPolicy",
+          "Bypass",
+          "-Command",
+          `Get-CimInstance Win32_Process -Filter "${cimFilter}" | ForEach-Object { "$($_.ProcessId)|$($_.ParentProcessId)|$($_.Name)" }`,
+        ],
+        { encoding: "utf8", windowsHide: true, timeout: 2000 }
+      );
+      if (!psRes.error && psRes.status === 0) {
+        let count = 0;
+        for (const rawLine of (psRes.stdout ?? "").split(/\r?\n/)) {
+          const line = rawLine.trim();
+          if (!line) continue;
+          const [pidStr, ppidStr, procName = ""] = line.split("|");
+          const childPid = Number(pidStr);
+          const parentPid = Number(ppidStr);
+          if (
+            Number.isInteger(childPid) &&
+            childPid > 0 &&
+            shellPidSet.has(parentPid) &&
+            !isIgnoredWin32ConsoleHelper(procName)
+          ) {
+            count += 1;
+          }
+        }
+        return count;
+      }
+    } catch {
+      // Fall through to wmic fallback
+    }
+
+    try {
+      const wmicWhere = `(${validShellPids
+        .map((pid) => `ParentProcessId=${pid}`)
+        .join(" or ")}) and Name!='conhost.exe' and Name!='OpenConsole.exe'`;
+      const wmicRes = spawnSync(
+        "wmic",
+        ["process", "where", wmicWhere, "get", "Name,ParentProcessId,ProcessId", "/format:csv"],
+        { encoding: "utf8", windowsHide: true, timeout: 1500 }
+      );
+      if (!wmicRes.error && wmicRes.status === 0) {
+        let count = 0;
+        for (const rawLine of (wmicRes.stdout ?? "").split(/\r?\n/)) {
+          const line = rawLine.trim();
+          if (!line || line.toLowerCase().startsWith("node,")) continue;
+          const parts = line.split(",");
+          if (parts.length < 4) continue;
+          const procName = parts[1] ?? "";
+          const parentPid = Number(parts[2]);
+          const childPid = Number(parts[3]);
+          if (
+            Number.isInteger(childPid) &&
+            childPid > 0 &&
+            shellPidSet.has(parentPid) &&
+            !isIgnoredWin32ConsoleHelper(procName)
+          ) {
+            count += 1;
+          }
+        }
+        return count;
+      }
+    } catch {
+      // Ignore fallback errors
+    }
+    return 0;
+  }
+
+  // POSIX (macOS / Linux)
+  try {
+    const psRes = spawnSync("ps", ["-ax", "-o", "pid=,ppid=,state=,comm="], {
+      encoding: "utf8",
+      windowsHide: true,
+      timeout: 1500,
+    });
+    if (!psRes.error && psRes.status === 0) {
+      interface PosixProcEntry {
+        pid: number;
+        ppid: number;
+        state: string;
+        baseName: string;
+      }
+      const byParent = new Map<number, PosixProcEntry[]>();
+      for (const rawLine of (psRes.stdout ?? "").split(/\r?\n/)) {
+        const m = /^\s*(\d+)\s+(\d+)\s+(\S+)\s+(.+)$/.exec(rawLine);
+        if (!m) continue;
+        const pid = Number(m[1]);
+        const ppid = Number(m[2]);
+        const state = m[3];
+        const rawComm = m[4].trim();
+        if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid) continue;
+        if (state.toUpperCase().startsWith("Z")) continue;
+        const firstToken = rawComm.split(/\s+/)[0] ?? rawComm;
+        const baseName = path.posix.basename(firstToken.replace(/^[-]+/, ""));
+        const list = byParent.get(ppid) ?? [];
+        list.push({ pid, ppid, state, baseName });
+        byParent.set(ppid, list);
+      }
+
+      const hasRealWorkInSubtree = (entry: PosixProcEntry, visited: Set<number>): boolean => {
+        if (visited.has(entry.pid)) return false;
+        visited.add(entry.pid);
+        if (isIgnoredPosixShellHelper(entry.baseName)) {
+          return false;
+        }
+        const grandChildren = byParent.get(entry.pid) ?? [];
+        const lowerBase = entry.baseName.toLowerCase();
+        const isSubshell =
+          lowerBase === "zsh" ||
+          lowerBase === "bash" ||
+          lowerBase === "sh" ||
+          lowerBase === "fish";
+        if (isSubshell && grandChildren.length > 0) {
+          return grandChildren.some((gc) => hasRealWorkInSubtree(gc, visited));
+        }
+        return true;
+      };
+
+      let count = 0;
+      for (const shellPid of validShellPids) {
+        const directChildren = byParent.get(shellPid) ?? [];
+        for (const child of directChildren) {
+          if (hasRealWorkInSubtree(child, new Set([shellPid]))) {
+            count += 1;
+          }
+        }
+      }
+      return count;
+    }
+  } catch {
+    // Fall through to pgrep fallback
+  }
+
+  let fallbackCount = 0;
+  for (const shellPid of validShellPids) {
+    try {
+      const pgRes = spawnSync("pgrep", ["-P", String(shellPid)], {
+        encoding: "utf8",
+        windowsHide: true,
+        timeout: 1000,
+      });
+      if (!pgRes.error && pgRes.status === 0) {
+        const childPids = (pgRes.stdout ?? "")
+          .split(/\r?\n/)
+          .map((s) => Number(s.trim()))
+          .filter((n) => Number.isInteger(n) && n > 0);
+        fallbackCount += childPids.length;
+      }
+    } catch {
+      // Ignore
+    }
+  }
+  return fallbackCount;
+}
+
 interface ProjectTerminalInstance {
   projectId: string;
   proc: ChildProcessWithoutNullStreams | null;
@@ -311,6 +516,20 @@ export class TerminalShellHub {
   getState(projectId = "_unbound"): TerminalSessionState {
     const inst = this.getOrCreateInstance(projectId);
     return this.serializeState(inst);
+  }
+
+  getActiveSubprocessCount(): number {
+    const aliveShellPids: number[] = [];
+    for (const inst of this.instances.values()) {
+      if (inst.proc?.pid && inst.proc.exitCode === null && !inst.proc.killed) {
+        aliveShellPids.push(inst.proc.pid);
+      }
+    }
+    return countActiveSubprocessesForShellPids(aliveShellPids);
+  }
+
+  hasActiveSubprocess(): boolean {
+    return this.getActiveSubprocessCount() > 0;
   }
 
   configureProjectCwd(projectId: string, nextCwd: string): void {

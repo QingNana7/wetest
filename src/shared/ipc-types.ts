@@ -308,6 +308,11 @@ export interface WindowPlatformInfo {
   appVersion: string;
 }
 
+export interface CloseGuardPromptPayload {
+  activeSessionsCount: number;
+  activeTerminalsCount: number;
+}
+
 // ============================================================================
 // Milestone 2: Right-Drawer Controlled Browser (CDP Hub) & Human Terminal
 // ============================================================================
@@ -441,7 +446,10 @@ export interface QaDesktopApi {
   minimizeWindow(): Promise<void>;
   toggleMaximizeWindow(): Promise<boolean>;
   closeWindow(): Promise<void>;
+  confirmForceCloseWindow(): Promise<void>;
+  cancelCloseWindow(): Promise<void>;
   onWindowMaximizedChanged(cb: (isMaximized: boolean) => void): () => void;
+  onCloseGuardPrompt(cb: (payload: CloseGuardPromptPayload) => void): () => void;
 
   // Projects
   listProjects(): Promise<{ projects: ProjectProfile[]; activeProjectId: string | null }>;

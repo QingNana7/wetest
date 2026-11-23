@@ -7,6 +7,7 @@ import type {
   BrowserKeyInput,
   BrowserMouseInput,
   BrowserViewportMode,
+  CloseGuardPromptPayload,
   ComposerAttachment,
   ComposerPasteFileInput,
   CustomProviderConfig,
@@ -47,6 +48,46 @@ let configStore: ConfigStore;
 let browserHub: BrowserCdpHub;
 let terminalHub: TerminalShellHub;
 let sessionHost: PiSessionHost;
+let isQuittingApp = false;
+let forceConfirmedQuit = false;
+let disposalStarted = false;
+
+function isAutomatedSmokeMode(): boolean {
+  return Boolean(
+    process.env.PI_QA_PACKAGED_SMOKE_OUT?.trim() ||
+      process.env.PI_QA_SMOKE_HEADLESS === "1"
+  );
+}
+
+function collectActiveWorkloadCounts(): CloseGuardPromptPayload {
+  const activeSessionsCount = sessionHost?.getActiveStreamingSessionCount() ?? 0;
+  const activeTerminalsCount = terminalHub?.getActiveSubprocessCount() ?? 0;
+  return { activeSessionsCount, activeTerminalsCount };
+}
+
+function promptRendererCloseGuard(counts: CloseGuardPromptPayload): void {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (!mainWindow.isVisible()) {
+    mainWindow.show();
+  }
+  if (mainWindow.isMinimized()) {
+    mainWindow.restore();
+  }
+  mainWindow.focus();
+  broadcastToRenderer("window:close-guard-prompt", counts);
+}
+
+function startHostDisposalOnce(): Promise<unknown> {
+  if (disposalStarted) {
+    return Promise.resolve();
+  }
+  disposalStarted = true;
+  return Promise.allSettled([
+    sessionHost?.disposeAll(),
+    browserHub?.dispose(),
+    terminalHub?.dispose(),
+  ]);
+}
 
 async function syncHubsForActiveProject(): Promise<void> {
   const reg = configStore.loadProjectsRegistry();
@@ -115,6 +156,46 @@ async function createWindow(): Promise<void> {
 
   mainWindow.on("maximize", () => broadcastToRenderer("window:maximized", true));
   mainWindow.on("unmaximize", () => broadcastToRenderer("window:maximized", false));
+
+  mainWindow.on("close", (event) => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    if (forceConfirmedQuit || isAutomatedSmokeMode()) {
+      return;
+    }
+
+    // macOS red traffic-light close (when not explicitly quitting via Cmd+Q / Dock Quit):
+    // keep the window and active sessions/terminals alive in memory; Dock click restores instantly.
+    if (isMac && !isQuittingApp) {
+      event.preventDefault();
+      if (mainWindow.isFullScreen()) {
+        mainWindow.once("leave-full-screen", () => {
+          if (mainWindow && !mainWindow.isDestroyed() && !isQuittingApp) {
+            mainWindow.hide();
+          }
+        });
+        mainWindow.setFullScreen(false);
+      } else {
+        mainWindow.hide();
+      }
+      return;
+    }
+
+    // Real window close / quit path (Windows/Linux close or macOS Cmd+Q):
+    // guard against accidentally killing streaming sessions or active terminal subprocesses.
+    const counts = collectActiveWorkloadCounts();
+    if (counts.activeSessionsCount + counts.activeTerminalsCount > 0) {
+      event.preventDefault();
+      isQuittingApp = false;
+      promptRendererCloseGuard(counts);
+      return;
+    }
+
+    isQuittingApp = true;
+  });
+
+  mainWindow.on("closed", () => {
+    mainWindow = null;
+  });
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (url.startsWith("http://") || url.startsWith("https://")) {
@@ -213,6 +294,21 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle("window:close", () => {
     mainWindow?.close();
+  });
+
+  ipcMain.handle("window:cancel-close", () => {
+    isQuittingApp = false;
+  });
+
+  ipcMain.handle("window:confirm-force-close", async () => {
+    if (forceConfirmedQuit) return;
+    forceConfirmedQuit = true;
+    isQuittingApp = true;
+    await Promise.race([
+      startHostDisposalOnce(),
+      new Promise<void>((resolve) => setTimeout(resolve, 2500)),
+    ]);
+    app.quit();
   });
 
   ipcMain.handle("projects:list", async () => {
@@ -699,6 +795,14 @@ app.whenReady().then(async () => {
   }
 
   app.on("activate", () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      if (mainWindow.isMinimized()) {
+        mainWindow.restore();
+      }
+      mainWindow.show();
+      mainWindow.focus();
+      return;
+    }
     if (BrowserWindow.getAllWindows().length === 0) {
       void createWindow();
     }
@@ -711,8 +815,25 @@ app.on("window-all-closed", () => {
   }
 });
 
-app.on("before-quit", () => {
-  void sessionHost?.disposeAll();
-  void browserHub?.dispose();
-  void terminalHub?.dispose();
+app.on("before-quit", (event) => {
+  if (forceConfirmedQuit || isAutomatedSmokeMode()) {
+    isQuittingApp = true;
+    void startHostDisposalOnce();
+    return;
+  }
+
+  const counts = collectActiveWorkloadCounts();
+  if (
+    counts.activeSessionsCount + counts.activeTerminalsCount > 0 &&
+    mainWindow &&
+    !mainWindow.isDestroyed()
+  ) {
+    event.preventDefault();
+    isQuittingApp = false;
+    promptRendererCloseGuard(counts);
+    return;
+  }
+
+  isQuittingApp = true;
+  void startHostDisposalOnce();
 });

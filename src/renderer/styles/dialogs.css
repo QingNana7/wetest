@@ -60,6 +60,52 @@
   gap: 8px;
 }
 
+.dialog-card.close-guard-dialog {
+  max-width: 440px;
+}
+
+.close-guard-summary {
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--ds-text-secondary);
+}
+
+.close-guard-counts {
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--ds-status-warn-soft);
+  border: 1px solid var(--ds-border-subtle);
+  color: var(--ds-text-primary);
+  font-size: 12.6px;
+  line-height: 1.6;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.btn-danger {
+  height: 30px;
+  padding: 0 13px;
+  border-radius: var(--radius-xs);
+  border: none;
+  background: var(--ds-status-fail);
+  color: var(--ds-text-inverse);
+  font-size: 12.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  transition: opacity var(--motion-duration-fast) ease;
+}
+.btn-danger:hover:not(:disabled) {
+  opacity: 0.9;
+}
+.btn-danger:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 /* 左导轨式 Settings Studio 三段结构 */
 .studio-split-body {
   flex: 1;

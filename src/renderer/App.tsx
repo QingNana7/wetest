@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { BRAND_CONFIG, type UiThemeMode } from "../shared/brand-config.js";
 import type {
   ActiveSessionView,
+  CloseGuardPromptPayload,
   ComposerAttachment,
   ExtensionDialogRequest,
   ModelCatalogState,
@@ -191,6 +192,8 @@ export const App: React.FC = () => {
   }>({ open: false });
   const [modelModalOpen, setModelModalOpen] = useState(false);
   const [dialogQueue, setDialogQueue] = useState<ExtensionDialogRequest[]>([]);
+  const [closeGuardPrompt, setCloseGuardPrompt] = useState<CloseGuardPromptPayload | null>(null);
+  const [isForceQuitting, setIsForceQuitting] = useState(false);
   const [toasts, setToasts] = useState<ToastNotice[]>([]);
 
   const pushToast = useCallback(
@@ -281,6 +284,42 @@ export const App: React.FC = () => {
     });
   }, []);
 
+  const handleRenameSession = useCallback(
+    async (projectId: string, sessionFile: string, title: string) => {
+      const list = await window.qaDesktop.renameSession(projectId, sessionFile, title);
+      setSessionsByProject((prev) => ({ ...prev, [projectId]: list }));
+      setSessionView((prev) =>
+        prev && prev.sessionFile === sessionFile ? { ...prev, title } : prev
+      );
+    },
+    []
+  );
+
+  const handleCancelCloseGuard = useCallback(() => {
+    if (isForceQuitting) return;
+    setCloseGuardPrompt(null);
+    void window.qaDesktop.cancelCloseWindow();
+  }, [isForceQuitting]);
+
+  const handleConfirmForceClose = useCallback(async () => {
+    if (isForceQuitting) return;
+    setIsForceQuitting(true);
+    await window.qaDesktop.confirmForceCloseWindow();
+  }, [isForceQuitting]);
+
+  useEffect(() => {
+    if (!closeGuardPrompt) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        handleCancelCloseGuard();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [closeGuardPrompt, handleCancelCloseGuard]);
+
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
   }, [theme]);
@@ -342,6 +381,10 @@ export const App: React.FC = () => {
       }
       setDrawerOpen(true);
     });
+    const unsubCloseGuard = window.qaDesktop.onCloseGuardPrompt((payload) => {
+      setIsForceQuitting(false);
+      setCloseGuardPrompt(payload);
+    });
 
     return () => {
       unsubMax();
@@ -350,6 +393,7 @@ export const App: React.FC = () => {
       unsubDialog();
       unsubToast();
       unsubDrawer();
+      unsubCloseGuard();
     };
   }, [reconcileIncomingSessionView, updateDrawerTab, updateSelectedReportPath]);
 
@@ -424,13 +468,7 @@ export const App: React.FC = () => {
             const view = await window.qaDesktop.switchSession(projectId, sessionFile);
             setSessionView(view);
           }}
-          onRenameSession={async (projectId, sessionFile, title) => {
-            const list = await window.qaDesktop.renameSession(projectId, sessionFile, title);
-            setSessionsByProject((prev) => ({ ...prev, [projectId]: list }));
-            if (sessionView?.sessionFile === sessionFile) {
-              setSessionView({ ...sessionView, title });
-            }
-          }}
+          onRenameSession={handleRenameSession}
           onDeleteSession={async (projectId, sessionFile) => {
             optimisticPromptRef.current = null;
             const res = await window.qaDesktop.deleteSession(projectId, sessionFile);
@@ -482,6 +520,7 @@ export const App: React.FC = () => {
             setCatalog(latest);
             setModelModalOpen(true);
           }}
+          onRenameSession={handleRenameSession}
           onSelectModel={async (provider, modelId, level) => {
             const next = await window.qaDesktop.selectModel(provider, modelId, level);
             setCatalog(next);
@@ -758,6 +797,60 @@ export const App: React.FC = () => {
               await window.qaDesktop.respondExtensionDialog(res);
             }}
           />
+
+          {closeGuardPrompt && (
+            <div
+              className="dialog-backdrop"
+              onClick={handleCancelCloseGuard}
+            >
+              <div
+                className="dialog-card close-guard-dialog"
+                role="alertdialog"
+                aria-modal="true"
+                aria-labelledby="close-guard-dialog-title"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="dialog-header">
+                  <span id="close-guard-dialog-title">确认关闭并终止当前运行任务？</span>
+                </div>
+                <div className="dialog-body">
+                  <div className="close-guard-counts">
+                    {closeGuardPrompt.activeSessionsCount > 0 && (
+                      <div>
+                        • <strong>{closeGuardPrompt.activeSessionsCount}</strong> 个流式测试会话正在执行
+                      </div>
+                    )}
+                    {closeGuardPrompt.activeTerminalsCount > 0 && (
+                      <div>
+                        • <strong>{closeGuardPrompt.activeTerminalsCount}</strong> 个运行中终端子进程尚未结束
+                      </div>
+                    )}
+                  </div>
+                  <div className="close-guard-summary">
+                    若现在退出应用，上述运行中的测试任务或终端服务子进程将被立即中止并回收。
+                  </div>
+                </div>
+                <div className="dialog-footer">
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    disabled={isForceQuitting}
+                    onClick={handleCancelCloseGuard}
+                  >
+                    继续运行 (Esc)
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-danger"
+                    disabled={isForceQuitting}
+                    onClick={() => void handleConfirmForceClose()}
+                  >
+                    {isForceQuitting ? "正在终止退出…" : "终止并退出"}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
 
           {toasts.length > 0 && (
             <div className="toast-stack">

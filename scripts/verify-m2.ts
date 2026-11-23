@@ -363,6 +363,18 @@ async function main(): Promise<void> {
     assert.equal(path.resolve(termStateA.cwd), path.resolve(sutDir));
     assert.equal(path.resolve(termStateB.cwd), path.resolve(sutDirB));
 
+    // Newly started idle shells must report `hasActiveSubprocess() === false` once shell login profile settles
+    const deadlineIdleInit = Date.now() + 2000;
+    while (Date.now() < deadlineIdleInit && terminalHub.hasActiveSubprocess()) {
+      await new Promise((r) => setTimeout(r, 60));
+    }
+    assert.equal(
+      terminalHub.hasActiveSubprocess(),
+      false,
+      "Newly started idle shells must report hasActiveSubprocess() === false"
+    );
+    assert.equal(terminalHub.getActiveSubprocessCount(), 0);
+
     await terminalHub.write({
       projectId: project.id,
       data: 'echo "PROJ_A_MARKER=1 FORCE_COLOR_IS=$FORCE_COLOR"\n',
@@ -395,10 +407,52 @@ async function main(): Promise<void> {
     assert.ok(replayTextB.includes("PROJ_B_MARKER=1"));
     assert.ok(!replayTextB.includes("PROJ_A_MARKER=1"));
 
+    // Verify real child subprocess detection (`node -e "setTimeout(()=>{}, 15000)"`) + interrupt / stop recovery
+    await terminalHub.write({
+      projectId: project.id,
+      data: 'node -e "setTimeout(()=>{}, 15000)"\n',
+    });
+    const deadlineSubprocUp = Date.now() + 4500;
+    while (Date.now() < deadlineSubprocUp && !terminalHub.hasActiveSubprocess()) {
+      await new Promise((r) => setTimeout(r, 70));
+    }
+    assert.equal(
+      terminalHub.hasActiveSubprocess(),
+      true,
+      "Running node subprocess must flip terminalHub.hasActiveSubprocess() to true"
+    );
+    assert.ok(terminalHub.getActiveSubprocessCount() >= 1);
+
+    await terminalHub.interrupt(project.id);
+    const deadlineAfterInterrupt = Date.now() + 2000;
+    while (Date.now() < deadlineAfterInterrupt && terminalHub.hasActiveSubprocess()) {
+      await new Promise((r) => setTimeout(r, 60));
+    }
+    assert.equal(
+      terminalHub.hasActiveSubprocess(),
+      false,
+      "After interrupt(), terminalHub.hasActiveSubprocess() must return to false"
+    );
+
+    await terminalHub.write({
+      projectId: project.id,
+      data: 'node -e "setTimeout(()=>{}, 15000)"\n',
+    });
+    const deadlineSubprocUp2 = Date.now() + 4500;
+    while (Date.now() < deadlineSubprocUp2 && !terminalHub.hasActiveSubprocess()) {
+      await new Promise((r) => setTimeout(r, 70));
+    }
+    assert.equal(terminalHub.hasActiveSubprocess(), true);
+
     await terminalHub.disposeProject(projectB.id);
     assert.equal(terminalHub.getState(projectB.id).running, false);
     assert.equal(terminalHub.getState(project.id).running, true);
     await terminalHub.stop(project.id);
+    assert.equal(
+      terminalHub.hasActiveSubprocess(),
+      false,
+      "After stop(), terminalHub.hasActiveSubprocess() must return to false"
+    );
 
     // -------------------------------------------------------------------------
     // 4. Verify Per-Project Browser Pool + Zero-DOM-Pollution AI Action Probe

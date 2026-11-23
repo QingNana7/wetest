@@ -87,6 +87,12 @@ try {
   const view1 = await host.ensureActiveSessionView(null);
   const view2 = await host.createNewSession("_unbound");
   assert.notEqual(view1.sessionFile, view2.sessionFile);
+  assert.equal(
+    host.hasActiveStreamingSession(),
+    false,
+    "Idle PiSessionHost must report hasActiveStreamingSession() === false"
+  );
+  assert.equal(host.getActiveStreamingSessionCount(), 0);
 
   const skills = await host.listDiscoveredSkills();
   const skillNames = skills.map((s) => s.name).sort();
