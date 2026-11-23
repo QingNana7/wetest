@@ -380,6 +380,13 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle(
+    "sessions:fork",
+    async (_ev, projectId: string, sourceSessionFile: string, leafEntryId: string) => {
+      return sessionHost.forkSessionFromEntry(projectId, sourceSessionFile, leafEntryId);
+    }
+  );
+
+  ipcMain.handle(
     "sessions:rename",
     async (_ev, projectId: string, sessionFile: string, title: string) => {
       configStore.setCustomSessionTitle(sessionFile, title);

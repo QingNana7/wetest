@@ -25,6 +25,7 @@ import type {
   WorkspaceDocKind,
 } from "../../shared/ipc-types.js";
 import { BrowserStageView } from "./BrowserStageView.js";
+import { MarkdownCodeBlock } from "./MarkdownCodeBlock.js";
 import { TerminalView } from "./TerminalView.js";
 
 export const DEFAULT_DRAWER_WIDTH = 480;
@@ -397,6 +398,7 @@ export const WorkPanelRight: React.FC<WorkPanelRightProps> = ({
 
   const markdownComponents = useMemo<Components>(
     () => ({
+      pre: MarkdownCodeBlock,
       img: ({ src, alt, title }) => (
         <WorkspaceMarkdownImage
           src={src}
@@ -686,7 +688,10 @@ export const WorkPanelRight: React.FC<WorkPanelRightProps> = ({
               </div>
 
               {reportContent ? (
-                <div className="work-panel-report-card prose-markdown">
+                <div
+                  className="work-panel-report-card prose-markdown"
+                  data-quote-zone="report"
+                >
                   <ReactMarkdown
                     remarkPlugins={[remarkGfm]}
                     components={markdownComponents}

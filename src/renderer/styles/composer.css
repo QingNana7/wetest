@@ -42,6 +42,7 @@
   justify-content: space-between;
   gap: 8px;
   padding: 0 2px;
+  user-select: none;
 }
 
 .composer-queue-title {
@@ -194,6 +195,59 @@
   color: var(--ds-text-inverse);
 }
 
+.composer-quote-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding: 7px 8px 7px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--ds-bg-surface);
+  border: 1px solid var(--ds-border-subtle);
+}
+
+.composer-quote-bar {
+  width: 3px;
+  align-self: stretch;
+  min-height: 16px;
+  border-radius: var(--radius-pill);
+  background: var(--ds-accent);
+  flex-shrink: 0;
+}
+
+.composer-quote-content {
+  flex: 1;
+  min-width: 0;
+  font-size: 12.2px;
+  line-height: 1.48;
+  color: var(--ds-text-secondary);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+
+.composer-quote-remove-btn {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--ds-text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  user-select: none;
+}
+.composer-quote-remove-btn:hover {
+  background: var(--ds-bg-hover);
+  color: var(--ds-text-primary);
+}
+
 .composer-attachments-bar {
   display: flex;
   align-items: center;
@@ -202,6 +256,7 @@
   margin-bottom: 8px;
   padding-bottom: 8px;
   border-bottom: 1px solid var(--ds-border-subtle);
+  user-select: none;
 }
 
 .composer-skill-chip {

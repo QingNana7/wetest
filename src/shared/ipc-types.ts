@@ -469,6 +469,11 @@ export interface QaDesktopApi {
   listAllSessionsByProject(): Promise<Record<string, SessionSummary[]>>;
   createSession(projectId: string): Promise<ActiveSessionView>;
   switchSession(projectId: string, sessionFile: string): Promise<ActiveSessionView>;
+  forkSession(
+    projectId: string,
+    sourceSessionFile: string,
+    leafEntryId: string
+  ): Promise<{ sessions: SessionSummary[]; activeView: ActiveSessionView }>;
   renameSession(projectId: string, sessionFile: string, title: string): Promise<SessionSummary[]>;
   deleteSession(
     projectId: string,

@@ -53,6 +53,8 @@ function readBrowserFileAsBase64(file: File): Promise<string> {
 interface ComposerProps {
   input: string;
   onChangeInput: (val: string) => void;
+  quotedText?: string | null;
+  onClearQuotedText?: () => void;
   textareaRef: React.RefObject<HTMLTextAreaElement | null>;
   sessionView: ActiveSessionView | null;
   catalog: ModelCatalogState | null;
@@ -82,6 +84,8 @@ interface ComposerProps {
 export const Composer: React.FC<ComposerProps> = ({
   input,
   onChangeInput,
+  quotedText = null,
+  onClearQuotedText,
   textareaRef,
   sessionView,
   catalog,
@@ -119,16 +123,17 @@ export const Composer: React.FC<ComposerProps> = ({
   const isCompacting = Boolean(sessionView?.isCompacting);
   const queuedPrompts = sessionView?.queuedPrompts ?? [];
 
-  // Clear staged workspace-scoped attachments when switching across distinct projects
+  // Clear staged workspace-scoped attachments & unsent quote when switching across distinct projects
   useEffect(() => {
     const nextPid = sessionView?.projectId;
     if (prevProjectIdRef.current && nextPid && prevProjectIdRef.current !== nextPid) {
       setAttachments([]);
+      onClearQuotedText?.();
     }
     if (nextPid) {
       prevProjectIdRef.current = nextPid;
     }
-  }, [sessionView?.projectId]);
+  }, [onClearQuotedText, sessionView?.projectId]);
 
   const allSkillCandidates = useMemo<SlashCandidateItem[]>(
     () => [
@@ -420,29 +425,59 @@ export const Composer: React.FC<ComposerProps> = ({
     void importBrowserFiles(extractedFiles);
   };
 
+  const hasQuotedText = Boolean(quotedText && quotedText.trim().length > 0);
   const canSubmit =
-    input.trim().length > 0 || attachments.length > 0 || selectedSkill !== null;
+    input.trim().length > 0 ||
+    attachments.length > 0 ||
+    selectedSkill !== null ||
+    hasQuotedText;
 
   const triggerSubmit = async (behavior?: "steer" | "followUp") => {
     if (!canSubmit || isImportingFiles) return;
     const trimmed = input.trim();
-    const savedSkill = selectedSkill;
-    const outboundText = savedSkill
-      ? trimmed
-        ? `/${savedSkill} ${trimmed}`
-        : `/${savedSkill}`
-      : trimmed;
+    const savedQuote = quotedText?.trim() ?? "";
+    let effectiveSkill = selectedSkill;
+    let bodyInput = trimmed;
+
+    if (!effectiveSkill && trimmed.startsWith("/")) {
+      const leadSkillMatch = trimmed.match(/^\/([a-zA-Z0-9_-]+)(?:\s+([\s\S]*))?$/);
+      if (leadSkillMatch && skills.some((s) => s.name === leadSkillMatch[1])) {
+        effectiveSkill = leadSkillMatch[1];
+        bodyInput = (leadSkillMatch[2] ?? "").trim();
+      }
+    }
+
+    const quoteBlock = savedQuote
+      ? `${savedQuote
+          .split(/\r?\n/)
+          .map((line) => (line.trim().length > 0 ? `> ${line}` : ">"))
+          .join("\n")}\n\n`
+      : "";
+    const combinedBody = quoteBlock
+      ? bodyInput
+        ? `${quoteBlock}${bodyInput}`
+        : quoteBlock.trimEnd()
+      : bodyInput;
+
+    const outboundText = effectiveSkill
+      ? combinedBody
+        ? quoteBlock
+          ? `/${effectiveSkill}\n\n${combinedBody}`
+          : `/${effectiveSkill} ${combinedBody}`
+        : `/${effectiveSkill}`
+      : combinedBody;
     const outboundAttachments = attachments.length > 0 ? [...attachments] : undefined;
 
     onChangeInput("");
+    onClearQuotedText?.();
     setSelectedSkill(null);
     setAttachments([]);
     setSkillPopoverOpen(false);
     setSlashDismissedForInput(null);
 
     await onSendPrompt(outboundText, behavior, outboundAttachments, {
-      rawInputText: trimmed,
-      selectedSkill: savedSkill,
+      rawInputText: combinedBody,
+      selectedSkill: effectiveSkill,
     });
   };
 
@@ -624,6 +659,27 @@ export const Composer: React.FC<ComposerProps> = ({
                 );
               })}
             </div>
+          </div>
+        )}
+
+        {hasQuotedText && (
+          <div className="composer-quote-banner">
+            <div className="composer-quote-bar" aria-hidden="true" />
+            <div className="composer-quote-content" title={quotedText!.trim()}>
+              {quotedText!.trim()}
+            </div>
+            <button
+              type="button"
+              className="composer-quote-remove-btn"
+              title="移除引用内容"
+              aria-label="移除引用内容"
+              onClick={() => {
+                onClearQuotedText?.();
+                textareaRef.current?.focus();
+              }}
+            >
+              <X size={12.5} />
+            </button>
           </div>
         )}
 

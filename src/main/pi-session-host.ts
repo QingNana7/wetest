@@ -1023,6 +1023,77 @@ export class PiSessionHost {
     return this.serializeSessionView(rec);
   }
 
+  /**
+   * Exact-node conversation fork (`ADR 0023` / `#3`):
+   * Opens an isolated ephemeral `SessionManager` on `sourceSessionFile` and calls
+   * `createBranchedSession(leafEntryId)` so ONLY the root->leafEntryId path is written
+   * into the new `.jsonl` file, leaving the cached live `ManagedSessionRecord` and
+   * original `.jsonl` 100% untouched.
+   */
+  async forkSessionFromEntry(
+    projectId: string,
+    sourceSessionFile: string,
+    leafEntryId: string
+  ): Promise<{ sessions: SessionSummary[]; activeView: ActiveSessionView }> {
+    const cleanLeafId = leafEntryId?.trim();
+    if (!cleanLeafId) {
+      throw new Error("缺少分叉目标节点 ID");
+    }
+
+    const normalizedSourceInput = path.resolve(sourceSessionFile);
+    const resolvedSource = resolveCanonicalCandidate(
+      sourceSessionFile,
+      this.configStore.qaWorkspaceRoot
+    );
+    if (!isInsideDirectory(resolvedSource, this.configStore.qaWorkspaceRoot)) {
+      throw new Error("安全拦截：仅允许对 qa-workspace 内的会话执行分叉");
+    }
+    if (!fs.existsSync(resolvedSource)) {
+      throw new Error("源会话记录尚未落盘或不存在，无法分叉");
+    }
+
+    const ctx = this.getProjectContext(projectId);
+    if (this.isProjectStreaming(ctx.effectiveProjectId)) {
+      throw new Error("当前项目有正在运行的测试会话，请等待本轮完成后再执行分叉");
+    }
+
+    const cachedSource =
+      this.records.get(normalizedSourceInput) ?? this.records.get(resolvedSource);
+    if (
+      cachedSource &&
+      (cachedSource.session.isStreaming || Boolean(cachedSource.pendingUserPrompt))
+    ) {
+      throw new Error("源会话正在运行中，请等待本轮完成后再执行分叉");
+    }
+
+    const forkMgr = SessionManager.open(normalizedSourceInput, ctx.sessionsDir, ctx.sessionCwd);
+    const forkedFile = forkMgr.createBranchedSession(cleanLeafId);
+    if (!forkedFile || !fs.existsSync(forkedFile)) {
+      throw new Error("分叉新会话文件生成失败");
+    }
+
+    const beforeSessions = await this.listSessionsForProject(ctx.effectiveProjectId);
+    const sourceSummary = beforeSessions.find(
+      (s) =>
+        path.resolve(s.filePath) === normalizedSourceInput ||
+        resolveCanonicalCandidate(s.filePath, this.configStore.qaWorkspaceRoot) ===
+          resolvedSource
+    );
+    const rawSourceTitle =
+      this.configStore.getCustomSessionTitle(normalizedSourceInput) ||
+      this.configStore.getCustomSessionTitle(resolvedSource) ||
+      sourceSummary?.title ||
+      forkMgr.getSessionName() ||
+      "测试会话";
+    const baseTitle = rawSourceTitle.replace(/^(?:⑂\s*)+/, "").trim() || "测试会话";
+    this.configStore.setCustomSessionTitle(forkedFile, `⑂ ${baseTitle}`);
+
+    const activeView = await this.switchToSession(ctx.effectiveProjectId, forkedFile);
+    const sessions = await this.listSessionsForProject(ctx.effectiveProjectId);
+    this.callbacks.onSessionsListChanged(ctx.effectiveProjectId, sessions);
+    return { sessions, activeView };
+  }
+
   async deleteSession(
     projectId: string,
     sessionFile: string

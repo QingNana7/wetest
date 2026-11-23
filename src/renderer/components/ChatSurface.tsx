@@ -3,7 +3,6 @@ import {
   ArrowDown,
   Copy,
   FolderOpen,
-  FolderSearch,
   Minus,
   PanelLeftOpen,
   PanelRightClose,
@@ -31,6 +30,7 @@ import type {
 } from "../../shared/ipc-types.js";
 import { AssistantTurn } from "./AssistantTurn.js";
 import { Composer } from "./Composer.js";
+import { EmptySessionHome } from "./EmptySessionHome.js";
 import { WorkingIndicator } from "./TurnProcess.js";
 import { UserTurnRow } from "./UserTurnRow.js";
 
@@ -205,14 +205,20 @@ interface ChatSurfaceProps {
   sessionView: ActiveSessionView | null;
   catalog: ModelCatalogState | null;
   existingSessionFiles: Set<string>;
+  projects: ProjectProfile[];
   activeProject: ProjectProfile | null;
   skills: SkillItem[];
+  quotedText: string | null;
+  focusComposerSignal: number;
+  onClearQuotedText: () => void;
   onExpandSidebar: () => void;
   onToggleDrawer: (tab?: RightDrawerTab) => void;
   onOpenReportInDrawer: (reportPath: string) => void;
-  onOpenBindModal: () => void;
+  onSelectProject: (projectId: string) => void;
+  onOpenBindModal: (editProject?: ProjectProfile) => void;
   onOpenModelSettings: () => void;
   onRenameSession: (projectId: string, sessionFile: string, title: string) => Promise<void>;
+  onForkTurn: (sourceSessionFile: string, leafEntryId: string) => Promise<void>;
   onSelectModel: (
     provider: string,
     modelId: string,
@@ -241,11 +247,14 @@ const SingleSessionPane: React.FC<{
   view: ActiveSessionView;
   isActive: boolean;
   forceScrollSignal: number;
+  projects: ProjectProfile[];
   activeProject: ProjectProfile | null;
   skills: SkillItem[];
-  onOpenBindModal: () => void;
+  onSelectProject: (projectId: string) => void;
+  onOpenBindModal: (editProject?: ProjectProfile) => void;
   onQuickFillInput: (promptText: string) => void;
   onOpenReportInDrawer: (reportPath: string) => void;
+  onForkTurn: (sourceSessionFile: string, leafEntryId: string) => Promise<void>;
   onEditUserMessage: (entryId: string, text: string) => Promise<boolean>;
   onSwitchRevision: (targetEntryId: string) => Promise<void>;
   onDeleteUserTurn: (entryId: string) => Promise<string | undefined>;
@@ -254,11 +263,14 @@ const SingleSessionPane: React.FC<{
   view,
   isActive,
   forceScrollSignal,
+  projects,
   activeProject,
   skills,
+  onSelectProject,
   onOpenBindModal,
   onQuickFillInput,
   onOpenReportInDrawer,
+  onForkTurn,
   onEditUserMessage,
   onSwitchRevision,
   onDeleteUserTurn,
@@ -379,6 +391,7 @@ const SingleSessionPane: React.FC<{
     return (
       <AssistantTurn
         key={stableAssistantKey}
+        entryId={msg.entryId}
         workSteps={merged.workSteps}
         workStartedAt={msg.workStartedAt}
         workDurationMs={msg.workDurationMs}
@@ -393,6 +406,9 @@ const SingleSessionPane: React.FC<{
         ownerUserEntryId={msg.ownerUserEntryId}
         ownerUserText={msg.ownerUserText}
         onOpenReport={onOpenReportInDrawer}
+        onForkTurn={async (leafEntryId) => {
+          await onForkTurn(view.sessionFile, leafEntryId);
+        }}
         onRetryTurn={async (ownerId, ownerText) => {
           await onEditUserMessage(ownerId, ownerText);
         }}
@@ -426,6 +442,8 @@ const SingleSessionPane: React.FC<{
     );
   }
 
+  const isEmptySession = view.messages.length === 0 && !view.isStreaming;
+
   return (
     <div
       ref={paneRef}
@@ -439,93 +457,14 @@ const SingleSessionPane: React.FC<{
         }
       }}
     >
-      <div className="chat-content-container">
-        {view.messages.length === 0 && !view.isStreaming && (
-          <div className="empty-guide-panel">
-            <div className="empty-guide-title-row">
-              <FolderSearch size={19} style={{ color: "var(--ds-accent)" }} />
-              <span>独立对话式 QA 测试工作台</span>
-            </div>
-            <div className="empty-guide-desc">
-              以<strong>被测项目需求与接口文档</strong>为唯一预期标准（Oracle），全程只读查看项目结构、物理拉黑真实密钥文件。
-              {!activeProject ? (
-                <>
-                  {" "}
-                  请先点击{" "}
-                  <button
-                    type="button"
-                    className="btn-primary"
-                    style={{ height: 26, padding: "0 10px", marginLeft: 4 }}
-                    onClick={onOpenBindModal}
-                  >
-                    绑定被测项目目录
-                  </button>{" "}
-                  开始规划。
-                </>
-              ) : (
-                <>
-                  {" "}
-                  当前已绑定 <code>{activeProject.name}</code>，可点击快捷入口或输入 <code>/</code> 唤醒技能：
-                </>
-              )}
-            </div>
-
-            <div className="quick-cards-grid">
-              <button
-                type="button"
-                className="quick-skill-card"
-                onClick={() =>
-                  onQuickFillInput(
-                    "/contract-review 请先查找并阅读当前绑定项目的需求与接口文档，结合源码目录路由结构，输出一份分轨《待测用例清单》供我确认。"
-                  )
-                }
-              >
-                <div className="quick-card-title accent">📋 /contract-review 读文档规划用例清单</div>
-                <div className="quick-card-sub">
-                  只读探查项目文档与路由结构，识别边界/并发/鉴权风险并生成待确认清单
-                </div>
-              </button>
-
-              <button
-                type="button"
-                className="quick-skill-card"
-                onClick={() =>
-                  onQuickFillInput("/api-testing 请结合当前项目接口文档，说明后端集成与并发防重测试策略。")
-                }
-              >
-                <div className="quick-card-title">🔌 /api-testing 后端接口与状态一致性</div>
-                <div className="quick-card-sub">
-                  读写回查、Promise.all 轻量并发竞争、畸形输入防 500 与越权校验规范
-                </div>
-              </button>
-
-              <button
-                type="button"
-                className="quick-skill-card"
-                onClick={() =>
-                  onQuickFillInput("/e2e-testing 请结合前端页面结构，规划正常流与异常报错防死锁 UI 测试用例。")
-                }
-              >
-                <div className="quick-card-title">🌐 /e2e-testing 前端 UI 可视化联动</div>
-                <div className="quick-card-sub">
-                  右侧浏览器实时探路、前后端报错对齐、提交按钮防卡死与标准 Playwright 脚本
-                </div>
-              </button>
-
-              <button
-                type="button"
-                className="quick-skill-card"
-                onClick={() =>
-                  onQuickFillInput("/test-report 请汇总当前测试结果与源码故障行号归因，生成结构化测试报告。")
-                }
-              >
-                <div className="quick-card-title">📊 /test-report 证据链报告与行号归因</div>
-                <div className="quick-card-sub">
-                  基于只读证据生成报告，定位失败项业务源码行号并在右栏预览导出
-                </div>
-              </button>
-            </div>
-          </div>
+      <div className={`chat-content-container ${isEmptySession ? "is-empty-home" : ""}`}>
+        {isEmptySession && (
+          <EmptySessionHome
+            projects={projects}
+            activeProject={activeProject}
+            onSelectProject={onSelectProject}
+            onOpenBindModal={onOpenBindModal}
+          />
         )}
 
         {renderedTurnNodes}
@@ -587,14 +526,20 @@ export const ChatSurface: React.FC<ChatSurfaceProps> = ({
   sessionView,
   catalog,
   existingSessionFiles,
+  projects,
   activeProject,
   skills,
+  quotedText,
+  focusComposerSignal,
+  onClearQuotedText,
   onExpandSidebar,
   onToggleDrawer,
   onOpenReportInDrawer,
+  onSelectProject,
   onOpenBindModal,
   onOpenModelSettings,
   onRenameSession,
+  onForkTurn,
   onSelectModel,
   onSendPrompt,
   onReorderQueuedPrompt,
@@ -623,6 +568,14 @@ export const ChatSurface: React.FC<ChatSurfaceProps> = ({
   const [lruViews, setLruViews] = useState<ActiveSessionView[]>([]);
   const [showScrollFab, setShowScrollFab] = useState(false);
   const scrollActiveFnRef = useRef<() => void>(() => {});
+
+  useEffect(() => {
+    if (focusComposerSignal > 0) {
+      requestAnimationFrame(() => {
+        textareaRef.current?.focus();
+      });
+    }
+  }, [focusComposerSignal]);
 
   useEffect(() => {
     setIsEditingTitle(false);
@@ -839,14 +792,17 @@ export const ChatSurface: React.FC<ChatSurfaceProps> = ({
             view={v}
             isActive={v.sessionFile === sessionView?.sessionFile}
             forceScrollSignal={forceScrollSignal}
+            projects={projects}
             activeProject={activeProject}
             skills={skills}
+            onSelectProject={onSelectProject}
             onOpenBindModal={onOpenBindModal}
             onQuickFillInput={(txt) => {
               setInput(txt);
               textareaRef.current?.focus();
             }}
             onOpenReportInDrawer={onOpenReportInDrawer}
+            onForkTurn={onForkTurn}
             onEditUserMessage={handleEditUserMessageWithScroll}
             onSwitchRevision={onSwitchRevision}
             onDeleteUserTurn={onDeleteUserTurn}
@@ -883,6 +839,8 @@ export const ChatSurface: React.FC<ChatSurfaceProps> = ({
       <Composer
         input={input}
         onChangeInput={setInput}
+        quotedText={quotedText}
+        onClearQuotedText={onClearQuotedText}
         textareaRef={textareaRef}
         sessionView={sessionView}
         catalog={catalog}

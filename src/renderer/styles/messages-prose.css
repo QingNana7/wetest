@@ -2,65 +2,196 @@
  * messages-prose.css — 对话消息气泡、单行摘要 Thinking、ActivityGroup 与 GFM 排版
  * ========================================================================== */
 
-/* 空会话引导面板 */
-.empty-guide-panel {
-  margin: 36px auto 0;
-  padding: 26px;
-  border-radius: var(--radius-lg);
-  background: var(--ds-bg-surface);
-  border: 1px solid var(--ds-border-subtle);
-}
-
-.empty-guide-title-row {
+/* 极简居中纯留白空会话首页 (对齐 PI-Desktop §15.3 / D206) */
+.empty-session-home {
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 10px;
-  margin-bottom: 8px;
-  font-size: 15.5px;
-  font-weight: 600;
+  justify-content: center;
+  gap: 14px;
+  padding: 28px 16px 40px;
+  background: transparent;
+  user-select: none;
 }
 
-.empty-guide-desc {
-  color: var(--ds-text-secondary);
-  line-height: 1.62;
-  font-size: 13px;
+.empty-home-logo {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 2px;
 }
 
-.quick-cards-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-  margin-top: 16px;
+.home-project-switcher-wrap {
+  position: relative;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
 }
 
-.quick-skill-card {
-  text-align: left;
-  padding: 11px 13px;
-  border-radius: var(--radius-md);
-  background: var(--ds-bg-elevated);
-  border: 1px solid var(--ds-border-subtle);
-  cursor: pointer;
-  transition: border-color var(--motion-duration-fast) ease, background var(--motion-duration-fast) ease;
-}
-.quick-skill-card:hover {
-  border-color: var(--ds-accent-border);
-  background: var(--ds-bg-hover);
-}
-
-.quick-card-title {
-  font-weight: 600;
-  font-size: 12.8px;
-  margin-bottom: 3px;
+.home-project-switcher-btn {
+  height: 36px;
+  max-width: min(360px, 82vw);
+  padding: 0 14px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--ds-border-default);
+  background: var(--ds-bg-surface);
   color: var(--ds-text-primary);
+  font-size: 13.8px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  transition: background var(--motion-duration-fast) ease, border-color var(--motion-duration-fast) ease;
 }
-.quick-card-title.accent {
+.home-project-switcher-btn:hover,
+.home-project-switcher-btn.open {
+  background: var(--ds-bg-hover);
+  border-color: var(--ds-border-strong);
+}
+.home-project-switcher-btn.unbound {
+  background: var(--ds-accent-soft);
+  border-color: var(--ds-accent-border);
   color: var(--ds-accent);
 }
+.home-project-switcher-btn.unbound:hover {
+  background: var(--ds-accent);
+  border-color: var(--ds-accent);
+  color: var(--ds-text-inverse);
+}
 
-.quick-card-sub {
-  font-size: 11.8px;
+.home-project-switcher-icon {
+  color: var(--ds-accent);
+  flex-shrink: 0;
+}
+.home-project-switcher-btn.unbound:hover .home-project-switcher-icon {
+  color: var(--ds-text-inverse);
+}
+
+.home-project-switcher-label {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.home-project-switcher-caret {
   color: var(--ds-text-muted);
-  line-height: 1.45;
+  flex-shrink: 0;
+  transition: transform var(--motion-duration-fast) ease;
+}
+.home-project-switcher-caret.open {
+  transform: rotate(180deg);
+}
+
+.home-project-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: 268px;
+  padding: 5px;
+  border-radius: var(--radius-md);
+  background: var(--ds-bg-elevated);
+  border: 1px solid var(--ds-border-strong);
+  box-shadow: var(--ds-shadow-md);
+  z-index: 65;
+}
+
+.home-project-popover-list {
+  max-height: 210px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.home-project-option {
+  width: 100%;
+  min-height: 31px;
+  padding: 5px 9px;
+  border: none;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--ds-text-secondary);
+  font-size: 12.6px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  text-align: left;
+  transition: background var(--motion-duration-fast) ease, color var(--motion-duration-fast) ease;
+}
+.home-project-option:hover {
+  background: var(--ds-bg-hover);
+  color: var(--ds-text-primary);
+}
+.home-project-option.active {
+  background: var(--ds-bg-active);
+  color: var(--ds-text-primary);
+  font-weight: 600;
+}
+.home-project-option.bind-new {
+  color: var(--ds-accent);
+  font-weight: 500;
+}
+
+.home-project-option-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex: 1;
+}
+
+.home-project-option-icon {
+  flex-shrink: 0;
+  opacity: 0.85;
+}
+
+.home-project-option-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.home-project-option-check {
+  color: var(--ds-accent);
+  flex-shrink: 0;
+}
+
+.home-project-urls-pill {
+  height: 25px;
+  max-width: min(520px, 88vw);
+  padding: 0 11px;
+  border-radius: var(--radius-pill);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ds-text-faint);
+  font-family: var(--font-mono);
+  font-size: 11.4px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background var(--motion-duration-fast) ease, color var(--motion-duration-fast) ease, border-color var(--motion-duration-fast) ease;
+}
+.home-project-urls-pill:hover {
+  background: var(--ds-bg-hover);
+  border-color: var(--ds-border-subtle);
+  color: var(--ds-text-secondary);
+}
+
+.home-project-urls-dot {
+  color: var(--ds-text-faint);
+}
+
+.home-project-urls-edit-icon {
+  opacity: 0.78;
+  flex-shrink: 0;
 }
 
 /* 用户右对齐自适应气泡 + PI-Desktop 风格底部操作栏 (时间戳 / < 2/2 > 分支 / 复制 / 编辑 / 删除) */
@@ -355,6 +486,27 @@
 }
 .assistant-turn-block:empty {
   display: none;
+}
+
+/* 助手完成态左对齐悬停底栏：Copy / Fork / Regenerate (PI-Desktop §8.3 D137) */
+.assistant-turn-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 4px;
+  min-height: 28px;
+  margin-top: -2px;
+  opacity: 0;
+  user-select: none;
+  transition: opacity var(--motion-duration-fast) ease;
+}
+.assistant-turn-block:hover .assistant-turn-footer,
+.assistant-turn-block:focus-within .assistant-turn-footer {
+  opacity: 1;
+}
+.assistant-turn-footer .user-action-btn:first-child[data-tooltip]:hover:not(:disabled)::after {
+  left: 0;
+  transform: none;
 }
 
 /* 显式保证 hidden={!open} 子树保活时不被 display: flex / block 覆盖 */
@@ -1044,6 +1196,96 @@
   padding: 0;
   border: none;
   background: transparent;
+}
+
+/* Markdown 代码块带顶栏语言标签与一键复制按钮 (PI-Desktop §8.7) */
+.md-code-block {
+  margin: 10px 0;
+  border-radius: var(--radius-sm);
+  background: var(--ds-bg-code);
+  border: 1px solid var(--ds-border-subtle);
+  overflow: hidden;
+}
+
+.md-code-block-header {
+  height: 30px;
+  padding: 0 8px 0 12px;
+  border-bottom: 1px solid var(--ds-border-subtle);
+  background: color-mix(in oklab, var(--ds-text-primary) 3%, transparent);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  user-select: none;
+}
+
+.md-code-block-lang {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ds-text-faint);
+  text-transform: lowercase;
+}
+
+.md-code-copy-btn {
+  height: 22px;
+  padding: 0 7px;
+  border: none;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--ds-text-muted);
+  font-size: 11.2px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  user-select: none;
+  transition: background var(--motion-duration-fast) ease, color var(--motion-duration-fast) ease;
+}
+.md-code-copy-btn:hover {
+  background: var(--ds-bg-hover);
+  color: var(--ds-text-primary);
+}
+.md-code-copy-btn.copied {
+  color: var(--ds-status-pass);
+}
+
+.prose-markdown .md-code-block > .md-code-block-pre {
+  margin: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  padding: 11px 14px;
+  overflow-x: auto;
+  user-select: text;
+}
+
+/* 非代码块划词 `❝ 引用` 悬浮胶囊 (#2) */
+.selection-quote-pill {
+  position: fixed;
+  transform: translateX(-50%);
+  height: 28px;
+  padding: 0 11px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--ds-border-strong);
+  background: var(--ds-bg-elevated);
+  color: var(--ds-text-primary);
+  box-shadow: var(--ds-shadow-md);
+  font-size: 12px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  user-select: none;
+  z-index: 185;
+  transition: background var(--motion-duration-fast) ease, border-color var(--motion-duration-fast) ease, color var(--motion-duration-fast) ease;
+}
+.selection-quote-pill:hover {
+  background: var(--ds-accent);
+  border-color: var(--ds-accent);
+  color: var(--ds-text-inverse);
 }
 .prose-markdown table {
   width: 100%;

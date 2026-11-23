@@ -617,6 +617,13 @@ export function projectSessionTranscript(
         prevAssistantTurnKey === currentTurnKey;
 
       if (isSameTurnAssistant) {
+        // Keep `prev.id` untouched for stable React key across streaming/settled states,
+        // while advancing `prev.entryId` to the latest persisted entry of this turn so
+        // `Fork` captures the complete multi-step tool chain + final answer.
+        if (entryId) {
+          prev.entryId = entryId;
+        }
+
         if (prev.text) {
           prev.workSteps = [
             ...(prev.workSteps ?? []),

@@ -892,6 +892,186 @@ try {
         )
       );
 
+      // 11. Verify multi-step tail `entryId` projection (`id === "step-1"`, `entryId === "step-2"`)
+      //     AND side-effect-free `forkSessionFromEntry` exact truncation without polluting source session
+      const baseTs = Date.now();
+      const sourceForkFile = path.join(
+        realDemoDirs.sessionsDir,
+        "2026-11-22T12-00-00-000Z_sess-fork-origin.jsonl"
+      );
+      const forkFixtureLines = [
+        JSON.stringify({
+          type: "session",
+          version: 3,
+          id: "sess-fork-origin",
+          timestamp: new Date(baseTs).toISOString(),
+          cwd: extSutDir,
+        }),
+        JSON.stringify({
+          type: "message",
+          id: "user-1",
+          parentId: null,
+          timestamp: new Date(baseTs + 10).toISOString(),
+          message: {
+            role: "user",
+            content: [{ type: "text", text: "第一轮：请核查订单创建接口契约" }],
+            timestamp: baseTs + 10,
+          },
+        }),
+        JSON.stringify({
+          type: "message",
+          id: "step-1",
+          parentId: "user-1",
+          timestamp: new Date(baseTs + 20).toISOString(),
+          message: {
+            role: "assistant",
+            content: [
+              { type: "thinking", thinking: "准备读取 api.md" },
+              { type: "text", text: "正在读取接口契约文档：" },
+              {
+                type: "toolCall",
+                id: "tc-fork-read",
+                name: "read",
+                arguments: { path: "docs/api.md" },
+              },
+            ],
+            api: "openai-completions",
+            provider: "openai",
+            model: "gpt-4o",
+            usage: zeroUsage,
+            stopReason: "toolUse",
+            timestamp: baseTs + 20,
+          },
+        }),
+        JSON.stringify({
+          type: "message",
+          id: "tool-res-1",
+          parentId: "step-1",
+          timestamp: new Date(baseTs + 30).toISOString(),
+          message: {
+            role: "toolResult",
+            toolCallId: "tc-fork-read",
+            toolName: "read",
+            content: [{ type: "text", text: "POST /api/orders -> 201 Created" }],
+            isError: false,
+            durationMs: 12,
+            timestamp: baseTs + 30,
+          },
+        }),
+        JSON.stringify({
+          type: "message",
+          id: "step-2",
+          parentId: "tool-res-1",
+          timestamp: new Date(baseTs + 40).toISOString(),
+          message: {
+            role: "assistant",
+            content: [
+              { type: "text", text: "第一轮最终结论：订单创建成功应返回 201 Created。" },
+            ],
+            api: "openai-completions",
+            provider: "openai",
+            model: "gpt-4o",
+            usage: zeroUsage,
+            stopReason: "stop",
+            timestamp: baseTs + 40,
+          },
+        }),
+        JSON.stringify({
+          type: "message",
+          id: "user-2",
+          parentId: "step-2",
+          timestamp: new Date(baseTs + 50).toISOString(),
+          message: {
+            role: "user",
+            content: [{ type: "text", text: "第二轮：继续检查取消订单幂等性" }],
+            timestamp: baseTs + 50,
+          },
+        }),
+        JSON.stringify({
+          type: "message",
+          id: "step-3",
+          parentId: "user-2",
+          timestamp: new Date(baseTs + 60).toISOString(),
+          message: {
+            role: "assistant",
+            content: [
+              { type: "text", text: "第二轮回答：重复取消同一订单应保持幂等不报错。" },
+            ],
+            api: "openai-completions",
+            provider: "openai",
+            model: "gpt-4o",
+            usage: zeroUsage,
+            stopReason: "stop",
+            timestamp: baseTs + 60,
+          },
+        }),
+      ];
+      fs.writeFileSync(sourceForkFile, `${forkFixtureLines.join("\n")}\n`, "utf-8");
+      store.setCustomSessionTitle(sourceForkFile, "订单契约核验");
+
+      const originView = await host.switchToSession(savedDemoProj.id, sourceForkFile);
+      const sourceRawBeforeFork = fs.readFileSync(sourceForkFile, "utf-8");
+      assert.equal(originView.messages.length, 4, "Origin session must project 2 full Q&A turns");
+      assert.equal(
+        originView.messages[1].id,
+        "step-1",
+        "Aggregated multi-step assistant turn must preserve first sub-step id ('step-1') for stable React key"
+      );
+      assert.equal(
+        originView.messages[1].entryId,
+        "step-2",
+        "Aggregated multi-step assistant turn must advance entryId to tail sub-step ('step-2')"
+      );
+      assert.equal(originView.messages[1].toolCards?.length, 1);
+      assert.ok(originView.messages[1].text.includes("第一轮最终结论"));
+
+      const forkRes = await host.forkSessionFromEntry(
+        savedDemoProj.id,
+        sourceForkFile,
+        originView.messages[1].entryId!
+      );
+      assert.notEqual(
+        path.resolve(forkRes.activeView.sessionFile),
+        path.resolve(sourceForkFile),
+        "Forked session must write to a distinct .jsonl file"
+      );
+      assert.equal(
+        forkRes.activeView.title,
+        "⑂ 订单契约核验",
+        "Forked session title must carry '⑂ ' prefix"
+      );
+      assert.equal(
+        forkRes.activeView.messages.length,
+        2,
+        "Forked session at Turn 1 tail must contain ONLY Turn 1 user + Turn 1 assistant"
+      );
+      assert.equal(forkRes.activeView.messages[0].text, "第一轮：请核查订单创建接口契约");
+      assert.equal(forkRes.activeView.messages[1].toolCards?.length, 1);
+      assert.ok(forkRes.activeView.messages[1].text.includes("第一轮最终结论"));
+      assert.equal(
+        forkRes.activeView.messages.some((m) => m.text.includes("第二轮")),
+        false,
+        "Forked session must NOT include Turn 2 messages"
+      );
+
+      // Switch back to source session and verify 100% zero pollution in both live cache & disk .jsonl
+      const originAfterFork = await host.switchToSession(savedDemoProj.id, sourceForkFile);
+      assert.equal(
+        path.resolve(originAfterFork.sessionFile),
+        path.resolve(sourceForkFile)
+      );
+      assert.equal(
+        originAfterFork.messages.length,
+        4,
+        "Source session must still retain both Turn 1 and Turn 2 completely untouched"
+      );
+      assert.ok(originAfterFork.messages[3].text.includes("第二轮回答"));
+      assert.equal(
+        fs.readFileSync(sourceForkFile, "utf-8"),
+        sourceRawBeforeFork,
+        "Source session .jsonl bytes on disk must remain 100% identical after fork"
+      );
+
       // 10. Verify safe project unbind (`disposeProjectSessions` + `deleteProject`) never touches disk SUT files
       const unbindSutDir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-qa-safe-unbind-sut-"));
       try {

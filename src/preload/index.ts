@@ -44,6 +44,8 @@ const api: QaDesktopApi = {
   createSession: (projectId) => ipcRenderer.invoke("sessions:create", projectId),
   switchSession: (projectId, sessionFile) =>
     ipcRenderer.invoke("sessions:switch", projectId, sessionFile),
+  forkSession: (projectId, sourceSessionFile, leafEntryId) =>
+    ipcRenderer.invoke("sessions:fork", projectId, sourceSessionFile, leafEntryId),
   renameSession: (projectId, sessionFile, title) =>
     ipcRenderer.invoke("sessions:rename", projectId, sessionFile, title),
   deleteSession: (projectId, sessionFile) =>

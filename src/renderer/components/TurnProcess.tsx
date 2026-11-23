@@ -8,6 +8,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import type { UiWorkStep } from "../../shared/ipc-types.js";
+import { MARKDOWN_PROSE_COMPONENTS } from "./MarkdownCodeBlock.js";
 import {
   DisclosureCollapseRail,
   isCasesDocPath,
@@ -97,8 +98,13 @@ const ThinkingStepRow: React.FC<{
           label="隐藏思考过程"
           onCollapse={() => setManualOpen(false)}
         />
-        <div className="prose-markdown thinking-prose">
-          <ReactMarkdown remarkPlugins={[remarkGfm]}>{step.text}</ReactMarkdown>
+        <div className="prose-markdown thinking-prose" data-quote-zone="chat">
+          <ReactMarkdown
+            remarkPlugins={[remarkGfm]}
+            components={MARKDOWN_PROSE_COMPONENTS}
+          >
+            {step.text}
+          </ReactMarkdown>
         </div>
       </div>
     </div>
@@ -382,8 +388,12 @@ export const TurnProcess: React.FC<TurnProcessProps> = ({
                 <div
                   key={chunk.id}
                   className="prose-markdown turn-process-commentary"
+                  data-quote-zone="chat"
                 >
-                  <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                  <ReactMarkdown
+                    remarkPlugins={[remarkGfm]}
+                    components={MARKDOWN_PROSE_COMPONENTS}
+                  >
                     {chunk.step.text}
                   </ReactMarkdown>
                 </div>

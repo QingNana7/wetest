@@ -22,6 +22,7 @@ import { ChatSurface } from "./components/ChatSurface.js";
 import { ExtensionPromptHost } from "./components/ExtensionPromptHost.js";
 import { ModelSettingsModal } from "./components/ModelSettingsModal.js";
 import { ProjectBindDialog } from "./components/ProjectBindDialog.js";
+import { SelectionQuotePopover } from "./components/SelectionQuotePopover.js";
 import { SidebarLeft } from "./components/SidebarLeft.js";
 import { DEFAULT_DRAWER_WIDTH, WorkPanelRight } from "./components/WorkPanelRight.js";
 
@@ -197,6 +198,8 @@ export const App: React.FC = () => {
   const [dialogQueue, setDialogQueue] = useState<ExtensionDialogRequest[]>([]);
   const [closeGuardPrompt, setCloseGuardPrompt] = useState<CloseGuardPromptPayload | null>(null);
   const [isForceQuitting, setIsForceQuitting] = useState(false);
+  const [quotedText, setQuotedText] = useState<string | null>(null);
+  const [focusComposerSignal, setFocusComposerSignal] = useState(0);
   const [toasts, setToasts] = useState<ToastNotice[]>([]);
 
   const pushToast = useCallback(
@@ -244,6 +247,7 @@ export const App: React.FC = () => {
 
       const nextKey = nextProjectId ?? "_unbound";
       const restored = drawerMemoryByProjectRef.current[nextKey];
+      setQuotedText(null);
       setActiveProjectId(nextProjectId);
       setDrawerTab(restored?.activeTab ?? "browser");
       setSelectedReportPath(restored?.selectedReportPath ?? null);
@@ -296,6 +300,41 @@ export const App: React.FC = () => {
       );
     },
     []
+  );
+
+  const handleSelectProject = useCallback(
+    async (projectId: string) => {
+      optimisticPromptRef.current = null;
+      applyProjectSwitchMemory(projectId);
+      const view = await window.qaDesktop.selectProject(projectId);
+      setSessionView(view);
+      const [allSess, sk] = await Promise.all([
+        window.qaDesktop.listAllSessionsByProject(),
+        window.qaDesktop.listSkills(),
+      ]);
+      setSessionsByProject(allSess);
+      setSkills(sk);
+    },
+    [applyProjectSwitchMemory]
+  );
+
+  const handleForkTurn = useCallback(
+    async (sourceSessionFile: string, leafEntryId: string) => {
+      optimisticPromptRef.current = null;
+      const pid = activeProjectIdRef.current ?? "_unbound";
+      try {
+        const res = await window.qaDesktop.forkSession(pid, sourceSessionFile, leafEntryId);
+        setSessionsByProject((prev) => ({
+          ...prev,
+          [res.activeView.projectId]: res.sessions,
+        }));
+        setSessionView(res.activeView);
+        pushToast(`已从当前回答分叉新会话：${res.activeView.title}`, "info");
+      } catch (err) {
+        pushToast(err instanceof Error ? err.message : "分叉会话失败", "error");
+      }
+    },
+    [pushToast]
   );
 
   const handleCancelCloseGuard = useCallback(() => {
@@ -490,18 +529,7 @@ export const App: React.FC = () => {
           onCollapseSidebar={() => setSidebarCollapsed(true)}
           onOpenBindModal={(editProject) => setBindModalState({ open: true, editProject })}
           onRequestUnbindProject={(proj) => setUnbindTargetProject(proj)}
-          onSelectProject={async (projectId) => {
-            optimisticPromptRef.current = null;
-            applyProjectSwitchMemory(projectId);
-            const view = await window.qaDesktop.selectProject(projectId);
-            setSessionView(view);
-            const [allSess, sk] = await Promise.all([
-              window.qaDesktop.listAllSessionsByProject(),
-              window.qaDesktop.listSkills(),
-            ]);
-            setSessionsByProject(allSess);
-            setSkills(sk);
-          }}
+          onSelectProject={handleSelectProject}
           onCreateSession={async (targetProjectId) => {
             optimisticPromptRef.current = null;
             const pid = targetProjectId ?? activeProjectIdRef.current ?? "_unbound";
@@ -549,8 +577,12 @@ export const App: React.FC = () => {
           sessionView={sessionView}
           catalog={catalog}
           existingSessionFiles={existingSessionFiles}
+          projects={projects}
           activeProject={activeProject}
           skills={skills}
+          quotedText={quotedText}
+          focusComposerSignal={focusComposerSignal}
+          onClearQuotedText={() => setQuotedText(null)}
           onExpandSidebar={() => setSidebarCollapsed(false)}
           onToggleDrawer={(tab) => {
             if (tab) {
@@ -571,13 +603,15 @@ export const App: React.FC = () => {
             updateDrawerTab("report");
             setDrawerOpen(true);
           }}
-          onOpenBindModal={() => setBindModalState({ open: true })}
+          onSelectProject={handleSelectProject}
+          onOpenBindModal={(editProject) => setBindModalState({ open: true, editProject })}
           onOpenModelSettings={async () => {
             const latest = await window.qaDesktop.getModelCatalog();
             setCatalog(latest);
             setModelModalOpen(true);
           }}
           onRenameSession={handleRenameSession}
+          onForkTurn={handleForkTurn}
           onSelectModel={async (provider, modelId, level) => {
             const next = await window.qaDesktop.selectModel(provider, modelId, level);
             setCatalog(next);
@@ -964,6 +998,13 @@ export const App: React.FC = () => {
               </div>
             </div>
           )}
+
+          <SelectionQuotePopover
+            onQuote={(selected) => {
+              setQuotedText(selected);
+              setFocusComposerSignal((n) => n + 1);
+            }}
+          />
 
           {toasts.length > 0 && (
             <div className="toast-stack">

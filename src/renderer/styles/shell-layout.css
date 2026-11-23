@@ -29,6 +29,33 @@ textarea {
   color: inherit;
 }
 
+/* 桌面级选中规范与柔和主题 ::selection (对齐 PI-Desktop §3.2) */
+::selection {
+  background: color-mix(in oklab, var(--ds-accent) 26%, transparent);
+  color: var(--ds-text-primary);
+}
+
+button,
+.conversation-topbar,
+.work-panel-header,
+.work-panel-report-toolbar,
+.browser-toolbar,
+.scroll-to-bottom-fab,
+.extension-status-strip,
+.badge-pill {
+  user-select: none;
+}
+
+.topbar-title-input,
+.prose-markdown,
+.user-turn-text,
+.md-code-block-pre,
+.activity-detail-pre,
+.terminal-viewport,
+.toast-item {
+  user-select: text;
+}
+
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -771,6 +798,10 @@ textarea {
   display: flex;
   flex-direction: column;
   gap: 18px;
+}
+.chat-content-container.is-empty-home {
+  min-height: 100%;
+  justify-content: center;
 }
 
 /* 悬浮回到底部按钮 */

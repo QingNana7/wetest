@@ -223,7 +223,9 @@ export const UserTurnRow: React.FC<UserTurnRowProps> = ({
         )}
 
         {message.text.trim().length > 0 && (
-          <div className="user-turn-text">{renderBubbleContent()}</div>
+          <div className="user-turn-text" data-quote-zone="chat">
+            {renderBubbleContent()}
+          </div>
         )}
       </div>
 
