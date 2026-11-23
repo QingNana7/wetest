@@ -891,6 +891,60 @@ try {
           `src="data:image/png;base64,${tinyPngBytes.toString("base64")}"`
         )
       );
+
+      // 10. Verify safe project unbind (`disposeProjectSessions` + `deleteProject`) never touches disk SUT files
+      const unbindSutDir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-qa-safe-unbind-sut-"));
+      try {
+        const sutSrcDir = path.join(unbindSutDir, "src");
+        fs.mkdirSync(sutSrcDir, { recursive: true });
+        const sutCodeFile = path.join(sutSrcDir, "server.ts");
+        const sutReadmeFile = path.join(unbindSutDir, "README.md");
+        const originalCodeContent = 'export const health = () => ({ status: "ok" });\n';
+        const originalReadmeContent = "# Unbind Safety Target\n100% read-only on disk.\n";
+        fs.writeFileSync(sutCodeFile, originalCodeContent, "utf-8");
+        fs.writeFileSync(sutReadmeFile, originalReadmeContent, "utf-8");
+
+        const boundToUnbind = store.upsertProject({
+          name: "Safe Unbind Service",
+          rootDir: unbindSutDir,
+          frontendUrl: "http://127.0.0.1:4173",
+          apiBaseUrl: "http://127.0.0.1:4000",
+        }).project;
+
+        const sessBeforeUnbind = await host.createNewSession(boundToUnbind.id);
+        assert.equal(sessBeforeUnbind.projectId, boundToUnbind.id);
+
+        await host.disposeProjectSessions(boundToUnbind.id);
+        const regAfterUnbind = store.deleteProject(boundToUnbind.id);
+
+        assert.equal(
+          regAfterUnbind.projects.some((p) => p.id === boundToUnbind.id),
+          false,
+          "deleteProject must remove unbound project from returned registry"
+        );
+        assert.equal(
+          store.loadProjectsRegistry().projects.some((p) => p.id === boundToUnbind.id),
+          false,
+          "deleteProject must persist removal in projects.json"
+        );
+        assert.equal(
+          fs.existsSync(unbindSutDir),
+          true,
+          "Unbinding a project must NEVER delete the SUT root directory"
+        );
+        assert.equal(
+          fs.readFileSync(sutCodeFile, "utf-8"),
+          originalCodeContent,
+          "Unbinding a project must leave SUT source files 100% intact"
+        );
+        assert.equal(
+          fs.readFileSync(sutReadmeFile, "utf-8"),
+          originalReadmeContent,
+          "Unbinding a project must leave SUT docs 100% intact"
+        );
+      } finally {
+        fs.rmSync(unbindSutDir, { recursive: true, force: true });
+      }
     } finally {
       fs.rmSync(extSutDir, { recursive: true, force: true });
     }

@@ -17,7 +17,7 @@ import type {
   UiChatMessage,
   UiWorkStep,
 } from "../shared/ipc-types.js";
-import { AppShell } from "./components/AppShell.js";
+import { AppShell, DEFAULT_SIDEBAR_WIDTH } from "./components/AppShell.js";
 import { ChatSurface } from "./components/ChatSurface.js";
 import { ExtensionPromptHost } from "./components/ExtensionPromptHost.js";
 import { ModelSettingsModal } from "./components/ModelSettingsModal.js";
@@ -156,11 +156,12 @@ export const App: React.FC = () => {
   const [theme, setTheme] = useState<UiThemeMode>(readInitialTheme);
   const userToggledThemeRef = useRef(false);
   const [platform, setPlatform] = useState<string>("darwin");
+  const [appVersion, setAppVersion] = useState<string>("0.4.0");
   const [isWindowMaximized, setIsWindowMaximized] = useState(false);
 
   // Left sidebar layout state
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [sidebarWidth, setSidebarWidth] = useState(264);
+  const [sidebarWidth, setSidebarWidth] = useState(DEFAULT_SIDEBAR_WIDTH);
 
   // Core domain state
   const [projects, setProjects] = useState<ProjectProfile[]>([]);
@@ -191,6 +192,8 @@ export const App: React.FC = () => {
     editProject?: ProjectProfile;
   }>({ open: false });
   const [modelModalOpen, setModelModalOpen] = useState(false);
+  const [unbindTargetProject, setUnbindTargetProject] = useState<ProjectProfile | null>(null);
+  const [isUnbindingProject, setIsUnbindingProject] = useState(false);
   const [dialogQueue, setDialogQueue] = useState<ExtensionDialogRequest[]>([]);
   const [closeGuardPrompt, setCloseGuardPrompt] = useState<CloseGuardPromptPayload | null>(null);
   const [isForceQuitting, setIsForceQuitting] = useState(false);
@@ -321,6 +324,46 @@ export const App: React.FC = () => {
   }, [closeGuardPrompt, handleCancelCloseGuard]);
 
   useEffect(() => {
+    if (!unbindTargetProject) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !isUnbindingProject) {
+        e.preventDefault();
+        e.stopPropagation();
+        setUnbindTargetProject(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [unbindTargetProject, isUnbindingProject]);
+
+  const handleConfirmUnbindProject = useCallback(async () => {
+    if (!unbindTargetProject || isUnbindingProject) return;
+    const target = unbindTargetProject;
+    setIsUnbindingProject(true);
+    try {
+      optimisticPromptRef.current = null;
+      const res = await window.qaDesktop.deleteProject(target.id);
+      setProjects(res.projects);
+      applyProjectSwitchMemory(res.activeProjectId);
+      delete drawerMemoryByProjectRef.current[target.id];
+      const [allSess, activeView, sk] = await Promise.all([
+        window.qaDesktop.listAllSessionsByProject(),
+        window.qaDesktop.getActiveSessionView(),
+        window.qaDesktop.listSkills(),
+      ]);
+      setSessionsByProject(allSess);
+      setSessionView(activeView);
+      setSkills(sk);
+      setUnbindTargetProject(null);
+      pushToast(`已解绑移除项目：${target.name}（磁盘源码目录未改动）`, "info");
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : "解绑移除项目失败", "error");
+    } finally {
+      setIsUnbindingProject(false);
+    }
+  }, [applyProjectSwitchMemory, isUnbindingProject, pushToast, unbindTargetProject]);
+
+  useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
   }, [theme]);
 
@@ -336,6 +379,9 @@ export const App: React.FC = () => {
       ]);
 
       setPlatform(winInfo.platform);
+      if (winInfo.appVersion) {
+        setAppVersion(winInfo.appVersion);
+      }
       setIsWindowMaximized(winInfo.isMaximized);
       if (
         !userToggledThemeRef.current &&
@@ -421,6 +467,7 @@ export const App: React.FC = () => {
       sidebarWidth={sidebarWidth}
       onResizeSidebar={setSidebarWidth}
       onToggleSidebar={() => setSidebarCollapsed((v) => !v)}
+      onCollapseSidebar={() => setSidebarCollapsed(true)}
       onToggleDrawer={() => {
         setDrawerOpen((prevOpen) => {
           if (prevOpen) {
@@ -437,10 +484,12 @@ export const App: React.FC = () => {
           sessionsByProject={sessionsByProject}
           activeSessionFile={sessionView?.sessionFile ?? null}
           activeModelLabel={sessionView?.activeModelLabel ?? "配置模型"}
+          appVersion={appVersion}
           theme={theme}
           onToggleTheme={handleToggleTheme}
           onCollapseSidebar={() => setSidebarCollapsed(true)}
           onOpenBindModal={(editProject) => setBindModalState({ open: true, editProject })}
+          onRequestUnbindProject={(proj) => setUnbindTargetProject(proj)}
           onSelectProject={async (projectId) => {
             optimisticPromptRef.current = null;
             applyProjectSwitchMemory(projectId);
@@ -453,11 +502,19 @@ export const App: React.FC = () => {
             setSessionsByProject(allSess);
             setSkills(sk);
           }}
-          onCreateSession={async () => {
+          onCreateSession={async (targetProjectId) => {
             optimisticPromptRef.current = null;
-            const pid = activeProjectId ?? "_unbound";
+            const pid = targetProjectId ?? activeProjectIdRef.current ?? "_unbound";
+            if (pid !== "_unbound" && pid !== activeProjectIdRef.current) {
+              applyProjectSwitchMemory(pid);
+              await window.qaDesktop.selectProject(pid);
+              const sk = await window.qaDesktop.listSkills();
+              setSkills(sk);
+            }
             const view = await window.qaDesktop.createSession(pid);
             setSessionView(view);
+            const allSess = await window.qaDesktop.listAllSessionsByProject();
+            setSessionsByProject(allSess);
           }}
           onSwitchSession={async (projectId, sessionFile) => {
             optimisticPromptRef.current = null;
@@ -797,6 +854,62 @@ export const App: React.FC = () => {
               await window.qaDesktop.respondExtensionDialog(res);
             }}
           />
+
+          {unbindTargetProject && (
+            <div
+              className="dialog-backdrop"
+              onClick={() => {
+                if (!isUnbindingProject) {
+                  setUnbindTargetProject(null);
+                }
+              }}
+            >
+              <div
+                className="dialog-card unbind-project-dialog"
+                role="alertdialog"
+                aria-modal="true"
+                aria-labelledby="unbind-project-dialog-title"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="dialog-header">
+                  <span id="unbind-project-dialog-title">
+                    确认解绑移除项目「{unbindTargetProject.name}」？
+                  </span>
+                </div>
+                <div className="dialog-body">
+                  <div className="close-guard-summary">
+                    仅从工作台移除该项目的绑定记录，并自动停止回收该项目关联的受控浏览器与终端进程。
+                  </div>
+                  <div className="unbind-safe-notice">
+                    <div className="unbind-safe-badge">
+                      100% 不会修改或删除磁盘上的被测项目源码目录
+                    </div>
+                    <div className="unbind-safe-path" title={unbindTargetProject.rootDir}>
+                      {unbindTargetProject.rootDir}
+                    </div>
+                  </div>
+                </div>
+                <div className="dialog-footer">
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    disabled={isUnbindingProject}
+                    onClick={() => setUnbindTargetProject(null)}
+                  >
+                    取消 (Esc)
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-danger"
+                    disabled={isUnbindingProject}
+                    onClick={() => void handleConfirmUnbindProject()}
+                  >
+                    {isUnbindingProject ? "正在解绑…" : "确认解绑"}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
 
           {closeGuardPrompt && (
             <div
