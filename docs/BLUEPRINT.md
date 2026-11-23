@@ -1,4 +1,4 @@
-# Pi QA Harness — 架构设计蓝图与实现规格（v2.9 权威母本）
+# PiScope (pi-qa-harness) — 架构设计蓝图与实现规格（v3.0 权威母本）
 
 本文档为仓库内权威架构与实现规格母本。任何模块拆分、会话状态机、样式令牌、安全护栏或跨里程碑契约变更，均须第一时间同步更新本文档，严防上下文失忆与实现跑偏。
 
@@ -34,19 +34,19 @@
 
 ### 规格二：前端核心 React 组件职责映射（`src/renderer/components/`）
 
-1. **`BrandLogo.tsx`**：`MutationObserver` 监听 `html[data-theme]` 自动切换 `logo-dark.svg` / `logo-light.svg`（Milestone 4 换品牌仅需替换两张图与 `tokens.css`）。
-2. **`AppShell.tsx`**：三栏骨架编排、左栏折叠与拖拽调宽、全局快捷键（`Cmd/Ctrl+B` 切换左栏、`Cmd/Ctrl+J` 切换右栏抽屉）。
-3. **`SidebarLeft.tsx`**：当前绑定项目卡片、按项目分组的会话列表、运行中呼吸指示灯、右键重命名/删除会话、深浅主题与模型设置入口。
+1. **`BrandLogo.tsx`**：读取 `src/shared/brand-config.ts` 默认品牌名（开源主线 `PiScope`，参赛分支一键切为 `wetest`），`MutationObserver` 监听 `html[data-theme]` 自动切换 `logo-dark.svg` / `logo-light.svg`，支持双平台左侧栏顶栏展示（Mac 与 Windows 均保留左上角品牌标）及 `iconOnly` / 自定义尺寸模式（供空会话中央 `48px` 徽标复用）。
+2. **`AppShell.tsx`**：三栏骨架编排、左栏折叠与拖拽调宽（支持双击分割线恢复默认宽度、拖窄 `<160px` 自动收起）、全局快捷键（`Cmd/Ctrl+B` 切换左栏、`Cmd/Ctrl+J` 切换右栏抽屉）。
+3. **`SidebarLeft.tsx`**：对齐 `PI-Desktop` §3.2 紧凑项目目录树（每个绑定项目为可折叠目录头，悬停右侧显现 `+` 直接新建会话与 `⋯` 自定义项目菜单，支持编辑路径/URL 及弹窗确认解绑移除项目且绝不触碰磁盘源码）、会话行悬停快捷操作与两步点击防误删、极简底栏（设置 + 深浅主题持久化切换 + 版本号徽章）。
 4. **`ProjectBindDialog.tsx`**：原生目录选择绑定被测项目根目录（100% 只读保护）+ 配置前后端 URL。
-5. **`ChatSurface.tsx` + `App.tsx`**：会话顶栏、空会话快捷技能引导、**续聊发送第 0ms 乐观用户气泡上屏（`optimisticUserMessage` 无感衔接落盘消息）与发送强制贴底滚动重置**、5 格 LRU `.session-panes` 保活与删除即时回收、**整轮流式尾部 `mergeLiveTurnProcess` 与单一 `renderedTurnNodes` Fiber 数组无缝合并（`toolcall_start` 0ms 锁定 `live-commentary`，前序 `tailMsg.text` 自动降级为 `commentary`，杜绝多步工具调用拆碎或组件重挂载）**、**流式期间底部常驻 `.transcript-runtime-status > <WorkingIndicator />` 通道**、**按 `projectId` 记忆右栏 `{ activeTab, selectedReportPath }` 上下文**、底部报错横幅一键撤回/重试与“回到底部”悬浮钮。
+5. **`ChatSurface.tsx` + `App.tsx`**：对齐 `PI-Desktop` `46px` 会话顶栏（`[📁 项目名 / 会话标题]` 面包屑、会话标题点击原位无框重命名、纯图标右栏开关）、对齐 `PI-Desktop` `D206` 透明无框居中空会话欢迎页（`48px` 品牌图形标 + 自定义主题下拉 `HomeProjectSwitcher` + `UI / API URL` 快捷配置胶囊，纯留白不设冗余引导卡片）、**续聊发送第 0ms 乐观用户气泡上屏（`optimisticUserMessage` 无感衔接落盘消息）与发送强制贴底滚动重置**、5 格 LRU `.session-panes` 保活与删除即时回收、**整轮流式尾部 `mergeLiveTurnProcess` 与单一 `renderedTurnNodes` Fiber 数组无缝合并（`toolcall_start` 0ms 锁定 `live-commentary`，前序 `tailMsg.text` 自动降级为 `commentary`，杜绝多步工具调用拆碎或组件重挂载）**、**流式期间底部常驻 `.transcript-runtime-status > <WorkingIndicator />` 通道**、**按 `projectId` 记忆右栏 `{ activeTab, selectedReportPath }` 上下文**、底部报错横幅一键撤回/重试与“回到底部”悬浮钮。
 6. **`UserTurnRow.tsx`**：对标 `PI-Desktop` `MessageRow` 用户回合——首词 `/skill` 胶囊高亮、**用户气泡缩略图渲染与点击全屏放大预览**、底部时间戳、**`< 1 / 2 >` 分支版本切换器**、复制、**原位编辑并基于父节点创建新分支重发**、整轮删除。
 7. **`AssistantTurn.tsx` + `TurnProcess.tsx`**：
    - **`TurnProcess.tsx` + `WorkingIndicator`（1:1 对齐 `PI-Desktop` 原生时间轴与运行态指示器）**：当 `steps.length === 0` 时直接返回 `null`（不挂载空顶栏，整轮运行态交由底部三点呼吸 `WorkingIndicator` 常驻承载，杜绝 `Thinking: Off` 时先吐字再调工具造成的顶栏闪现跳动）；顶栏采用无外框单底细线与 `PI-Desktop` `zh-CN` 原生状态文案（`思考` / `执行中` / `运行完成` / `已停止` / `失败` + 秒级计时 + `N 个工具` + 紧随折叠箭头 + 右侧可选 `右栏查看用例 / 右栏查看报告` 胶囊）；全层级使用 `hidden={!open}` 保活子树 DOM 状态；内层 `ThinkingStepRow` 1:1 对齐 `ThinkingRow`（左对齐紧凑 `<Sparkles /> 思考 >`，展开态渲染无局部滚动条限制的 GFM Markdown 与左侧悬停收起导轨）；同时保留整轮流式稳定展开、`agent_settled` 自动平滑收起、`manualOpen` 手动接管与 `ownsReadingPosition` 阅读保护；
-   - **`AssistantTurn.tsx`**：在 `TurnProcess` 正下方以 `.prose-markdown.assistant-turn-answer` 独立无外框渲染最终答复 GFM Markdown（与过程内 `.prose-markdown.turn-process-commentary` 保持严格 $\Delta X = 0,\ \Delta Y = 0$ 几何一致），并承载全场景中断恢复操作栏（一键「撤回至输入框 / 重新生成 / 删除本轮」）。
+   - **`AssistantTurn.tsx`**：在 `TurnProcess` 正下方以 `.prose-markdown.assistant-turn-answer` 独立无外框渲染最终答复 GFM Markdown（与过程内 `.prose-markdown.turn-process-commentary` 保持严格 $\Delta X = 0,\ \Delta Y = 0$ 几何一致，代码块右上角配备一键复制按钮），非流式完成后在正下方左对齐渲染 `PI-Desktop` `D137` 纯图标无字悬停操作栏（`Copy` 复制全文 + `Fork` 分叉新会话 + `Regenerate` 重新生成 + 胶囊 Tooltip），并承载全场景中断恢复操作栏（一键「撤回至输入框 / 重新生成 / 删除本轮」）。
 8. **`ToolActivityGroup.tsx`**：导出 `ProcessActivityGroup`、`DisclosureCollapseRail`、`SingleCardRow`、`ReadonlyBatchGroup` 与 `ToolActivityGroup`——其中 `ProcessActivityGroup` 1:1 对齐 `PI-Desktop` 连续活动分组规则（以 `commentary` 为硬边界聚合相邻 `thinking` 与 `tool`：单项 `singleton` 直接在 `x = 0` 平铺无分组头、无缩进；多项 `grouped` 采用 `进行了思考、搜索并读取文件 · N 次操作 / N 段` 动作短语聚合，流式运行中自动展开、整轮结束后自动收起为单行摘要，展开态缩进 `12px` 并配左侧悬停导轨）；`SingleCardRow` 采用无边框紧凑 `ToolRow` 样式、`hidden={!open}` 保活详情，同时完整保留 QA 专属 `http_probe` / `run_tests` 状态徽章与报告/用例右栏跳转胶囊。
-9. **`Composer.tsx` + `ComposerModelPicker.tsx` + `SlashMenu.tsx`**：圆角输入舱、**剪贴板截图粘贴（含原生右键菜单粘贴）/ 文件拖拽 / `+` 选择上传至项目隔离 `attachments/` 目录**、**`/ Skills (N)` 独立布尔开关浮层与已选技能胶囊**、`/` 实时检索本地/社区 Skill 与提示词模板、**左下角 `ComposerModelPicker` 向上弹出秒切菜单（实时搜索按 `provider` 分组的已就绪模型、支持键盘上下键与 `Enter` 秒切、内嵌 `Off / Low / Medium / High` 思考强度切换条与底部供应商管理入口）**、运行中 `abort` 急停、**对齐参考设计的 `queuedPrompts` 可交互待发送队列栏（支持 `↑/↓` 调序、`立即发送`、`✎ 编辑回填`、`× 移除`）以及 `Option/Alt+Enter` `steer` 第 0ms 即刻转向**。
-10. **`ContextUsageBadge.tsx`**：SVG 环形进度实时展示上下文占用百分比、累计 Token 与 API 费用估算，支持一键 `/compact` 压缩。
-11. **`WorkPanelRight.tsx` + `BrowserStageView.tsx` + `TerminalView.tsx`**：支持双向对称平滑滑入滑出的停靠抽屉（锁定内宽 `.work-panel-inner` + 外层 `width` 过渡），承载 `🌐 浏览器`（`BrowserStageView.tsx` 按项目隔离实时画布与首帧同步对齐的 AI 光标轨迹）、`⌨️ 终端`（`TerminalView.tsx` 纯 TS 按项目隔离彩色交互终端）、**`📄 报告与用例`**（不做脱离对话的手动跑脚本控制台；支持 `测试报告 (reports/)` 与 `测试用例 (cases/)` 切换、本地证据图片安全解析与点击放大、`.md` / 单文件图文 `.html` 导出）。
+9. **`Composer.tsx` + `ComposerModelPicker.tsx` + `SlashMenu.tsx`**：对齐 `PI-Desktop` `D297` / `D347` 无内部分割线 `20px` 圆角柔和阴影输入舱、**`textarea` 随行数 `1~7` 行自动平滑增高与 `Shift+Enter` 自动列表编号续写**、**非代码块划词 `Quote` 顶部可移除引用条**、**剪贴板截图粘贴（含原生右键菜单粘贴）/ 文件拖拽 / `+` 选择上传至项目隔离 `attachments/` 目录**、**`/ Skills (N)` 独立布尔开关浮层与已选技能胶囊**、`/` 实时检索本地/社区 Skill 与提示词模板、**`ComposerModelPicker` 向上弹出秒切菜单与窄屏 `450px` 渐进紧凑规则**、**右下角单一 `30×30` 纯图标圆形提交/急停槽位（空草稿流式态 `⏹` 停止 ↔ 有草稿 `↑` 发送/入队 + Tooltip）**、**`queuedPrompts` 可交互待发送队列栏（支持 `↑/↓` 调序、`立即发送`、`✎ 编辑回填`、`× 移除`）以及 `Option/Alt+Enter` `steer` 第 0ms 即刻转向**。
+10. **`ContextUsageBadge.tsx`**：SVG 环形进度实时展示上下文占用百分比、累计 Token 与 API 费用估算，支持一键 `/compact` 压缩及窄栏紧凑显示。
+11. **`WorkPanelRight.tsx` + `BrowserStageView.tsx` + `TerminalView.tsx`**：支持双向对称平滑滑入滑出的停靠抽屉（`46px` 顶栏采用最大化 + 面板收起纯图标，移除与 Windows 关闭窗口冲突的重复 `×`），承载 `🌐 浏览器`（`BrowserStageView.tsx` 紧凑图标开关释放地址栏宽度、明确区分 `存登录态 / ✓ 已存态`、按项目隔离实时画布与 AI 光标轨迹）、`⌨️ 终端`（`TerminalView.tsx` 自定义圆角 Shell 选择下拉与按项目隔离彩色交互终端）、**`📄 报告与用例`**（自定义圆角文档选择下拉、`测试报告` 与 `测试用例` 切换、本地证据图片安全解析与点击放大、`.md` / 单文件图文 `.html` 导出）。
 12. **`ModelSettingsModal.tsx` + `ExtensionPromptHost.tsx`**：
     - **`ModelSettingsModal.tsx`（统一单一模型服务体系）**：左导轨彻底移除未配置内置静态厂商干扰，仅保留「`+ 添加模型服务`」+「`已就绪供应商 (N)`」（带 `ServiceMonogram` 圆角方徽标）+「`Skills 与浏览器`」；添加视图采用 4 列预设瓷砖选择器（覆盖自定义端点及 29 项国内外主流 API Key / 本地免密服务），编辑视图自适应命名预设与自定义端点，配备纵向撑满的双栏面板（左栏「该服务的模型」支持智能防抖获取、静态目录兜底与新建首次自动调用 `pickRecommendedModels` 推荐勾选；右栏分为上方「模型设置」已选列表与底部「自定义」模型添加栏）；
     - **`ExtensionPromptHost.tsx`**：按会话维护 FIFO 队列且支持 `Escape` 自动取消防死锁的扩展交互宿主。
@@ -54,8 +54,9 @@
 ### 规格三：Electron 主进程纯 TS 模块化架构（严格控制单文件体积，零 Rust）
 
 #### 1. 主进程与共享契约核心模块（`src/shared/` + `src/main/`）
+- **`src/shared/brand-config.ts`**：全仓唯一品牌与首帧主题配置源（开源主线定名为 `PiScope`，底层 `storageDirName` 固定为 `"pi-qa-harness"` 保障存量数据兼容，统一管理窗口标题、空态徽标、深浅色首帧启动底色、AI 助手自称与导出报告页脚署名；参赛分支仅改本文件及图标/色阶即可一键切换 `wetest`）。
 - **`src/shared/provider-presets.ts`**：定义 `CustomProviderApi` 四协议类型、包含 `monogram` 单字徽标与 `cleanEndpoint` 域名的 30 项国内外 API Key / 本地免密预设 `PROVIDER_PRESETS`、自动过滤非对话模型并优选主力模型的 `pickRecommendedModels()`、自动裁除误粘贴操作后缀（保留 `/v1`）的 `normalizeProviderBaseUrl()` 与协议智能识别 `inferApiFromBaseUrl()`。
-- **`index.ts`**：窗口生命周期（`#181818` 底色、跨平台无冲突标题栏）、**打包态 `app.isPackaged === true` 时自动将 `ConfigStore` 工作区切换至 `path.join(app.getPath("userData"), "qa-workspace")`（严禁指向只读 `app.asar` 内部）**、**可编辑控件（剪切/复制/粘贴截图/全选）与只读区选中文本（复制）原生右键菜单**、原生目录/导出对话框与类型化 IPC 路由（含 `models:discover`、`models:testConnection`、`models:deleteCustomProvider`、附件导入与待发队列控制）。
+- **`index.ts`**：窗口生命周期（根据 `ConfigStore` 持久化主题与 `brand-config.ts` 动态匹配深浅色首帧 `backgroundColor` 消除启动闪黑、跨平台无冲突标题栏、macOS 红叉隐藏保活与运行中/活跃终端关闭防误杀确认）、**严格保留 `PI_QA_TEST_USER_DATA` 与 `--user-data-dir` 优先级，常规运行时将 `userData` 固定至 `appData/pi-qa-harness` 并于 `app.isPackaged === true` 时将 `ConfigStore` 工作区切换至 `path.join(app.getPath("userData"), "qa-workspace")`（严禁指向只读 `app.asar` 内部且 100% 兼容存量配置）**、**可编辑控件（剪切/复制/粘贴截图/全选）与只读区选中文本（复制）原生右键菜单**、原生目录/导出对话框与类型化 IPC 路由（含项目解绑清理、会话 `Fork` 分叉、主题设置持久化、`models:discover`、`models:testConnection`、`models:deleteCustomProvider`、附件导入与待发队列控制）。
 - **`subprocess-env.ts`**：统一封装 `buildNodeSubprocessEnv()`（`ELECTRON_RUN_AS_NODE=1`）、`buildTerminalSubprocessEnv()`（`FORCE_COLOR=1`）、`detectPreferredBrowserChannel()`（系统 `msedge`/`chrome` 自动探测）与打包态 `extraResources/skills` 路径解析。
 - **`config-store.ts`**：管理 `qa-workspace/` 下项目注册表、全局设置（含 `migratedBuiltinProviders` 记录存量 `auth.json` 一次性纳管状态，防止用户删除后重启复活；向后兼容旧版单 `modelId` 归一化，支持 `deleteCustomProvider` 同步清理 `auth.json`）、会话自定义标题及每绑定项目 `qa-workspace/projects/<slug>/` 下五类职责隔离目录：`sessions/`、`cases/`（`casesDir`，持久复用确认后的中文《测试用例》）、`suites/`、`reports/`、`evidence/` 与 `attachments/`（`attachmentsDir`）。
 - **`services/composer-attachments.ts`**（已在 `feat/milestone-3` `5766d10` 落地）：管理按项目隔离的 `qa-workspace/projects/<slug>/attachments/` 目录，支持剪贴板截图粘贴（含右键菜单粘贴）落盘、文件拖拽与 `+` 选择上传、`qa-workspace/attachments/...` 短路径别名自动解析，以及用户气泡缩略图与放大预览读取。
@@ -145,18 +146,54 @@
 4. **模块 4：跨平台安装包交付（macOS `.dmg/.zip` + GitHub Actions Windows `.exe`）与 `README.md` 封板**
    - **本机安装包产出**：实跑 `npm run dist:mac` 产出可双击安装的 `.dmg` 与 `.zip`；
    - **跨平台自动化构建工作流（`.github/workflows/release.yml`）**：支持 `workflow_dispatch` 手动触发与 `v*` 标签触发，在 `windows-latest` 与 `macos-latest` 自动执行门禁并构建上传 Windows NSIS `.exe`、Portable `.exe` 及 macOS `.dmg/.zip` 制品；
-   - **项目根文档 `README.md` 与 `v0.4.0-m4` 封板**：编写完整中文使用与构建指南；主线通用版封板 `v0.4.0-m4` 后，支持零侵入切出独立分支通过替换 `tokens.css` 与 `BrandLogo` 完成参赛定制换肤。
+   - **项目根文档 `README.md` 与 `v0.4.0-m4` 封板**：编写完整中文使用与构建指南；主线通用版封板 `v0.4.0-m4` 后，支持零侵入切出独立分支通过替换 `brand-config.ts`、`tokens.css` 与 `BrandLogo` 完成参赛定制换肤。
+
+#### 6. Milestone 5（分支 `feat/ui-polish`）五大微步实现规格与 `feat/wetest` 一键换肤契约
+
+> **推进纪律**：严格拆分为 5 个单点微步顺序落地，每步仅修改当步指定模块、跑通 `lint:tokens` / `typecheck` 并经用户桌面实机点击确认后，再进入下一微步，严禁跨步一次性堆改。
+
+1. **微步 1：`PiScope` 品牌单点收口、图标套件升级、Windows 自选目录向导（`#9`）与深浅主题双端零闪烁持久化**
+   - **单一品牌配置源（`src/shared/brand-config.ts`）**：集中导出 `productName: "PiScope"`、`storageDirName: "pi-qa-harness"`、`defaultTheme: "dark"`、`launchBgDark` / `launchBgLight` 与 `THEME_STORAGE_KEY`；收口 `index.html`、`src/main/index.ts`、`BrandLogo.tsx`、`qa-agent-extension.ts` 与 `markdown-html-exporter.ts` 中的全部品牌字面量；
+   - **存量数据零迁移保护与沙盒优先级**：严格保留 `PI_QA_TEST_USER_DATA` 环境变量最高优先级（及显式 `--user-data-dir` 参数），仅在常规运行时将 Electron `userData` 固定绑定至 `path.join(app.getPath("appData"), BRAND_CONFIG.storageDirName)`，保持 `package.json` 顶层 `name: "pi-qa-harness"` 不变，更新 `build.productName: "PiScope"`，并令 `scripts/verify-m4.ts` 与 `scripts/verify-session-host.ts` 动态读取 `productName` / `BRAND_CONFIG`；
+   - **主线 `PiScope` 矢量标志、多平台图标与 Windows NSIS 安装优化（`#9`）**：采用「π 准星折钩」几何矢量母版更新 `src/renderer/assets/logo-{dark,light}.svg`（**macOS 与 Windows 左侧栏顶栏均保留左上角 `BrandLogo`**，同时扩展 `iconOnly` / 自定义尺寸供空态复用），通过 `scripts/generate-app-icons.ts` 重新生成 `build/icon.{png,icns,ico}`；并在 `package.json` `build.nsis` 配置 `oneClick: false`、`allowToChangeInstallationDirectory: true`、`createDesktopShortcut: true`、`createStartMenuShortcut: true`，支持安装时自由选择盘符路径与展开查看安装详情记录；
+   - **深浅主题双端持久化与首帧零闪烁**：`HarnessSettings` 新增 `theme?: "dark" | "light"` 持久化字段，主进程创建窗口时按已保存主题匹配首帧 `backgroundColor`，渲染层 `index.html` `<head>` 同步读取 `localStorage` 缓存的 `data-theme`（切换主题时同步写入 `localStorage` 与 `ConfigStore`），彻底消除浅色模式启动或刷新闪黑。
+2. **微步 2：顶栏 `Topbar` 对齐 `PI-Desktop`（面包屑 + 标题原位改名 + 防双 `×`）与关闭窗口保护（`#10`）**
+   - **统一 `46px` 顶栏高度节奏**：左栏顶栏、中栏会话顶栏与右栏抽屉顶栏统一 `46px` 高度与细底线；
+   - **项目面包屑 + 原位无框重命名（对齐 `PI-Desktop` §2.2）**：移除中栏顶栏重复的绿底安全口号胶囊，改为安静的 `[📁 项目名 / 会话标题]` 面包屑；直接点击顶栏会话标题即可切换为无框输入框原位重命名（`Enter` / 失焦提交，`Escape` 取消，兼容中文输入法 `isComposing`）；
+   - **纯图标抽屉开关 + 消除 Windows 右上角双 `×` 冲突（对齐 `PI-Desktop` `D357`）**：中栏顶栏右侧「工作台抽屉」文字框改为 `28×28` 透明底面板图标按钮；右栏 `WorkPanelRight.tsx` 顶栏移除与 Windows 窗口关闭按钮相邻撞车的 `×` 按钮，统一采用面板收起图标切换；
+   - **关闭窗口防误杀与 macOS 红叉隐藏保活（`#10`，暂不引入复杂系统托盘 `Tray`）**：macOS 点击左上角红叉（非显式 `Cmd+Q` 退出时）调用 `mainWindow.hide()` 保活窗口与运行态，点击 Dock 图标秒级 `show()` 恢复；当真正关闭/退出窗口且检测到仍有流式运行中的测试会话或活跃终端子进程时，弹出主题防误关确认框（确认后方退出，`Escape` 取消）。
+3. **微步 3：左栏 `Sidebar` 对齐 `PI-Desktop`（紧凑项目目录树 + 解绑移除项目 + 会话两步防误删 + 双击重置宽度）**
+   - **紧凑 `PROJECTS` 目录分组树（对齐 `PI-Desktop` §1.6 / §3.2）**：移除左栏顶部占高 `.project-card` 大说明框与原生 `<select>`，每个绑定项目渲染为可折叠目录头 `[▾] 📁 项目名`，悬停右侧显现 `+`（直接在该项目下新建会话）与 `⋯` 自定义圆角项目菜单（展示 `UI / API URL` 摘要、`✎ 编辑路径与 URL`、`⊘ 解绑移除项目`）；
+   - **安全解绑移除项目（`projects:delete` 联动清理）**：弹出确认对话框明确说明仅移除工作台绑定记录并清理该项目空闲终端/浏览器实例，**100% 不触碰用户磁盘上的被测项目源码目录**；
+   - **会话悬停操作与两步点击防误删（对齐 `PI-Desktop` §1.6 `Delete`）**：会话行平时保持干净（仅显示标题与流式呼吸点），悬停或聚焦时右侧显现重命名与删除按钮；首次点击删除切换为高亮 `确认?` 状态，二次点击方执行删除；
+   - **左栏拖拽归位与极简底栏**：左栏分割线支持**双击恢复默认宽度**、拖窄至 `<160px` 自动折叠收起；底栏精简为左侧 `⚙ 设置` + `☀/☾` 主题切换、右侧应用版本号徽章。
+4. **微步 4：空会话欢迎页纯留白（`D206`）+ 助手底栏 `Copy / Fork / Regenerate`（`#3`）+ 代码块复制（`#5`）+ 克制版划词 `Quote` 引用（`#2`）**
+   - **极简居中纯留白空会话首页（对齐 `PI-Desktop` §15.3 / `D206`）**：移除 `.empty-guide-panel` 厚边框灰底框与 4 张快捷引导卡片，改为透明底色垂直居中：**`48px` 品牌纯图形标 + 可点击切换/新建绑定项目的自定义圆角下拉 `HomeProjectSwitcher` + 下方安静的 `UI / API URL · ✎` 胶囊入口**（纯留白，不放快捷技能胶囊）；
+   - **助手回答左对齐纯图标悬停栏与会话 `Fork` 分叉（对齐 `PI-Desktop` §8.3 `D137` & `ADR 0023`，`#3`）**：复用底层 Pi SDK `SessionManager.createBranchedSession(leafId)` / `forkFrom` 原生能力，在非流式已完成 `AssistantTurn` 正下方左对齐渲染 `28×28` 无字纯图标悬停按钮：**`Copy`（复制全文）+ `Fork`（截至当前回答分叉为独立新会话）+ `Regenerate`（重新生成）**；
+   - **Markdown 代码块一键复制（`#5`）与桌面级选中规范（对齐 `PI-Desktop` §8.7 & §3.2）**：为助手回答与右栏报告中的 `<pre><code>` 代码块右上角补齐一键复制图标按钮；壳层导航与按钮收紧 `user-select: none`，正文与 Toast 保持可自由复制并应用主题柔和 `::selection`；
+   - **非代码块克制版划词 `Quote` 引用（`#2`）**：仅在消息正文或报告的**非 `<pre>/<code>` 区域**选中有效文本时，于选区附近浮现轻量 `❝ 引用` 胶囊，点击后挂入输入舱顶部可移除引用条并聚焦输入框。
+5. **微步 5：输入舱 `Composer`（无分割线自适应 + 单槽位圆钮 + `#4` 自动列表编号）+ 右栏全自定义下拉 + 真包门禁**
+   - **输入舱质感、自适应与自动列表编号续写（对齐 `PI-Desktop` §11.3 / §11.4 + `#4`）**：移除输入舱内部横穿 `border-top` 分隔线（`20px` 圆角柔和阴影），`textarea` 支持 `1~7` 行随内容自动伸缩高度；按 `Shift+Enter` 换行时智能续写有序/无序列表前缀（`1. → 2.`、`- → -`、`* → *`，空前缀行再按自动清除前缀退回普通行）；右下角单一提交槽位采用 `30×30` **纯图标圆形按钮**（流式空草稿显示 `⏹` 停止 ↔ 有草稿显示 `↑` 发送/入队 + 胶囊 Tooltip），并在中栏缩窄至 `450px` 保底宽度时渐进收起次要文字防折行；
+   - **右栏消灭最后两处原生 `<select>` + 浏览器工具栏瘦身**：将 `TerminalView` Shell 选择与 `WorkPanelRight` 报告/用例文档选择统一替换为圆角主题下拉浮层（消除 Windows 深色模式白底原生弹窗）；`BrowserStageView` 工具栏将演示/视口开关紧凑化以释放地址栏宽度，登录态按钮明确区分 `存登录态` 与 `✓ 已存态`；
+   - **全量回归门禁**：跑通 `npm run lint:tokens && npm run verify:m4` 确保源码与独立打包产物双轨全绿。
+6. **后续独立专项分支路线与 `feat/wetest` 一键换肤契约**
+   - 本分支 `feat/ui-polish` 验收合入 `main` 后，保持单分支单主题清晰边界，后续可分别单拉独立分支推进：
+     - **右栏动态标签与多终端分支**：右栏 `[+]` 动态标签页启动器 + 同项目多终端实例 + 终端输出一键脱敏附带至输入舱（`#1 + #12 + #6`）；
+     - **后端测试可视化分支**：基于只读 `evidence/http/` 与 `evidence/runs/` 的并发瀑布流时序图与收据透视面板（`#7`）；
+     - **日志与压测性能分支**：轻量轮转脱敏日志记录 + 先基准压测再落地的 Screencast 休眠与主进程空闲会话 LRU 回收（`#8 + #11`）；
+     - **参赛定制分支 `feat/wetest`**：仅替换 `src/shared/brand-config.ts`、`src/renderer/styles/tokens.css`、`src/renderer/assets/logo-{dark,light}.svg` 与 `build/icon.*` / `productName` 即可全链路零死角一键换肤。
 
 ### 规格四：洁净室版权合规与自动化裸色值门禁
 
-- **100% 洁净室实现**：不拷贝 `PI-Desktop` 源码文件，彻底规避 `LGPL-3.0` 传染。
+- **100% 洁净室实现**：仅对照 `PI-Desktop` 公开交互与视觉设计规范独立实现，不拷贝任何 `PI-Desktop` 源码文件，彻底规避 `LGPL-3.0` 传染。
 - **`scripts/check-style-tokens.mjs`**：先用词法状态机剥离 CSS/TS 块注释与行注释（保留字符串字面量防误伤 URL），再扫描 `src/renderer/` 下除 `tokens.css` 外的全部 `.css/.ts/.tsx` 文件，零容忍拦截任何裸 `#hex`、`rgb/rgba()`、`hsl/hsla()` 字面量。
 
 ---
 
-## 三、 四阶段路线图与 Git 分支封板节奏
+## 三、 演进路线图与 Git 分支封板节奏
 
 1. **Milestone 1（已完成封板 `v0.1.0-m1`）**：对齐四大规格的三栏桌面工作台、用户消息分支树与全场景中断恢复、跨步探查聚合、`path-secret-guard.ts`、原生 Skill/提示词模板生态打通与 `verify:m1` 自动化门禁。
 2. **Milestone 2（已完成封板 `v0.2.0-m2`）**：落地按项目隔离受控浏览器池 `browser-cdp-hub.ts`（含零 DOM 污染 AI 光标动画、演示/极速切换与 `storageState.json` 保存）+ `@playwright/mcp` 共享浏览器桥 + 按项目隔离彩色人工终端池 + 预设厂商瓷砖与多协议 `/models` 自动发现选模工作台 + `TurnProcess` 统一 `Work` 自动折叠时间轴。
 3. **Milestone 3（已完成封板 `v0.3.0-m3`）**：在已完成项目隔离附件/`/ Skills` 浮层、原生右键菜单、运行中待发队列与 `steer` 转向气泡及右栏双向平滑抽屉基础上，落地打包路径修复与 `cases/` 用例持久层、`qa-agent-extension.ts` 抽离与 4 份内置 Skill 升级、`http_probe` 并发脱敏取证、放宽版 `ast-assertion-gate.ts`、基于 `connectOverCDP` 的内置 `Vitest`/`Playwright` 双轨运行器（支持 `caseIds` 挑跑 + 被测目录前后快照校验）、右栏 `📄 报告与用例` 视图与纯 TS 单文件 Base64 图文 `.html` 导出及 `verify:m3` 门禁。
-4. **Milestone 4（已完成封板 `v0.4.0-m4`）**：落地轻量防失忆与报告防伪微护栏 `qa-workflow-gate.ts`、macOS Finder 登录 `PATH` 补齐与 `asarUnpack` 运行时传递依赖加固、正式多平台桌面应用图标套件与 `entitlements.mac.plist` 及独立 `.app` 闭环门禁 `verify:m4`、macOS `.dmg/.zip` 本机安装包与 GitHub Actions Windows `.exe` 跨平台交付工作流，以及项目根文档 `README.md` 与主线通用品牌 `v0.4.0-m4` 封板（参赛主题通过后续独立分支替换 `tokens.css` 与 `BrandLogo` 一键换肤）。
+4. **Milestone 4（已完成封板 `v0.4.0-m4`）**：落地轻量防失忆与报告防伪微护栏 `qa-workflow-gate.ts`、macOS Finder 登录 `PATH` 补齐与 `asarUnpack` 运行时传递依赖加固、正式多平台桌面应用图标套件与 `entitlements.mac.plist` 及独立 `.app` 闭环门禁 `verify:m4`、macOS `.dmg/.zip` 本机安装包与 GitHub Actions Windows `.exe` 跨平台交付工作流，以及项目根文档 `README.md` 与 `v0.4.0-m4` 封板。
+5. **Milestone 5（当前分支 `feat/ui-polish`）**：按 5 个单点微步完成主线 `PiScope` 品牌单点收口与图标升级、Windows NSIS 自选目录与安装详情向导（`#9`）、深浅主题双端零闪烁持久化，并以 `PI-Desktop` 官方 UX 规范为基准完成顶栏面包屑/原位改名/防双 `×` 与运行中关闭保护（`#10`）、左栏紧凑项目树/安全解绑/两步防误删、空会话纯留白欢迎页/助手底栏 `Copy·Fork·Regenerate`（`#3`）/代码块复制（`#5`）/非代码块划词 `Quote` 引用（`#2`）、输入舱无分割线自适应与 `Shift+Enter` 自动列表编号（`#4`）及右栏全自定义下拉打磨；验收合入 `main` 后，后续再分别单拉独立分支推进多终端动态标签（`#1+#12+#6`）、后端并发可视化（`#7`）、日志与性能压测治理（`#8+#11`）以及 `feat/wetest` 一键换肤。
