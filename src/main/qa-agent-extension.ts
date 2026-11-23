@@ -1,5 +1,6 @@
 import path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { BRAND_CONFIG } from "../shared/brand-config.js";
 import type {
   DrawerAutoOpenEvent,
   ProjectProfile,
@@ -44,7 +45,7 @@ export function buildQaAppendPrompt(
   projectWorkspaceDir: string
 ): string {
   if (!project) {
-    return "你是 Pi QA Harness 独立测试助手。当前尚未绑定被测项目目录；请引导用户在左侧栏点击「绑定项目」选择被测项目根目录后再执行文档审查或测试规划。";
+    return `你是 ${BRAND_CONFIG.productName} 独立测试助手。当前尚未绑定被测项目目录；请引导用户在左侧栏点击「绑定项目」选择被测项目根目录后再执行文档审查或测试规划。`;
   }
 
   const casesDir = path.join(projectWorkspaceDir, "cases");
@@ -54,7 +55,7 @@ export function buildQaAppendPrompt(
   const attachmentsDir = path.join(projectWorkspaceDir, "attachments");
 
   return [
-    "## Pi QA Harness 工作区与边界契约",
+    `## ${BRAND_CONFIG.productName} 工作区与边界契约`,
     `- 被测项目名称：${project.name}`,
     `- 被测项目根目录（100% 只读，严禁修改任何源码，已物理拉黑 .env / 私钥文件）：${project.rootDir}`,
     `- 前端页面 URL：${project.frontendUrl || "（未配置）"}`,

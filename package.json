@@ -52,7 +52,7 @@
   },
   "build": {
     "appId": "dev.piqa.harness",
-    "productName": "Pi QA Harness",
+    "productName": "PiScope",
     "directories": {
       "buildResources": "build",
       "output": "release"
@@ -74,6 +74,12 @@
     "asarUnpack": [
       "node_modules/**"
     ],
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    },
     "win": {
       "icon": "build/icon.ico",
       "target": [

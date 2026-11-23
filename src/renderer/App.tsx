@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { BRAND_CONFIG, type UiThemeMode } from "../shared/brand-config.js";
 import type {
   ActiveSessionView,
   ComposerAttachment,
@@ -126,8 +127,33 @@ function buildOptimisticViewWithUserBubble(
   };
 }
 
+function readInitialTheme(): UiThemeMode {
+  try {
+    const stored = window.localStorage.getItem(BRAND_CONFIG.themeStorageKey);
+    if (stored === "light" || stored === "dark") {
+      return stored;
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+  const domTheme = document.documentElement.getAttribute("data-theme");
+  if (domTheme === "light" || domTheme === "dark") {
+    return domTheme;
+  }
+  return BRAND_CONFIG.defaultTheme;
+}
+
+function writeLocalThemeCache(theme: UiThemeMode): void {
+  try {
+    window.localStorage.setItem(BRAND_CONFIG.themeStorageKey, theme);
+  } catch {
+    // Ignore storage quota / privacy errors
+  }
+}
+
 export const App: React.FC = () => {
-  const [theme, setTheme] = useState<"dark" | "light">("dark");
+  const [theme, setTheme] = useState<UiThemeMode>(readInitialTheme);
+  const userToggledThemeRef = useRef(false);
   const [platform, setPlatform] = useState<string>("darwin");
   const [isWindowMaximized, setIsWindowMaximized] = useState(false);
 
@@ -244,6 +270,17 @@ export const App: React.FC = () => {
     []
   );
 
+  const handleToggleTheme = useCallback(() => {
+    userToggledThemeRef.current = true;
+    setTheme((prev) => {
+      const next: UiThemeMode = prev === "dark" ? "light" : "dark";
+      document.documentElement.setAttribute("data-theme", next);
+      writeLocalThemeCache(next);
+      void window.qaDesktop.saveTheme(next);
+      return next;
+    });
+  }, []);
+
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
   }, [theme]);
@@ -261,6 +298,14 @@ export const App: React.FC = () => {
 
       setPlatform(winInfo.platform);
       setIsWindowMaximized(winInfo.isMaximized);
+      if (
+        !userToggledThemeRef.current &&
+        (winInfo.theme === "light" || winInfo.theme === "dark")
+      ) {
+        setTheme(winInfo.theme);
+        document.documentElement.setAttribute("data-theme", winInfo.theme);
+        writeLocalThemeCache(winInfo.theme);
+      }
       setProjects(projRes.projects);
       setActiveProjectId(projRes.activeProjectId);
       setSessionView(reconcileIncomingSessionView(view));
@@ -349,7 +394,7 @@ export const App: React.FC = () => {
           activeSessionFile={sessionView?.sessionFile ?? null}
           activeModelLabel={sessionView?.activeModelLabel ?? "配置模型"}
           theme={theme}
-          onToggleTheme={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
+          onToggleTheme={handleToggleTheme}
           onCollapseSidebar={() => setSidebarCollapsed(true)}
           onOpenBindModal={(editProject) => setBindModalState({ open: true, editProject })}
           onSelectProject={async (projectId) => {

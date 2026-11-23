@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { BRAND_CONFIG, type UiThemeMode } from "../shared/brand-config.js";
 import type {
   CustomProviderConfig,
   CustomProviderModelItem,
@@ -315,6 +316,7 @@ export class ConfigStore {
   loadSettings(): HarnessSettings {
     const hint = this.readGlobalDefaultModelHint();
     const defaults: HarnessSettings = {
+      theme: BRAND_CONFIG.defaultTheme,
       selectedProvider: hint.provider,
       selectedModelId: hint.model,
       thinkingLevel: "medium",
@@ -331,11 +333,16 @@ export class ConfigStore {
 
     try {
       const parsed = JSON.parse(fs.readFileSync(this.settingsFilePath, "utf-8")) as Partial<HarnessSettings>;
+      const normalizedTheme: UiThemeMode =
+        parsed.theme === "light" || parsed.theme === "dark"
+          ? parsed.theme
+          : BRAND_CONFIG.defaultTheme;
       const rawCustom = Array.isArray(parsed.customProviders) ? parsed.customProviders : [];
       const normalizedCustom = rawCustom
         .filter((cp) => Boolean(cp && typeof cp.providerId === "string" && cp.providerId.trim()))
         .map((cp) => normalizeCustomProviderEntry(cp, this.readAuthFileApiKey(cp.providerId)));
       return {
+        theme: normalizedTheme,
         selectedProvider: parsed.selectedProvider ?? defaults.selectedProvider,
         selectedModelId: parsed.selectedModelId ?? defaults.selectedModelId,
         thinkingLevel: parsed.thinkingLevel ?? "medium",
@@ -354,6 +361,14 @@ export class ConfigStore {
 
   saveSettings(settings: HarnessSettings): void {
     fs.writeFileSync(this.settingsFilePath, JSON.stringify(settings, null, 2), "utf-8");
+  }
+
+  saveTheme(theme: UiThemeMode): UiThemeMode {
+    const normalized: UiThemeMode = theme === "light" ? "light" : "dark";
+    const settings = this.loadSettings();
+    settings.theme = normalized;
+    this.saveSettings(settings);
+    return normalized;
   }
 
   private readAuthFileApiKey(providerId: string): string {

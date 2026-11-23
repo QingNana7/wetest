@@ -16,19 +16,35 @@ interface PackagedTargetPaths {
   resourcesDir: string;
 }
 
+function readPackageBuildIdentity(repoRoot: string): {
+  packageName: string;
+  productName: string;
+} {
+  const pkgJsonPath = path.join(repoRoot, "package.json");
+  const pkg = JSON.parse(fs.readFileSync(pkgJsonPath, "utf8")) as {
+    name?: string;
+    build?: { productName?: string };
+  };
+  const packageName = pkg.name?.trim() || "pi-qa-harness";
+  const productName = pkg.build?.productName?.trim() || packageName;
+  return { packageName, productName };
+}
+
 function locatePackagedTarget(repoRoot: string): PackagedTargetPaths {
   const releaseDir = path.join(repoRoot, "release");
   assert.ok(
     fs.existsSync(releaseDir),
     `release/ directory does not exist at ${releaseDir}. Did 'npm run pack:dir' run?`
   );
+  const { packageName, productName } = readPackageBuildIdentity(repoRoot);
 
   if (process.platform === "darwin") {
+    const appDirName = `${productName}.app`;
     const macCandidates = [
-      path.join(releaseDir, "mac-arm64", "Pi QA Harness.app"),
-      path.join(releaseDir, "mac", "Pi QA Harness.app"),
-      path.join(releaseDir, "mac-x64", "Pi QA Harness.app"),
-      path.join(releaseDir, "mac-universal", "Pi QA Harness.app"),
+      path.join(releaseDir, "mac-arm64", appDirName),
+      path.join(releaseDir, "mac", appDirName),
+      path.join(releaseDir, "mac-x64", appDirName),
+      path.join(releaseDir, "mac-universal", appDirName),
     ];
     const appBundlePath = macCandidates.find((cand) => fs.existsSync(cand));
     assert.ok(
@@ -38,16 +54,17 @@ function locatePackagedTarget(repoRoot: string): PackagedTargetPaths {
     return {
       platform: "darwin",
       appBundlePath,
-      executablePath: path.join(appBundlePath, "Contents", "MacOS", "Pi QA Harness"),
+      executablePath: path.join(appBundlePath, "Contents", "MacOS", productName),
       resourcesDir: path.join(appBundlePath, "Contents", "Resources"),
     };
   }
 
   if (process.platform === "win32") {
+    const exeName = `${productName}.exe`;
     const winCandidates = [
-      path.join(releaseDir, "win-unpacked", "Pi QA Harness.exe"),
-      path.join(releaseDir, "win-x64-unpacked", "Pi QA Harness.exe"),
-      path.join(releaseDir, "win-arm64-unpacked", "Pi QA Harness.exe"),
+      path.join(releaseDir, "win-unpacked", exeName),
+      path.join(releaseDir, "win-x64-unpacked", exeName),
+      path.join(releaseDir, "win-arm64-unpacked", exeName),
     ];
     const executablePath = winCandidates.find((cand) => fs.existsSync(cand));
     assert.ok(
@@ -67,10 +84,13 @@ function locatePackagedTarget(repoRoot: string): PackagedTargetPaths {
   );
   const unpackedDir = linuxDirs.find((d) => fs.existsSync(d));
   assert.ok(unpackedDir, `Could not find packaged Linux directory under ${releaseDir}`);
-  const linuxExeCandidates = [
-    path.join(unpackedDir, "pi-qa-harness"),
-    path.join(unpackedDir, "Pi QA Harness"),
-  ];
+  const linuxExeCandidates = Array.from(
+    new Set([
+      path.join(unpackedDir, packageName),
+      path.join(unpackedDir, productName),
+      path.join(unpackedDir, productName.toLowerCase()),
+    ])
+  );
   const executablePath = linuxExeCandidates.find((cand) => fs.existsSync(cand));
   assert.ok(executablePath, `Could not find Linux executable inside ${unpackedDir}`);
   return {

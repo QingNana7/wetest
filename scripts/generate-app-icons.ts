@@ -25,77 +25,26 @@ const MAC_ICONSET_ENTRIES: ReadonlyArray<{ filename: string; pixels: number }> =
 ];
 
 /**
- * Apple macOS HIG desktop icon geometry:
+ * PiScope Apple macOS HIG & Windows desktop icon geometry ("π 准星折钩" 1024x1024 master):
  * - 1024x1024 transparent canvas;
  * - Centered 824x824 squircle tile at (100, 100), rx=185 with dark graphite gradient
- *   (#222327 -> #141416) and subtle top rim highlight;
- * - Centered #4A7DFF electric-blue QA verification shield + crisp #FFFFFF checkmark.
+ *   (#252529 -> #151518) and subtle crisp rim stroke;
+ * - Centered PiScope "π" stem + #60A5FA folded check hook + top-right scope dot.
  */
 export function buildAppIconSvgMarkup(): string {
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" fill="none">
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" fill="none">
   <defs>
-    <linearGradient id="tileBg" x1="512" y1="100" x2="512" y2="924" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#222327" />
-      <stop offset="100%" stop-color="#141416" />
+    <linearGradient id="piscope-shell" x1="200" y1="100" x2="824" y2="924" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#252529" />
+      <stop offset="100%" stop-color="#151518" />
     </linearGradient>
-    <linearGradient id="tileRim" x1="512" y1="100" x2="512" y2="924" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.22" />
-      <stop offset="28%" stop-color="#FFFFFF" stop-opacity="0.07" />
-      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.03" />
-    </linearGradient>
-    <radialGradient id="ambientGlow" cx="50%" cy="38%" r="48%">
-      <stop offset="0%" stop-color="#4A7DFF" stop-opacity="0.26" />
-      <stop offset="100%" stop-color="#4A7DFF" stop-opacity="0" />
-    </radialGradient>
-    <linearGradient id="shieldFill" x1="512" y1="248" x2="512" y2="790" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#5B8BFF" />
-      <stop offset="55%" stop-color="#4A7DFF" />
-      <stop offset="100%" stop-color="#3566E8" />
-    </linearGradient>
-    <linearGradient id="shieldStroke" x1="512" y1="248" x2="512" y2="790" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#A8C3FF" stop-opacity="0.85" />
-      <stop offset="100%" stop-color="#4A7DFF" stop-opacity="0.35" />
-    </linearGradient>
-    <filter id="tileShadow" x="52" y="64" width="920" height="920" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
-      <feDropShadow dx="0" dy="18" stdDeviation="20" flood-color="#000000" flood-opacity="0.44" />
-    </filter>
-    <filter id="shieldShadow" x="230" y="216" width="564" height="632" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
-      <feDropShadow dx="0" dy="16" stdDeviation="18" flood-color="#09132E" flood-opacity="0.55" />
-    </filter>
   </defs>
-
-  <!-- Outer HIG squircle base shell (824x824 centered in 1024x1024) -->
-  <g filter="url(#tileShadow)">
-    <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#tileBg)" />
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#piscope-shell)" stroke="#FFFFFF" stroke-opacity="0.12" stroke-width="12" />
+  <g transform="translate(100, 100) scale(12.875)">
+    <path d="M17 45L22 21H43" stroke="#FFFFFF" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" />
+    <path d="M30.5 22L28 36.5L34.5 43L48 27" stroke="#60A5FA" stroke-width="5.6" stroke-linecap="round" stroke-linejoin="round" />
+    <circle cx="47.5" cy="18.5" r="3.2" fill="#FFFFFF" />
   </g>
-  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#ambientGlow)" />
-  <rect x="103" y="103" width="818" height="818" rx="182" stroke="url(#tileRim)" stroke-width="6" />
-
-  <!-- Centered Electric Blue (#4A7DFF) QA Verification Shield -->
-  <g filter="url(#shieldShadow)">
-    <path
-      d="M512 248L736 339V494C736 643 640.5 764.5 512 806C383.5 764.5 288 643 288 494V339L512 248Z"
-      fill="url(#shieldFill)"
-      stroke="url(#shieldStroke)"
-      stroke-width="10"
-      stroke-linejoin="round"
-    />
-    <!-- Subtle inner shield bevel -->
-    <path
-      d="M512 280L706 359V493C706 624 623 732 512 770C401 732 318 624 318 493V359L512 280Z"
-      fill="#101B3B"
-      fill-opacity="0.16"
-    />
-  </g>
-
-  <!-- Pure White (#FFFFFF) Checkmark -->
-  <path
-    d="M412 524L482 594L622 442"
-    stroke="#FFFFFF"
-    stroke-width="54"
-    stroke-linecap="round"
-    stroke-linejoin="round"
-  />
 </svg>`;
 }
 

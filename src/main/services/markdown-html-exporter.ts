@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { BRAND_CONFIG } from "../../shared/brand-config.js";
 import type { WorkspaceDocKind } from "../../shared/ipc-types.js";
 import {
   isBlockedSecretPath,
@@ -827,7 +828,7 @@ export function renderMarkdownDocumentToStandaloneHtml(
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>${escapeHtml(input.title)} — Pi QA Harness ${kindLabel}</title>
+  <title>${escapeHtml(input.title)} — ${escapeHtml(BRAND_CONFIG.productName)} ${kindLabel}</title>
   <style>
     :root {
       color-scheme: light;
@@ -997,7 +998,7 @@ export function renderMarkdownDocumentToStandaloneHtml(
   <article class="qa-doc-card">
     <div class="qa-doc-meta">
       <span class="qa-doc-badge">${kindLabel}</span>
-      <span>由 Pi QA Harness 导出 · ${escapeHtml(new Date().toLocaleString())}</span>
+      <span>由 ${escapeHtml(BRAND_CONFIG.productName)} 导出 · ${escapeHtml(new Date().toLocaleString())}</span>
     </div>
     ${bodyHtml}
   </article>

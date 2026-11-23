@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
+import { BRAND_CONFIG } from "../src/shared/brand-config.js";
 import { ConfigStore } from "../src/main/config-store.js";
 import { PiSessionHost } from "../src/main/pi-session-host.js";
 import { buildQaAppendPrompt } from "../src/main/qa-agent-extension.js";
@@ -66,6 +67,10 @@ try {
 
   // 3. PiSessionHost + DefaultResourceLoader on-demand Skill discovery + session lifecycle
   const store = new ConfigStore(tmpWs);
+  assert.equal(store.loadSettings().theme, BRAND_CONFIG.defaultTheme);
+  assert.equal(store.saveTheme("light"), "light");
+  assert.equal(new ConfigStore(tmpWs).loadSettings().theme, "light");
+  assert.equal(store.saveTheme("dark"), "dark");
   const host = new PiSessionHost(
     store,
     {
@@ -603,6 +608,7 @@ try {
 
     // 8. Extracted `buildQaAppendPrompt` + `projectSessionTranscript` cases/ & reports/ alias projection
     const unboundPrompt = buildQaAppendPrompt(null, unboundWsDir);
+    assert.ok(unboundPrompt.includes(BRAND_CONFIG.productName));
     assert.ok(unboundPrompt.includes("尚未绑定被测项目目录"));
 
     const extSutDir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-qa-ext-sut-"));
@@ -842,7 +848,8 @@ try {
         projectWorkspaceDir: reportOwner.projectWorkspaceDir,
         docKind: reportOwner.docKind,
       });
-      assert.ok(exportedReportHtml.includes("Pi QA Harness 测试报告"));
+      assert.ok(exportedReportHtml.includes(`${BRAND_CONFIG.productName} 测试报告`));
+      assert.ok(exportedReportHtml.includes(`由 ${BRAND_CONFIG.productName} 导出`));
       assert.ok(exportedReportHtml.includes("<table>"));
       assert.ok(exportedReportHtml.includes("<code>TC-UI-001</code>"));
       assert.ok(
@@ -872,7 +879,7 @@ try {
         markdownFilePath: casesOwner.resolvedDocPath,
         projectWorkspaceDir: casesOwner.projectWorkspaceDir,
       });
-      assert.ok(exportedCasesHtml.includes("Pi QA Harness 测试用例清单"));
+      assert.ok(exportedCasesHtml.includes(`${BRAND_CONFIG.productName} 测试用例清单`));
       assert.ok(
         exportedCasesHtml.includes(
           `src="data:image/png;base64,${tinyPngBytes.toString("base64")}"`

@@ -15,6 +15,7 @@ import type {
 
 const api: QaDesktopApi = {
   getWindowInfo: () => ipcRenderer.invoke("window:info"),
+  saveTheme: (theme) => ipcRenderer.invoke("window:set-theme", theme),
   minimizeWindow: () => ipcRenderer.invoke("window:minimize"),
   toggleMaximizeWindow: () => ipcRenderer.invoke("window:toggle-maximize"),
   closeWindow: () => ipcRenderer.invoke("window:close"),

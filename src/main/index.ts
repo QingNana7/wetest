@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, shell } from "electron";
+import { BRAND_CONFIG, type UiThemeMode } from "../shared/brand-config.js";
 import type {
   BrowserKeyInput,
   BrowserMouseInput,
@@ -36,8 +37,10 @@ import {
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-/** Matches `--gray-900` dark primary surface in `src/renderer/styles/tokens.css` */
-const LAUNCH_BG_COLOR = "#181818";
+/** Matches dark/light primary surface in `src/renderer/styles/tokens.css` via `BRAND_CONFIG` */
+function resolveLaunchBackgroundColor(theme?: UiThemeMode): string {
+  return theme === "light" ? BRAND_CONFIG.launchBgLight : BRAND_CONFIG.launchBgDark;
+}
 
 let mainWindow: BrowserWindow | null = null;
 let configStore: ConfigStore;
@@ -86,6 +89,7 @@ function broadcastToRenderer(channel: string, payload: unknown): void {
 async function createWindow(): Promise<void> {
   const isMac = process.platform === "darwin";
   const windowIconPath = !isMac ? resolveAppIconPngPath(app.isPackaged) : undefined;
+  const initialTheme = configStore.loadSettings().theme ?? BRAND_CONFIG.defaultTheme;
 
   mainWindow = new BrowserWindow({
     width: 1440,
@@ -93,14 +97,14 @@ async function createWindow(): Promise<void> {
     minWidth: 1024,
     minHeight: 680,
     show: process.env.PI_QA_SMOKE_HEADLESS === "1" ? false : true,
-    title: "Pi QA Harness",
+    title: BRAND_CONFIG.productName,
     ...(windowIconPath ? { icon: windowIconPath } : {}),
     // macOS uses hiddenInset for native traffic lights; Windows/Linux uses frameless
     // so custom WindowControls never collide with a duplicate native titlebar.
     frame: isMac,
     titleBarStyle: isMac ? "hiddenInset" : undefined,
     trafficLightPosition: isMac ? { x: 15, y: 15 } : undefined,
-    backgroundColor: LAUNCH_BG_COLOR,
+    backgroundColor: resolveLaunchBackgroundColor(initialTheme),
     webPreferences: {
       preload: path.join(__dirname, "../preload/index.cjs"),
       contextIsolation: true,
@@ -177,7 +181,21 @@ function registerIpcHandlers(): void {
   ipcMain.handle("window:info", () => ({
     platform: process.platform,
     isMaximized: Boolean(mainWindow?.isMaximized()),
+    theme: configStore.loadSettings().theme ?? BRAND_CONFIG.defaultTheme,
+    appVersion: app.getVersion(),
   }));
+
+  ipcMain.handle("window:set-theme", (_ev, rawTheme: unknown) => {
+    const nextTheme = configStore.saveTheme(rawTheme === "light" ? "light" : "dark");
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      try {
+        mainWindow.setBackgroundColor(resolveLaunchBackgroundColor(nextTheme));
+      } catch {
+        // Ignore platform-specific setBackgroundColor edge cases
+      }
+    }
+    return nextTheme;
+  });
 
   ipcMain.handle("window:minimize", () => {
     mainWindow?.minimize();
@@ -613,6 +631,13 @@ if (customTestUserData) {
   const resolvedCustomUserData = path.resolve(customTestUserData);
   fs.mkdirSync(resolvedCustomUserData, { recursive: true });
   app.setPath("userData", resolvedCustomUserData);
+} else if (!app.commandLine.hasSwitch("user-data-dir")) {
+  const legacyCompatibleUserData = path.join(
+    app.getPath("appData"),
+    BRAND_CONFIG.storageDirName
+  );
+  fs.mkdirSync(legacyCompatibleUserData, { recursive: true });
+  app.setPath("userData", legacyCompatibleUserData);
 }
 
 app.whenReady().then(async () => {

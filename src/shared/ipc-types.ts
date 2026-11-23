@@ -1,6 +1,7 @@
+import type { UiThemeMode } from "./brand-config.js";
 import type { CustomProviderApi } from "./provider-presets.js";
 
-export type { CustomProviderApi };
+export type { CustomProviderApi, UiThemeMode };
 
 export type QaThinkingLevel = "off" | "minimal" | "low" | "medium" | "high";
 
@@ -75,6 +76,7 @@ export interface ProviderTestResult {
 }
 
 export interface HarnessSettings {
+  theme?: UiThemeMode;
   selectedProvider?: string;
   selectedModelId?: string;
   thinkingLevel: QaThinkingLevel;
@@ -302,6 +304,8 @@ export interface DrawerAutoOpenEvent {
 export interface WindowPlatformInfo {
   platform: string;
   isMaximized: boolean;
+  theme: UiThemeMode;
+  appVersion: string;
 }
 
 // ============================================================================
@@ -433,6 +437,7 @@ export interface TerminalOutputChunk {
 export interface QaDesktopApi {
   // Window & Platform Controls
   getWindowInfo(): Promise<WindowPlatformInfo>;
+  saveTheme(theme: UiThemeMode): Promise<UiThemeMode>;
   minimizeWindow(): Promise<void>;
   toggleMaximizeWindow(): Promise<boolean>;
   closeWindow(): Promise<void>;
