@@ -330,7 +330,7 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
       scrollRef.current.scrollTop = savedScroll;
     }
     if (!window.getSelection()?.toString()) {
-      cmdInputRef.current?.focus();
+      cmdInputRef.current?.focus({ preventScroll: true });
     }
   }, [compositeKey, isActive]);
 

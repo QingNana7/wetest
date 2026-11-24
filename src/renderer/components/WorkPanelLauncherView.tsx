@@ -111,7 +111,7 @@ export const WorkPanelLauncherView: React.FC<WorkPanelLauncherViewProps> = ({
       if (cancelled) return;
     });
     const raf = window.requestAnimationFrame(() => {
-      inputRef.current?.focus();
+      inputRef.current?.focus({ preventScroll: true });
     });
     return () => {
       cancelled = true;

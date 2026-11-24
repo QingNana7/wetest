@@ -41,49 +41,17 @@ interface ProjectPanelTabState {
   activeTabId: string;
 }
 
-function createInitialProjectTabState(
-  initialTab: RightDrawerTab,
-  initialReportPath: string | null
-): ProjectPanelTabState {
-  if (initialTab === "terminal") {
-    return {
-      tabs: [
-        {
-          id: "term:term-1",
-          type: "terminal",
-          terminalId: "term-1",
-          title: "终端 1",
-        },
-      ],
-      activeTabId: "term:term-1",
-    };
-  }
-  if (initialTab === "report") {
-    const docKind = inferDocKindFromPath(initialReportPath);
-    const id = `doc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    return {
-      tabs: [
-        {
-          id,
-          type: "doc",
-          filePath: initialReportPath,
-          docKind,
-          title: formatDocTabTitle(initialReportPath, docKind),
-          reloadNonce: 0,
-        },
-      ],
-      activeTabId: id,
-    };
-  }
+function createDefaultLauncherTabState(projectKey: string): ProjectPanelTabState {
+  const id = `launcher-init-${projectKey}`;
   return {
     tabs: [
       {
-        id: "browser",
-        type: "browser",
-        title: "浏览器",
+        id,
+        type: "launcher",
+        title: "新标签页",
       },
     ],
-    activeTabId: "browser",
+    activeTabId: id,
   };
 }
 
@@ -152,8 +120,11 @@ export const WorkPanelRight: React.FC<WorkPanelRightProps> = ({
   const [panelStateByProject, setPanelStateByProject] = useState<
     Record<string, ProjectPanelTabState>
   >(() => ({
-    [projectKey]: createInitialProjectTabState(activeTab, selectedReportPath),
+    [projectKey]: createDefaultLauncherTabState(projectKey),
   }));
+
+  const panelStateByProjectRef = useRef(panelStateByProject);
+  panelStateByProjectRef.current = panelStateByProject;
 
   const [terminalStatesByProject, setTerminalStatesByProject] = useState<
     Record<string, Record<string, TerminalSessionState>>
@@ -169,8 +140,8 @@ export const WorkPanelRight: React.FC<WorkPanelRightProps> = ({
   const currentProjectPanel: ProjectPanelTabState = useMemo(
     () =>
       panelStateByProject[projectKey] ??
-      createInitialProjectTabState(activeTab, selectedReportPath),
-    [activeTab, panelStateByProject, projectKey, selectedReportPath]
+      createDefaultLauncherTabState(projectKey),
+    [panelStateByProject, projectKey]
   );
 
   const currentTabs = currentProjectPanel.tabs;
@@ -187,10 +158,10 @@ export const WorkPanelRight: React.FC<WorkPanelRightProps> = ({
       if (prev[projectKey]) return prev;
       return {
         ...prev,
-        [projectKey]: createInitialProjectTabState(activeTab, selectedReportPath),
+        [projectKey]: createDefaultLauncherTabState(projectKey),
       };
     });
-  }, [activeTab, projectKey, selectedReportPath]);
+  }, [projectKey]);
 
   // Garbage-collect tab & terminal metadata when a project is unbound
   useEffect(() => {
@@ -378,7 +349,7 @@ export const WorkPanelRight: React.FC<WorkPanelRightProps> = ({
       setPanelStateByProject((prev) => {
         const cur =
           prev[targetPid] ??
-          createInitialProjectTabState("browser", null);
+          createDefaultLauncherTabState(targetPid);
         const next = updater(cur);
         return { ...prev, [targetPid]: next };
       });
@@ -486,7 +457,7 @@ export const WorkPanelRight: React.FC<WorkPanelRightProps> = ({
 
   const ensureTerminalTabMountedAndFocused = useCallback(
     async (targetPid: string, cwdHint?: string) => {
-      const existingState = panelStateByProject[targetPid];
+      const existingState = panelStateByProjectRef.current[targetPid];
       const existingOpenTerm = existingState?.tabs.find((t) => t.type === "terminal");
       if (existingOpenTerm) {
         updateProjectTabs(targetPid, (cur) => ({
@@ -527,7 +498,6 @@ export const WorkPanelRight: React.FC<WorkPanelRightProps> = ({
     [
       onChangeTab,
       onToast,
-      panelStateByProject,
       refreshProjectTerminals,
       replaceLauncherOrOpenTab,
       updateProjectTabs,
