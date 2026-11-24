@@ -81,11 +81,26 @@ export const WorkPanelTabBar: React.FC<WorkPanelTabBarProps> = ({
   const renameCancelledRef = useRef(false);
 
   useEffect(() => {
-    activeTabElRef.current?.scrollIntoView({
-      behavior: "smooth",
-      block: "nearest",
-      inline: "nearest",
-    });
+    const container = tabsScrollRef.current;
+    const activeEl = activeTabElRef.current;
+    if (!container || !activeEl || container.clientWidth <= 0) return;
+
+    const containerRect = container.getBoundingClientRect();
+    const activeRect = activeEl.getBoundingClientRect();
+    if (containerRect.width <= 0 || activeRect.width <= 0) return;
+
+    const pad = 4;
+    if (activeRect.left < containerRect.left + pad) {
+      const nextLeft = Math.max(
+        0,
+        container.scrollLeft - (containerRect.left + pad - activeRect.left)
+      );
+      container.scrollTo({ left: nextLeft, behavior: "smooth" });
+    } else if (activeRect.right > containerRect.right - pad) {
+      const nextLeft =
+        container.scrollLeft + (activeRect.right - (containerRect.right - pad));
+      container.scrollTo({ left: nextLeft, behavior: "smooth" });
+    }
   }, [activeTabId, tabs.length]);
 
   useEffect(() => {
