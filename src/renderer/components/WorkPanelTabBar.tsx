@@ -15,8 +15,17 @@ import {
 } from "lucide-react";
 import type { TerminalSessionState, WorkspaceDocKind } from "../../shared/ipc-types.js";
 
-const TAB_DRAG_THRESHOLD_PX = 8;
+const TAB_DRAG_THRESHOLD_PX = 5;
 const TAB_EDGE_AUTOSCROLL_PX = 28;
+const TAB_DEFAULT_GAP_PX = 3;
+const TAB_SETTLE_MS = 150;
+const TAB_SETTLE_TIMER_MS = 155;
+
+interface TabSlotSnapshot {
+  el: HTMLElement;
+  left: number;
+  width: number;
+}
 
 export type WorkPanelTabItem =
   | {
@@ -95,13 +104,35 @@ export const WorkPanelTabBar: React.FC<WorkPanelTabBarProps> = ({
   const onSelectTabRef = useRef(onSelectTab);
   onSelectTabRef.current = onSelectTab;
 
-  const pendingReorderRef = useRef(false);
+  const pendingClearTransformsRef = useRef(false);
+  const isDragOrSettlingRef = useRef(false);
+  const settlingRef = useRef(false);
   const suppressClickRef = useRef(false);
   const dragCleanupRef = useRef<(() => void) | null>(null);
 
+  const clearAllTabTransforms = useCallback(() => {
+    const container = tabsScrollRef.current;
+    if (!container) return;
+    const tabEls = Array.from(container.querySelectorAll<HTMLElement>("[data-tab-id]"));
+    for (const el of tabEls) {
+      el.style.transition = "none";
+      el.style.transform = "";
+      el.classList.remove("dragging");
+    }
+    void container.offsetWidth;
+    for (const el of tabEls) {
+      el.style.transition = "";
+    }
+  }, []);
+
   useLayoutEffect(() => {
-    pendingReorderRef.current = false;
-  }, [tabs]);
+    if (!pendingClearTransformsRef.current) return;
+    pendingClearTransformsRef.current = false;
+    isDragOrSettlingRef.current = false;
+    settlingRef.current = false;
+    clearAllTabTransforms();
+    setDraggingTabId(null);
+  }, [clearAllTabTransforms, tabs]);
 
   useEffect(() => {
     return () => {
@@ -111,6 +142,7 @@ export const WorkPanelTabBar: React.FC<WorkPanelTabBarProps> = ({
   }, []);
 
   useEffect(() => {
+    if (isDragOrSettlingRef.current) return;
     const container = tabsScrollRef.current;
     const activeEl = activeTabElRef.current;
     if (!container || !activeEl || container.clientWidth <= 0) return;
@@ -179,83 +211,142 @@ export const WorkPanelTabBar: React.FC<WorkPanelTabBarProps> = ({
     }
   };
 
-  const evaluateReorderAtClientX = useCallback((dragTabId: string, clientX: number) => {
-    if (pendingReorderRef.current) return;
-    const container = tabsScrollRef.current;
-    if (!container) return;
-
-    const currentTabs = tabsRef.current;
-    if (currentTabs.length < 2) return;
-    const fromIdx = currentTabs.findIndex((t) => t.id === dragTabId);
-    if (fromIdx < 0) return;
-
-    const tabEls = Array.from(container.querySelectorAll<HTMLElement>("[data-tab-id]"));
-    if (tabEls.length !== currentTabs.length) return;
-
-    let toIdx = fromIdx;
-    for (let i = fromIdx + 1; i < tabEls.length; i += 1) {
-      const rect = tabEls[i].getBoundingClientRect();
-      const midX = rect.left + rect.width / 2;
-      if (clientX > midX) {
-        toIdx = i;
-      } else {
-        break;
-      }
-    }
-
-    if (toIdx === fromIdx) {
-      for (let i = fromIdx - 1; i >= 0; i -= 1) {
-        const rect = tabEls[i].getBoundingClientRect();
-        const midX = rect.left + rect.width / 2;
-        if (clientX < midX) {
-          toIdx = i;
-        } else {
-          break;
-        }
-      }
-    }
-
-    if (toIdx !== fromIdx) {
-      pendingReorderRef.current = true;
-      onReorderTabsRef.current(fromIdx, toIdx);
-    }
-  }, []);
-
   const handleTabPointerDown = (
     e: React.PointerEvent<HTMLDivElement>,
     tab: WorkPanelTabItem,
     isEditing: boolean
   ) => {
-    if (isEditing || editingTabId !== null) return;
+    if (isEditing || editingTabId !== null || settlingRef.current) return;
     if (e.button !== 0 || e.pointerType === "touch") return;
+    if (tabsRef.current.length < 2) return;
     const targetEl = e.target as HTMLElement | null;
     if (targetEl?.closest(".work-panel-tab-close, .work-panel-tab-rename-input")) {
       return;
     }
 
+    const container = tabsScrollRef.current;
+    if (!container) return;
+
     dragCleanupRef.current?.();
 
+    const draggedEl = e.currentTarget;
     const pointerId = e.pointerId;
     const startX = e.clientX;
     let lastClientX = e.clientX;
+    let startScrollLeft = container.scrollLeft;
     let dragActive = false;
+    let originIdx = -1;
+    let targetIdx = -1;
+    let gap = TAB_DEFAULT_GAP_PX;
+    let snapshots: TabSlotSnapshot[] = [];
     let autoScrollRaf: number | null = null;
+    let settleTimer: number | null = null;
+
+    const captureStaticSnapshots = (): boolean => {
+      const stripEl = tabsScrollRef.current;
+      if (!stripEl) return false;
+      const tabEls = Array.from(stripEl.querySelectorAll<HTMLElement>("[data-tab-id]"));
+      const idx = tabEls.indexOf(draggedEl);
+      if (idx < 0 || tabEls.length < 2) return false;
+
+      // Synchronously align `.active` / `.dragging` classes before reading layout so `font-weight: 500` widths are 0.0px exact
+      for (const el of tabEls) {
+        el.style.transition = "none";
+        el.style.transform = "";
+        if (el !== draggedEl && el.classList.contains("active")) {
+          el.classList.remove("active");
+        }
+      }
+      draggedEl.classList.add("active", "dragging");
+
+      snapshots = tabEls.map((el) => ({
+        el,
+        left: el.offsetLeft,
+        width: el.offsetWidth,
+      }));
+      if (snapshots.length >= 2) {
+        const measuredGap =
+          snapshots[1].left - (snapshots[0].left + snapshots[0].width);
+        gap = Number.isFinite(measuredGap) ? measuredGap : TAB_DEFAULT_GAP_PX;
+      } else {
+        gap = TAB_DEFAULT_GAP_PX;
+      }
+
+      originIdx = idx;
+      targetIdx = idx;
+      startScrollLeft = stripEl.scrollLeft;
+      return true;
+    };
+
+    const applyTransforms = (rawDx: number) => {
+      if (originIdx < 0 || snapshots.length < 2) return;
+      const origin = snapshots[originIdx];
+      const first = snapshots[0];
+      const last = snapshots[snapshots.length - 1];
+      if (!origin || !first || !last) return;
+
+      const minLeft = first.left;
+      const maxLeft = Math.max(minLeft, last.left + last.width - origin.width);
+      const clampedLeft = Math.max(minLeft, Math.min(maxLeft, origin.left + rawDx));
+      const clampedDx = clampedLeft - origin.left;
+
+      // 1:1 pointer-locked GPU transform on dragged tab (zero transition lag)
+      origin.el.style.transition = "none";
+      origin.el.style.transform = `translate3d(${clampedDx}px, 0, 0)`;
+
+      // Compute target slot from dragged tab's live visual center against static snapshot midpoints
+      const dragCenter = clampedLeft + origin.width / 2;
+      let nextTarget = originIdx;
+      if (clampedDx > 0) {
+        for (let i = originIdx + 1; i < snapshots.length; i += 1) {
+          if (dragCenter > snapshots[i].left + snapshots[i].width / 2) {
+            nextTarget = i;
+          } else {
+            break;
+          }
+        }
+      } else if (clampedDx < 0) {
+        for (let i = originIdx - 1; i >= 0; i -= 1) {
+          if (dragCenter < snapshots[i].left + snapshots[i].width / 2) {
+            nextTarget = i;
+          } else {
+            break;
+          }
+        }
+      }
+      targetIdx = nextTarget;
+
+      // Smoothly glide displaced neighbor tabs by exact `(origin.width + gap)`
+      const shiftPx = origin.width + gap;
+      for (let idx = 0; idx < snapshots.length; idx += 1) {
+        if (idx === originIdx) continue;
+        const s = snapshots[idx];
+        s.el.style.transition = "transform 180ms cubic-bezier(0.2, 0, 0, 1)";
+        if (targetIdx > originIdx && idx > originIdx && idx <= targetIdx) {
+          s.el.style.transform = `translate3d(${-shiftPx}px, 0, 0)`;
+        } else if (targetIdx < originIdx && idx >= targetIdx && idx < originIdx) {
+          s.el.style.transform = `translate3d(${shiftPx}px, 0, 0)`;
+        } else {
+          s.el.style.transform = "translate3d(0, 0, 0)";
+        }
+      }
+    };
 
     const computeEdgeScrollStep = (clientX: number): number => {
-      const container = tabsScrollRef.current;
-      if (!container || container.scrollWidth <= container.clientWidth) return 0;
-      const cRect = container.getBoundingClientRect();
-      if (clientX < cRect.left + TAB_EDGE_AUTOSCROLL_PX && container.scrollLeft > 0) {
+      const stripEl = tabsScrollRef.current;
+      if (!stripEl || stripEl.scrollWidth <= stripEl.clientWidth) return 0;
+      const cRect = stripEl.getBoundingClientRect();
+      if (clientX < cRect.left + TAB_EDGE_AUTOSCROLL_PX && stripEl.scrollLeft > 0) {
         const ratio = Math.min(
           1,
           (cRect.left + TAB_EDGE_AUTOSCROLL_PX - clientX) / TAB_EDGE_AUTOSCROLL_PX
         );
         return -Math.max(2, Math.ceil(ratio * 10));
       }
-      const maxScrollLeft = container.scrollWidth - container.clientWidth;
+      const maxScrollLeft = stripEl.scrollWidth - stripEl.clientWidth;
       if (
         clientX > cRect.right - TAB_EDGE_AUTOSCROLL_PX &&
-        container.scrollLeft < maxScrollLeft
+        stripEl.scrollLeft < maxScrollLeft
       ) {
         const ratio = Math.min(
           1,
@@ -276,26 +367,41 @@ export const WorkPanelTabBar: React.FC<WorkPanelTabBarProps> = ({
     const tickEdgeAutoScroll = () => {
       autoScrollRaf = null;
       if (!dragActive) return;
-      const container = tabsScrollRef.current;
+      const stripEl = tabsScrollRef.current;
       const step = computeEdgeScrollStep(lastClientX);
-      if (!container || step === 0) return;
+      if (!stripEl || step === 0) return;
 
-      const prevScroll = container.scrollLeft;
-      const maxScrollLeft = Math.max(0, container.scrollWidth - container.clientWidth);
-      container.scrollLeft = Math.max(0, Math.min(maxScrollLeft, prevScroll + step));
-      if (container.scrollLeft !== prevScroll) {
-        evaluateReorderAtClientX(tab.id, lastClientX);
+      const prevScroll = stripEl.scrollLeft;
+      const maxScrollLeft = Math.max(0, stripEl.scrollWidth - stripEl.clientWidth);
+      stripEl.scrollLeft = Math.max(0, Math.min(maxScrollLeft, prevScroll + step));
+      if (stripEl.scrollLeft !== prevScroll) {
+        const rawDx =
+          lastClientX - startX + (stripEl.scrollLeft - startScrollLeft);
+        applyTransforms(rawDx);
         autoScrollRaf = window.requestAnimationFrame(tickEdgeAutoScroll);
       }
     };
 
-    const cleanup = () => {
+    const detachPointerListeners = () => {
       stopEdgeAutoScroll();
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", onPointerFinish);
       window.removeEventListener("pointercancel", onPointerFinish);
       window.removeEventListener("blur", onWindowBlur);
-      if (dragCleanupRef.current === cleanup) {
+    };
+
+    const hardAbortCleanup = () => {
+      detachPointerListeners();
+      if (settleTimer !== null) {
+        window.clearTimeout(settleTimer);
+        settleTimer = null;
+      }
+      dragActive = false;
+      settlingRef.current = false;
+      isDragOrSettlingRef.current = false;
+      pendingClearTransformsRef.current = false;
+      clearAllTabTransforms();
+      if (dragCleanupRef.current === hardAbortCleanup) {
         dragCleanupRef.current = null;
       }
     };
@@ -303,10 +409,16 @@ export const WorkPanelTabBar: React.FC<WorkPanelTabBarProps> = ({
     const onPointerMove = (moveEv: PointerEvent) => {
       if (moveEv.pointerId !== pointerId) return;
       lastClientX = moveEv.clientX;
-      const dx = moveEv.clientX - startX;
+      const viewportDx = moveEv.clientX - startX;
 
       if (!dragActive) {
-        if (Math.abs(dx) < TAB_DRAG_THRESHOLD_PX) {
+        if (Math.abs(viewportDx) < TAB_DRAG_THRESHOLD_PX) {
+          return;
+        }
+        isDragOrSettlingRef.current = true;
+        if (!captureStaticSnapshots()) {
+          isDragOrSettlingRef.current = false;
+          detachPointerListeners();
           return;
         }
         dragActive = true;
@@ -317,13 +429,15 @@ export const WorkPanelTabBar: React.FC<WorkPanelTabBarProps> = ({
         window.getSelection()?.removeAllRanges();
       }
 
-      const container = tabsScrollRef.current;
+      const stripEl = tabsScrollRef.current;
+      if (!stripEl) return;
+
       const edgeStep = computeEdgeScrollStep(moveEv.clientX);
-      if (container && edgeStep !== 0) {
-        const maxScrollLeft = Math.max(0, container.scrollWidth - container.clientWidth);
-        container.scrollLeft = Math.max(
+      if (edgeStep !== 0) {
+        const maxScrollLeft = Math.max(0, stripEl.scrollWidth - stripEl.clientWidth);
+        stripEl.scrollLeft = Math.max(
           0,
-          Math.min(maxScrollLeft, container.scrollLeft + edgeStep)
+          Math.min(maxScrollLeft, stripEl.scrollLeft + edgeStep)
         );
         if (autoScrollRaf === null) {
           autoScrollRaf = window.requestAnimationFrame(tickEdgeAutoScroll);
@@ -332,32 +446,87 @@ export const WorkPanelTabBar: React.FC<WorkPanelTabBarProps> = ({
         stopEdgeAutoScroll();
       }
 
-      evaluateReorderAtClientX(tab.id, moveEv.clientX);
+      const rawDx =
+        moveEv.clientX - startX + (stripEl.scrollLeft - startScrollLeft);
+      applyTransforms(rawDx);
     };
 
-    const finishDrag = () => {
-      const wasDragActive = dragActive;
-      dragActive = false;
-      cleanup();
-      if (wasDragActive) {
-        setDraggingTabId(null);
-        suppressClickRef.current = true;
-        window.setTimeout(() => {
-          suppressClickRef.current = false;
-        }, 0);
+    const settleAndCommit = () => {
+      detachPointerListeners();
+
+      if (!dragActive) {
+        if (dragCleanupRef.current === hardAbortCleanup) {
+          dragCleanupRef.current = null;
+        }
+        return;
       }
+
+      dragActive = false;
+      suppressClickRef.current = true;
+      window.setTimeout(() => {
+        suppressClickRef.current = false;
+      }, 0);
+
+      const origin = snapshots[originIdx];
+      if (!origin) {
+        hardAbortCleanup();
+        setDraggingTabId(null);
+        return;
+      }
+
+      // Compute exact pixel-perfect destination offset for magnetic settle
+      let destLeft = origin.left;
+      if (targetIdx > originIdx) {
+        for (let i = originIdx + 1; i <= targetIdx; i += 1) {
+          destLeft += snapshots[i].width + gap;
+        }
+      } else if (targetIdx < originIdx) {
+        for (let i = targetIdx; i < originIdx; i += 1) {
+          destLeft -= snapshots[i].width + gap;
+        }
+      }
+
+      settlingRef.current = true;
+      origin.el.style.transition = `transform ${TAB_SETTLE_MS}ms cubic-bezier(0.2, 0, 0, 1)`;
+      origin.el.style.transform = `translate3d(${destLeft - origin.left}px, 0, 0)`;
+
+      const finalOriginIdx = originIdx;
+      const finalTargetIdx = targetIdx;
+      const snapshotCount = snapshots.length;
+
+      settleTimer = window.setTimeout(() => {
+        settleTimer = null;
+        if (dragCleanupRef.current === hardAbortCleanup) {
+          dragCleanupRef.current = null;
+        }
+
+        if (
+          finalTargetIdx === finalOriginIdx ||
+          tabsRef.current.length !== snapshotCount
+        ) {
+          settlingRef.current = false;
+          isDragOrSettlingRef.current = false;
+          clearAllTabTransforms();
+          setDraggingTabId(null);
+          return;
+        }
+
+        // Keep inline transforms alive until `useLayoutEffect([tabs])` clears them in the same paint frame
+        pendingClearTransformsRef.current = true;
+        onReorderTabsRef.current(finalOriginIdx, finalTargetIdx);
+      }, TAB_SETTLE_TIMER_MS);
     };
 
     const onPointerFinish = (endEv: PointerEvent) => {
       if (endEv.pointerId !== pointerId) return;
-      finishDrag();
+      settleAndCommit();
     };
 
     const onWindowBlur = () => {
-      finishDrag();
+      settleAndCommit();
     };
 
-    dragCleanupRef.current = cleanup;
+    dragCleanupRef.current = hardAbortCleanup;
     window.addEventListener("pointermove", onPointerMove);
     window.addEventListener("pointerup", onPointerFinish);
     window.addEventListener("pointercancel", onPointerFinish);

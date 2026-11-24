@@ -76,6 +76,7 @@
 }
 
 .work-panel-tabs-scroll {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 3px;
@@ -94,6 +95,10 @@
   cursor: grabbing;
 }
 
+.work-panel-tabs-scroll.is-dragging .work-panel-tab:not(.dragging) {
+  pointer-events: none;
+}
+
 .work-panel-tab {
   height: 28px;
   padding: 0 7px 0 9px;
@@ -110,6 +115,7 @@
   flex-shrink: 0;
   user-select: none;
   outline: none;
+  will-change: transform;
   transition:
     background var(--motion-duration-fast) ease,
     color var(--motion-duration-fast) ease,
@@ -132,13 +138,13 @@
   background: var(--ds-bg-elevated);
   color: var(--ds-text-primary);
   font-weight: 500;
-  opacity: 0.92;
   cursor: grabbing;
   position: relative;
-  z-index: 2;
+  z-index: 5;
+  will-change: transform;
   box-shadow:
     0 0 0 1px var(--ds-accent-border),
-    var(--ds-shadow-sm);
+    var(--ds-shadow-md);
 }
 
 .work-panel-tab:focus-visible {
