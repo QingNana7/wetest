@@ -20,11 +20,11 @@ jobs:
           - os: windows-latest
             platform: win
             dist_script: dist:win
-            artifact_name: pi-qa-harness-windows-x64
+            artifact_name: piscope-windows-x64
           - os: macos-latest
             platform: mac
             dist_script: dist:mac
-            artifact_name: pi-qa-harness-macos
+            artifact_name: piscope-macos
 
     steps:
       - name: Checkout repository

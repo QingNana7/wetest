@@ -1,20 +1,24 @@
-# Pi QA Harness
+# PiScope (`pi-qa-harness`)
 
 基于 **纯 TypeScript + Electron + React 19** 构建、底层直连 `@earendil-works/pi-coding-agent` SDK 的**独立对话式全栈 QA 桌面客户端**。
 
-全仓 **100% 零 Rust、零 `node-gyp` C++ `.node` 原生编译模块**，开箱支持本地 API Key 或本地免密模型离线使用，专为依据项目需求/契约文档执行 **Web UI 可视化测试 + 后端 HTTP 接口集成测试**、沉淀可复用中文《测试用例》与零私有胶水标准测试套件、并输出带源码行号归因与只读证据链的《测试报告》而设计。
+全仓 **100% 零 Rust、零 `node-gyp` C++ `.node` 原生编译模块**，开箱支持自有 API Key 或本地免密模型离线使用，专为依据项目需求/契约文档执行 **Web UI 可视化测试 + 后端 HTTP 接口集成测试**、沉淀可复用中文《测试用例》与零私有胶水标准测试套件、并输出带源码行号归因与只读证据链的《测试报告》而设计。
 
 ---
 
 ## 一、 核心特性
 
-- **三栏桌面测试工作台**
-  - **左栏（项目与会话导航）**：只读绑定本地被测项目根目录（配置前后端访问地址），按项目分组管理持久化会话、运行态指示与主题/模型设置。
-  - **中栏（真多轮对话主控）**：完整支持 `< 1 / 2 >` 会话树兄弟分支切换、原位编辑分叉重发、全场景中断撤回恢复、剪贴板截图与文件附件导入、运行中待发送队列调序与 `Option/Alt + Enter` 即刻转向（`steer`）、`/ Skills` 专项技能开关，以及零位移 `TurnProcess` 执行过程时间轴。
-  - **右栏（项目物理隔离抽屉）**：
-    - `🌐 浏览器`：按项目独立分池的受控浏览器画布，支持双向键鼠与中文输入法交互、`👁️ 演示`（`420ms` 视觉驻留 + 零 DOM 污染 AI 操作指针动画）与 `⚡ 极速` 切换、`自适应 / 1280×800` 视口切换及一键保存登录态；
-    - `⌨️ 终端`：纯 Node `child_process` 按项目隔离彩色交互终端（默认注入登录 Shell 与 `FORCE_COLOR=1`），仅供用户人工启停被测服务，对测试模型物理隐藏；
-    - `📄 报告与用例`：预览项目隔离的中文《测试报告》（`reports/`）与《测试用例》（`cases/`），高清渲染本地证据截图并支持一键导出 `.md` 或离线单文件 Base64 图文 `.html`。
+- **精致三栏桌面测试工作台**
+  - **左栏（紧凑项目会话树与安全管理）**：采用 `PROJECTS [+]` 可折叠项目目录树只读绑定本地被测项目（支持跨项目一键新建会话、`⋯` 项目菜单编辑路径/URL 及零触碰磁盘源码的安全解绑移除），配备会话悬停两步点击防误删（`确认?`）、分割线双击恢复默认宽度 / `< 160px` 自动收起，以及双端零闪烁持久化的深浅主题与版本号底栏。
+  - **中栏（真多轮对话主控与高效输入舱）**：
+    - **顶栏与欢迎页**：统一 `46px` 顶栏高度节奏，展示 `[📁 项目名 / 会话标题]` 面包屑并支持点击会话标题无框原位重命名（兼容中文输入法）；空白会话提供居中纯留白欢迎页（`48px` 品牌图形标 + 自定义圆角项目切换器 `HomeProjectSwitcher` + `UI / API URL · ✎` 快捷入口）；
+    - **会话树分支、`Fork` 与划词 `Quote`**：用户消息支持 `< 1 / 2 >` 兄弟分支切换与原位编辑重发；已完成助手回答提供左对齐纯图标悬停栏（一键复制全文、截至当前节点无副作用 `Fork` 分叉独立新会话、重新生成）与全场景中断撤回恢复；Markdown `<pre>` 代码块配备右上角一键复制，中/右双栏非 `<pre>` 正文与报告支持划词 `Quote` 引用（保留行内 `<code>`）挂入输入舱；
+    - **自适应圆角输入舱**：无内部分割线 `20px` 圆角输入舱支持 `1~7` 行平滑自动伸缩、`Shift+Enter` 智能列表自动续行（有序/无序/任务列表及空项退回普通行）、剪贴板截图粘贴与文件拖拽上传、运行中待发送队列调序与 `Option/Alt+Enter` 即刻插话转向（`steer`）、`/ Skills` 技能开关、右下角 `30×30` 纯图标单槽位圆钮，以及 `@container` 窄栏渐进紧凑布局。
+  - **右栏（项目物理隔离抽屉与全自定义下拉）**：
+    - `🌐 浏览器`：按项目独立分池的受控浏览器画布，支持双向键鼠与中文输入法交互、`👁️ 演示`（`420ms` 视觉驻留 + 零 DOM 污染 AI 操作指针动画）与 `⚡ 极速` 切换、`自适应 / 1280×800` 视口切换、`@container` 窄抽屉图标紧凑化，以及明确区分状态的 `存登录态` / 绿色 `✓ 已存态` 按钮；
+    - `⌨️ 终端`：纯 Node `child_process` 按项目隔离彩色交互终端（默认注入登录 Shell 与 `FORCE_COLOR=1`，配备圆角主题 Shell 选择下拉），仅供用户人工启停被测服务，对测试模型物理隐藏；
+    - `📄 报告与用例`：通过圆角主题文档下拉预览项目隔离的中文《测试报告》（`reports/`）与《测试用例》（`cases/`），高清渲染本地证据截图并支持一键导出 `.md` 或离线单文件 Base64 图文 `.html`。
+  - **跨平台桌面守护与安装体验**：支持运行中测试会话或活跃终端子进程关闭窗口防误杀确认、macOS 点击左上角红叉隐藏保活（点击 Dock 秒级恢复），以及 Windows NSIS 向导自选安装盘符路径与快捷方式创建。
 - **前后端一等公民与异构项目零侵入**
   - 纯前端（Web UI）、纯后端（Go / Python / Java / Rust / Node 等任意 HTTP API 服务）与全栈项目均原生支持。
   - 内置锁齐版本的 `@playwright/test` 与 `vitest` 运行器，**绝不要求外部被测项目存在 `package.json` 或安装任何 Node 测试包**。
@@ -26,7 +30,7 @@
 
 ## 二、 写实四步对话测试闭环
 
-Pi QA Harness 拒绝“脱离对话的死板批处理脚本”和“未见真实服务就盲猜选择器充数”，严格围绕人与单一持久化 `AgentSession` 的多轮对话执行四步测试闭环：
+PiScope 拒绝“脱离对话的死板批处理脚本”和“未见真实服务就盲猜选择器充数”，严格围绕人与单一持久化 `AgentSession` 的多轮对话执行四步测试闭环：
 
 1. **① 先弄清楚（核查存量与缺失前提）**
    - 自动注入单行 `[工作区实时快照]` 感知当前项目的存量用例、套件、报告、有效运行证据与登录态；
@@ -52,7 +56,7 @@ Pi QA Harness 拒绝“脱离对话的死板批处理脚本”和“未见真实
 
 工作区根目录位置：
 - **开发态（`npm run dev`）**：仓库根目录下 `./qa-workspace/`
-- **打包安装态（`.app` / `.exe`）**：系统用户数据目录下 `<userData>/qa-workspace/`（macOS 为 `~/Library/Application Support/Pi QA Harness/qa-workspace`，Windows 为 `%APPDATA%\Pi QA Harness\qa-workspace`）
+- **打包安装态（`.app` / `.exe`）**：系统用户数据目录下 `<userData>/qa-workspace/`（由 `BRAND_CONFIG.storageDirName` 固定保持存量兼容：macOS 为 `~/Library/Application Support/pi-qa-harness/qa-workspace`，Windows 为 `%APPDATA%\pi-qa-harness\qa-workspace`）
 
 每个绑定项目在 `qa-workspace/projects/<slug>/` 下拥有独立五类隔离目录：
 
@@ -69,7 +73,7 @@ Pi QA Harness 拒绝“脱离对话的死板批处理脚本”和“未见真实
 **多重防泄密与登录态自动复用机制**：
 1. **禁用通用 Shell 工具**：Agent 侧彻底禁用 `bash`、`powershell` 与 `browser_run_code*` 任意代码执行工具。
 2. **敏感文件物理拉黑与检索脱敏**：`path-secret-guard.ts` 拦截一切 `..` 路径越界与符号链接逃逸，物理禁止读取 `.env`（含 `.env.*`，仅白名单放行 `.env.example` / `.env.sample` / `.env.template`）、`*.pem`、`*.key`、`*.p12`、`*secret*`、`*credential*` 以及 `evidence/auth/storageState.json`，并自动脱敏 `grep` / `find` / `ls` 输出中的敏感路径行。
-3. **登录态零泄密跨轨复用**：用户在右栏浏览器完成扫码/验证码登录后点击「保存登录态」，凭证加密存储于对模型不可读的 `evidence/auth/storageState.json`；后续重启受控浏览器、执行 Playwright `*.spec.ts` 以及同源 `http_probe` 请求时由宿主底层自动注入 Cookie（工具回显与落盘收据全程隐去明文凭证）。
+3. **登录态零泄密跨轨复用**：用户在右栏浏览器完成扫码/验证码登录后点击 `存登录态`（保存后切换为 `✓ 已存态`），凭证存储于对模型不可读的 `evidence/auth/storageState.json`；后续重启受控浏览器、执行 Playwright `*.spec.ts` 以及同源 `http_probe` 请求时由宿主底层自动注入 Cookie（工具回显与落盘收据全程隐去明文凭证）。
 
 ---
 
@@ -84,7 +88,7 @@ Pi QA Harness 拒绝“脱离对话的死板批处理脚本”和“未见真实
 npm install
 npm run dev
 ```
-启动后点击左下角设置图标（或输入框左下角模型选择器 ->「管理供应商」），选择任意预设模型服务填入 API Key（或连接本地 Ollama），再于左侧栏点击「绑定项目」选择待测代码仓即可开始对话测试。
+启动后点击左下角 `⚙ 设置`（或输入舱右下角模型选择器 ->「管理模型供应商与添加新模型…」），选择任意预设模型服务填入 API Key（或连接本地 Ollama），再于左栏 `PROJECTS [+]`（或空白会话中央切换器）绑定待测代码仓即可开始对话测试。
 
 ### 3. 自动化质量门禁
 ```bash
@@ -94,7 +98,7 @@ npm run typecheck && npm run lint:tokens && npm run test:unit
 # Milestone 1 ~ 3 全链路集成验证
 npm run verify:m3
 
-# Milestone 4 完整门禁（含独立应用打包 + 真包二进制及三大子进程闭环实测）
+# 全量真包终验门禁（含独立 PiScope.app 打包 + 真包二进制及三大子进程闭环实测）
 npm run verify:m4
 ```
 
@@ -103,26 +107,26 @@ npm run verify:m4
 # 仅生成未压缩独立应用目录（release/mac-* 或 release/win-unpacked）
 npm run pack:dir
 
-# 构建 macOS 安装包（产出 release/*.dmg 与 release/*-mac.zip，含 Apple Silicon Ad-Hoc 签名）
+# 构建 macOS 安装包（产出 release/PiScope-*.dmg 与 release/PiScope-*-mac.zip，含 Apple Silicon Ad-Hoc 签名）
 npm run dist:mac
 
-# 构建 Windows x64 安装包（产出 NSIS 安装程序 .exe 与免安装 Portable .exe）
+# 构建 Windows x64 安装包（产出支持自选安装目录的 NSIS 安装程序 .exe 与免安装 Portable .exe）
 npm run dist:win
 ```
 
 仓库已内置 GitHub Actions 跨平台发布工作流 [`.github/workflows/release.yml`](.github/workflows/release.yml)：
-- **手动按需云端构建**：在 GitHub 仓库 Actions 页面选择 `Cross-Platform Release Build` 点击 `Run workflow`，即可在任意分支并行跑通门禁并下载 Windows `.exe` 与 macOS `.dmg/.zip` 构件；
-- **标签自动发布**：推送 `v*` 标签（如 `v0.4.0-m4`）时自动完成双平台构建并将安装包挂载至 GitHub Releases。
+- **手动按需云端构建**：在 GitHub 仓库 Actions 页面选择 `Cross-Platform Release Build` 点击 `Run workflow`，即可在任意分支并行跑通门禁并下载 `piscope-windows-x64`（`.exe`）与 `piscope-macos`（`.dmg/.zip`）构建制品；
+- **标签自动发布**：推送 `v*` 标签（如 `v0.5.0-m5`）时自动完成双平台构建并将安装包挂载至 GitHub Releases。
 
 ---
 
 ## 五、 一键主题与品牌换肤指南
 
-本仓库严格执行**视觉令牌单点收敛**规范，除 [`src/renderer/styles/tokens.css`](src/renderer/styles/tokens.css) 外，全仓渲染层 `.css/.ts/.tsx` 零硬编码色值（由 `npm run lint:tokens` 强门禁保障）。如需在独立分支定制专属主题或品牌形象，仅需 3 步：
+本仓库严格执行**品牌字面量与视觉令牌单点收敛**规范——品牌配置集中于 [`src/shared/brand-config.ts`](src/shared/brand-config.ts)，除 [`src/renderer/styles/tokens.css`](src/renderer/styles/tokens.css) 外全仓渲染层 `.css/.ts/.tsx` 零硬编码色值（由 `npm run lint:tokens` 强门禁保障）。如需在独立分支定制专属品牌或主题形象，仅需 3 步：
 
-1. **调整配色体系**：修改 [`src/renderer/styles/tokens.css`](src/renderer/styles/tokens.css) 中的深浅色底层色阶（`--gray-*`、`--accent-*`）与语义令牌（`--ds-*`），运行 `npm run lint:tokens` 校验合规；
-2. **替换界面品牌标识**：替换 [`src/renderer/assets/logo-dark.svg`](src/renderer/assets/logo-dark.svg) 与 [`src/renderer/assets/logo-light.svg`](src/renderer/assets/logo-light.svg)（由 [`BrandLogo.tsx`](src/renderer/components/BrandLogo.tsx) 随深浅色主题自动切换）；
-3. **重生成全平台桌面应用图标**：按需调整 [`scripts/generate-app-icons.ts`](scripts/generate-app-icons.ts) 中的矢量图形后执行：
+1. **修改唯一品牌配置源**：编辑 [`src/shared/brand-config.ts`](src/shared/brand-config.ts) 中的 `productName`、首帧背景色 `launchBgDark` / `launchBgLight` 等字段（保持 `storageDirName` 或按需隔离用户目录，并同步 [`package.json`](package.json) 中的 `build.productName`），窗口标题、空态徽标、AI 助手署名与导出报告页脚将全链路自动同步；
+2. **调整配色体系**：修改 [`src/renderer/styles/tokens.css`](src/renderer/styles/tokens.css) 中的深浅色底层色阶（`--gray-*`、`--accent-*`）与语义令牌（`--ds-*`），运行 `npm run lint:tokens` 校验合规；
+3. **替换矢量标志并重生成桌面图标套件**：替换 [`src/renderer/assets/logo-dark.svg`](src/renderer/assets/logo-dark.svg) 与 [`src/renderer/assets/logo-light.svg`](src/renderer/assets/logo-light.svg)（由 [`BrandLogo.tsx`](src/renderer/components/BrandLogo.tsx) 随深浅色主题自动切换），按需调整 [`scripts/generate-app-icons.ts`](scripts/generate-app-icons.ts) 中的矢量母版后执行：
    ```bash
    npm run generate:icons
    ```

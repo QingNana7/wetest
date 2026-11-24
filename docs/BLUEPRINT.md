@@ -148,7 +148,7 @@
    - **跨平台自动化构建工作流（`.github/workflows/release.yml`）**：支持 `workflow_dispatch` 手动触发与 `v*` 标签触发，在 `windows-latest` 与 `macos-latest` 自动执行门禁并构建上传 Windows NSIS `.exe`、Portable `.exe` 及 macOS `.dmg/.zip` 制品；
    - **项目根文档 `README.md` 与 `v0.4.0-m4` 封板**：编写完整中文使用与构建指南；主线通用版封板 `v0.4.0-m4` 后，支持零侵入切出独立分支通过替换 `brand-config.ts`、`tokens.css` 与 `BrandLogo` 完成参赛定制换肤。
 
-#### 6. Milestone 5（分支 `feat/ui-polish`）五大微步实现规格与 `feat/wetest` 一键换肤契约
+#### 6. Milestone 5（已完成封板 `v0.5.0-m5`，分支 `feat/ui-polish`）五大微步实现规格与 `feat/wetest` 一键换肤契约
 
 > **推进纪律**：严格拆分为 5 个单点微步顺序落地，每步仅修改当步指定模块、跑通 `lint:tokens` / `typecheck` 并经用户桌面实机点击确认后，再进入下一微步，严禁跨步一次性堆改。
 
@@ -171,7 +171,7 @@
    - **极简居中纯留白空会话首页（对齐 `PI-Desktop` §15.3 / `D206`）**：移除 `.empty-guide-panel` 厚边框灰底框与 4 张快捷引导卡片，改为透明底色垂直居中：**`48px` 品牌纯图形标 + 可点击切换/新建绑定项目的自定义圆角下拉 `HomeProjectSwitcher` + 下方安静的 `UI / API URL · ✎` 胶囊入口**（纯留白，不放快捷技能胶囊）；
    - **助手回答左对齐纯图标悬停栏与会话 `Fork` 分叉（对齐 `PI-Desktop` §8.3 `D137` & `ADR 0023`，`#3`）**：复用底层 Pi SDK `SessionManager.createBranchedSession(leafId)` / `forkFrom` 原生能力，在非流式已完成 `AssistantTurn` 正下方左对齐渲染 `28×28` 无字纯图标悬停按钮：**`Copy`（复制全文）+ `Fork`（截至当前回答分叉为独立新会话）+ `Regenerate`（重新生成）**；
    - **Markdown 代码块一键复制（`#5`）与桌面级选中规范（对齐 `PI-Desktop` §8.7 & §3.2）**：为助手回答与右栏报告中的 `<pre><code>` 代码块右上角补齐一键复制图标按钮；壳层导航与按钮收紧 `user-select: none`，正文与 Toast 保持可自由复制并应用主题柔和 `::selection`；
-   - **非代码块克制版划词 `Quote` 引用（`#2`）**：仅在消息正文或报告的**非 `<pre>/<code>` 区域**选中有效文本时，于选区附近浮现轻量 `❝ 引用` 胶囊，点击后挂入输入舱顶部可移除引用条并聚焦输入框。
+   - **非代码块克制版划词 `Quote` 引用（`#2`）**：仅在消息正文或报告的**非 `<pre>` 代码块区域（保留正文与报告中的行内 `<code>`）**选中有效文本时，于选区附近浮现轻量 `❝ 引用` 胶囊，点击后挂入输入舱顶部可移除引用条并聚焦输入框。
 5. **微步 5：输入舱 `Composer`（无分割线自适应 + 单槽位圆钮 + `#4` 自动列表编号）+ 右栏全自定义下拉 + 真包门禁**
    - **输入舱质感、自适应与自动列表编号续写（对齐 `PI-Desktop` §11.3 / §11.4 + `#4`）**：移除输入舱内部横穿 `border-top` 分隔线（`20px` 圆角柔和阴影），`textarea` 支持 `1~7` 行随内容自动伸缩高度；按 `Shift+Enter` 换行时智能续写有序/无序列表前缀（`1. → 2.`、`- → -`、`* → *`，空前缀行再按自动清除前缀退回普通行）；右下角单一提交槽位采用 `30×30` **纯图标圆形按钮**（流式空草稿显示 `⏹` 停止 ↔ 有草稿显示 `↑` 发送/入队 + 胶囊 Tooltip），并在中栏缩窄至 `450px` 保底宽度时渐进收起次要文字防折行；
    - **右栏消灭最后两处原生 `<select>` + 浏览器工具栏瘦身**：将 `TerminalView` Shell 选择与 `WorkPanelRight` 报告/用例文档选择统一替换为圆角主题下拉浮层（消除 Windows 深色模式白底原生弹窗）；`BrowserStageView` 工具栏将演示/视口开关紧凑化以释放地址栏宽度，登录态按钮明确区分 `存登录态` 与 `✓ 已存态`；
@@ -196,4 +196,4 @@
 2. **Milestone 2（已完成封板 `v0.2.0-m2`）**：落地按项目隔离受控浏览器池 `browser-cdp-hub.ts`（含零 DOM 污染 AI 光标动画、演示/极速切换与 `storageState.json` 保存）+ `@playwright/mcp` 共享浏览器桥 + 按项目隔离彩色人工终端池 + 预设厂商瓷砖与多协议 `/models` 自动发现选模工作台 + `TurnProcess` 统一 `Work` 自动折叠时间轴。
 3. **Milestone 3（已完成封板 `v0.3.0-m3`）**：在已完成项目隔离附件/`/ Skills` 浮层、原生右键菜单、运行中待发队列与 `steer` 转向气泡及右栏双向平滑抽屉基础上，落地打包路径修复与 `cases/` 用例持久层、`qa-agent-extension.ts` 抽离与 4 份内置 Skill 升级、`http_probe` 并发脱敏取证、放宽版 `ast-assertion-gate.ts`、基于 `connectOverCDP` 的内置 `Vitest`/`Playwright` 双轨运行器（支持 `caseIds` 挑跑 + 被测目录前后快照校验）、右栏 `📄 报告与用例` 视图与纯 TS 单文件 Base64 图文 `.html` 导出及 `verify:m3` 门禁。
 4. **Milestone 4（已完成封板 `v0.4.0-m4`）**：落地轻量防失忆与报告防伪微护栏 `qa-workflow-gate.ts`、macOS Finder 登录 `PATH` 补齐与 `asarUnpack` 运行时传递依赖加固、正式多平台桌面应用图标套件与 `entitlements.mac.plist` 及独立 `.app` 闭环门禁 `verify:m4`、macOS `.dmg/.zip` 本机安装包与 GitHub Actions Windows `.exe` 跨平台交付工作流，以及项目根文档 `README.md` 与 `v0.4.0-m4` 封板。
-5. **Milestone 5（当前分支 `feat/ui-polish`）**：按 5 个单点微步完成主线 `PiScope` 品牌单点收口与图标升级、Windows NSIS 自选目录与安装详情向导（`#9`）、深浅主题双端零闪烁持久化，并以 `PI-Desktop` 官方 UX 规范为基准完成顶栏面包屑/原位改名/防双 `×` 与运行中关闭保护（`#10`）、左栏紧凑项目树/安全解绑/两步防误删、空会话纯留白欢迎页/助手底栏 `Copy·Fork·Regenerate`（`#3`）/代码块复制（`#5`）/非代码块划词 `Quote` 引用（`#2`）、输入舱无分割线自适应与 `Shift+Enter` 自动列表编号（`#4`）及右栏全自定义下拉打磨；验收合入 `main` 后，后续再分别单拉独立分支推进多终端动态标签（`#1+#12+#6`）、后端并发可视化（`#7`）、日志与性能压测治理（`#8+#11`）以及 `feat/wetest` 一键换肤。
+5. **Milestone 5（已完成封板 `v0.5.0-m5`）**：按 5 个单点微步完成主线 `PiScope` 品牌单点收口与图标升级、Windows NSIS 自选目录与安装详情向导（`#9`）、深浅主题双端零闪烁持久化，并以 `PI-Desktop` 官方 UX 规范为基准完成顶栏面包屑/原位改名/防双 `×` 与运行中关闭保护（`#10`）、左栏紧凑项目树/安全解绑/两步防误删、空会话纯留白欢迎页/助手底栏 `Copy·Fork·Regenerate`（`#3`）/代码块复制（`#5`）/非 `<pre>` 代码块划词 `Quote` 引用（`#2`，保留行内 `<code>`）、输入舱无分割线自适应与 `Shift+Enter` 自动列表编号（`#4`）及右栏全自定义下拉打磨；验收合入 `main` 后，后续再分别单拉独立分支推进多终端动态标签（`#1+#12+#6`）、后端并发可视化（`#7`）、日志与性能压测治理（`#8+#11`）以及 `feat/wetest` 一键换肤。
