@@ -421,7 +421,11 @@ export interface TerminalShellOption {
 
 export interface TerminalSessionState {
   projectId: string;
+  terminalId: string;
+  title: string;
   running: boolean;
+  hasActiveSubprocess?: boolean;
+  lastCommand?: string;
   pid?: number;
   cwd: string;
   shellId: string;
@@ -433,6 +437,7 @@ export interface TerminalSessionState {
 
 export interface TerminalOutputChunk {
   projectId: string;
+  terminalId: string;
   seq: number;
   stream: "stdout" | "stderr" | "system";
   data: string;
@@ -589,20 +594,40 @@ export interface QaDesktopApi {
   browserDispatchMouse(input: BrowserMouseInput): Promise<void>;
   browserDispatchKey(input: BrowserKeyInput): Promise<void>;
 
-  // Right-Drawer Human Color Terminal (Physically hidden from AI Agent, isolated per project)
-  terminalGetState(projectId: string): Promise<TerminalSessionState>;
+  // Right-Drawer Human Color Terminal Pool (Physically hidden from AI Agent, isolated per project + terminalId)
+  terminalGetState(projectId: string, terminalId?: string): Promise<TerminalSessionState>;
+  terminalList(projectId: string): Promise<TerminalSessionState[]>;
+  terminalCreate(input: {
+    projectId: string;
+    title?: string;
+    shellId?: string;
+    cwd?: string;
+  }): Promise<TerminalSessionState>;
   terminalStart(input: {
     projectId: string;
+    terminalId?: string;
+    title?: string;
     shellId?: string;
     cwd?: string;
   }): Promise<TerminalSessionState>;
   terminalWrite(input: {
     projectId: string;
+    terminalId?: string;
     data: string;
     echoPrompt?: string;
   }): Promise<{ ok: boolean; error?: string }>;
-  terminalInterrupt(projectId: string): Promise<TerminalSessionState>;
-  terminalStop(projectId: string): Promise<TerminalSessionState>;
+  terminalRename(input: {
+    projectId: string;
+    terminalId: string;
+    title: string;
+  }): Promise<TerminalSessionState>;
+  terminalInterrupt(projectId: string, terminalId?: string): Promise<TerminalSessionState>;
+  terminalStop(projectId: string, terminalId?: string): Promise<TerminalSessionState>;
+  terminalClose(input: {
+    projectId: string;
+    terminalId: string;
+    force?: boolean;
+  }): Promise<{ closed: boolean; busy?: boolean; state?: TerminalSessionState }>;
 
   // Extension UI Bridge
   respondExtensionDialog(response: ExtensionDialogResponse): Promise<void>;

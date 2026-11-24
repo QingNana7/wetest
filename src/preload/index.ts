@@ -99,11 +99,18 @@ const api: QaDesktopApi = {
   browserDispatchMouse: (input) => ipcRenderer.invoke("browser:mouse", input),
   browserDispatchKey: (input) => ipcRenderer.invoke("browser:key", input),
 
-  terminalGetState: (projectId) => ipcRenderer.invoke("terminal:state", projectId),
+  terminalGetState: (projectId, terminalId) =>
+    ipcRenderer.invoke("terminal:state", projectId, terminalId),
+  terminalList: (projectId) => ipcRenderer.invoke("terminal:list", projectId),
+  terminalCreate: (input) => ipcRenderer.invoke("terminal:create", input),
   terminalStart: (input) => ipcRenderer.invoke("terminal:start", input),
   terminalWrite: (input) => ipcRenderer.invoke("terminal:write", input),
-  terminalInterrupt: (projectId) => ipcRenderer.invoke("terminal:interrupt", projectId),
-  terminalStop: (projectId) => ipcRenderer.invoke("terminal:stop", projectId),
+  terminalRename: (input) => ipcRenderer.invoke("terminal:rename", input),
+  terminalInterrupt: (projectId, terminalId) =>
+    ipcRenderer.invoke("terminal:interrupt", projectId, terminalId),
+  terminalStop: (projectId, terminalId) =>
+    ipcRenderer.invoke("terminal:stop", projectId, terminalId),
+  terminalClose: (input) => ipcRenderer.invoke("terminal:close", input),
 
   respondExtensionDialog: (res) => ipcRenderer.invoke("extension:dialog-respond", res),
 

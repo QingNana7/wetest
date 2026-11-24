@@ -707,25 +707,87 @@ function registerIpcHandlers(): void {
     await browserHub.dispatchKey(input);
   });
 
-  // Right-Drawer Human Color Terminal IPC (physically hidden from AI Agent, isolated per project)
-  ipcMain.handle("terminal:state", async (_ev, projectId?: string) =>
-    terminalHub.getState(projectId)
+  // Right-Drawer Human Color Terminal Pool IPC (physically hidden from AI Agent, isolated per project + terminalId)
+  ipcMain.handle(
+    "terminal:state",
+    async (
+      _ev,
+      projectIdOrInput?: string | { projectId?: string; terminalId?: string },
+      maybeTerminalId?: string
+    ) => {
+      if (typeof projectIdOrInput === "object" && projectIdOrInput !== null) {
+        return terminalHub.getState(projectIdOrInput.projectId, projectIdOrInput.terminalId);
+      }
+      return terminalHub.getState(projectIdOrInput, maybeTerminalId);
+    }
+  );
+  ipcMain.handle("terminal:list", async (_ev, projectId?: string) =>
+    terminalHub.list(projectId)
+  );
+  ipcMain.handle(
+    "terminal:create",
+    async (
+      _ev,
+      input: { projectId?: string; title?: string; shellId?: string; cwd?: string }
+    ) => terminalHub.create(input)
   );
   ipcMain.handle(
     "terminal:start",
-    async (_ev, input?: { projectId?: string; shellId?: string; cwd?: string }) =>
-      terminalHub.start(input)
+    async (
+      _ev,
+      input?: {
+        projectId?: string;
+        terminalId?: string;
+        title?: string;
+        shellId?: string;
+        cwd?: string;
+      }
+    ) => terminalHub.start(input)
   );
   ipcMain.handle(
     "terminal:write",
-    async (_ev, input: string | { projectId?: string; data: string; echoPrompt?: string }) =>
-      terminalHub.write(input)
+    async (
+      _ev,
+      input:
+        | string
+        | { projectId?: string; terminalId?: string; data: string; echoPrompt?: string }
+    ) => terminalHub.write(input)
   );
-  ipcMain.handle("terminal:interrupt", async (_ev, projectId?: string) =>
-    terminalHub.interrupt(projectId)
+  ipcMain.handle(
+    "terminal:rename",
+    async (_ev, input: { projectId?: string; terminalId: string; title: string }) =>
+      terminalHub.rename(input)
   );
-  ipcMain.handle("terminal:stop", async (_ev, projectId?: string) =>
-    terminalHub.stop(projectId)
+  ipcMain.handle(
+    "terminal:interrupt",
+    async (
+      _ev,
+      projectIdOrInput?: string | { projectId?: string; terminalId?: string },
+      maybeTerminalId?: string
+    ) => {
+      if (typeof projectIdOrInput === "object" && projectIdOrInput !== null) {
+        return terminalHub.interrupt(projectIdOrInput.projectId, projectIdOrInput.terminalId);
+      }
+      return terminalHub.interrupt(projectIdOrInput, maybeTerminalId);
+    }
+  );
+  ipcMain.handle(
+    "terminal:stop",
+    async (
+      _ev,
+      projectIdOrInput?: string | { projectId?: string; terminalId?: string },
+      maybeTerminalId?: string
+    ) => {
+      if (typeof projectIdOrInput === "object" && projectIdOrInput !== null) {
+        return terminalHub.stop(projectIdOrInput.projectId, projectIdOrInput.terminalId);
+      }
+      return terminalHub.stop(projectIdOrInput, maybeTerminalId);
+    }
+  );
+  ipcMain.handle(
+    "terminal:close",
+    async (_ev, input: { projectId?: string; terminalId: string; force?: boolean }) =>
+      terminalHub.close(input)
   );
 }
 

@@ -22,9 +22,9 @@ function isZoneHidden(zone: Element): boolean {
 }
 
 /**
- * SelectionQuotePopover — 中栏对话正文与右栏测试报告双区划词 `❝ 引用` 胶囊浮层：
- * - 严格拦截 `<pre>` 多行代码块内部/跨越选区及可编辑输入控件；
- * - 100% 放行正文段落、列表、表格中包含行内 `<code>` 的划词选区；
+ * SelectionQuotePopover — 中栏对话正文、右栏报告/用例与激活态终端三区划词 `❝ 引用` 胶囊浮层：
+ * - 严格拦截 `<pre>` 多行代码块内部/跨越选区、隐藏标签页（`[hidden]`）及可编辑输入控件；
+ * - 100% 放行正文段落、列表、表格（含行内 `<code>`）以及激活终端 `.terminal-output-scroll`（`data-quote-zone="terminal"`）的报错选区；
  * - 点击后将选中文本推入输入舱引用条并清空原选区。
  */
 export const SelectionQuotePopover: React.FC<{

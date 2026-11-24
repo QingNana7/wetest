@@ -10,6 +10,49 @@ import { buildTerminalSubprocessEnv } from "../subprocess-env.js";
 
 export const MAX_TERMINAL_BUFFER_BYTES = 64 * 1024;
 export const MAX_TERMINAL_BUFFER_CHUNKS = 300;
+export const DEFAULT_TERMINAL_ID = "term-1";
+export const MAX_TERMINALS_PER_PROJECT = 8;
+
+function normalizeProjectKey(projectId?: string): string {
+  const trimmed = projectId?.trim();
+  return trimmed ? trimmed : "_unbound";
+}
+
+function normalizeTerminalKey(terminalId?: string): string {
+  const trimmed = terminalId?.trim();
+  return trimmed ? trimmed : DEFAULT_TERMINAL_ID;
+}
+
+function composeTerminalInstanceKey(projectId?: string, terminalId?: string): string {
+  return `${normalizeProjectKey(projectId)}::${normalizeTerminalKey(terminalId)}`;
+}
+
+function defaultTitleForTerminalId(terminalId: string): string {
+  const m = /^term-(\d+)$/i.exec(terminalId.trim());
+  if (m) {
+    return `终端 ${m[1]}`;
+  }
+  return terminalId;
+}
+
+function extractCommandSummary(rawData: string): string | null {
+  const withoutAnsi = rawData
+    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "")
+    .replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "")
+    .replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "");
+  const lines = withoutAnsi
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  if (lines.length === 0) return null;
+  const first = lines[0];
+  const lower = first.toLowerCase();
+  if (lower === "clear" || lower === "cls" || lower === "reset") {
+    return null;
+  }
+  const singleLine = lines.length > 1 ? `${first} …` : first;
+  return singleLine.length > 72 ? `${singleLine.slice(0, 72)}…` : singleLine;
+}
 
 function findExecutableInPath(binName: string): string | null {
   const pathEnv = process.env.PATH ?? "";
@@ -255,10 +298,12 @@ function isIgnoredWin32ConsoleHelper(name: string): boolean {
  * - POSIX: inspects child tree via `ps` (with `pgrep -P` fallback), ignoring zombies,
  *   `gitstatusd*` prompt daemons (including p10k wrapper subshells), and `path_helper`.
  * - Windows: queries `Win32_Process` filtering out `conhost.exe` / `OpenConsole.exe` / `chcp`.
+ * - Optionally populates `outCountsByShellPid` in a single batch OS inspection.
  */
 function countActiveSubprocessesForShellPids(
   shellPids: number[],
-  platform: NodeJS.Platform = process.platform
+  platform: NodeJS.Platform = process.platform,
+  outCountsByShellPid?: Map<number, number>
 ): number {
   const validShellPids = shellPids.filter((pid) => Number.isInteger(pid) && pid > 0);
   if (validShellPids.length === 0) return 0;
@@ -305,6 +350,10 @@ function countActiveSubprocessesForShellPids(
             !isIgnoredWin32ConsoleHelper(procName)
           ) {
             count += 1;
+            outCountsByShellPid?.set(
+              parentPid,
+              (outCountsByShellPid.get(parentPid) ?? 0) + 1
+            );
           }
         }
         return count;
@@ -339,6 +388,10 @@ function countActiveSubprocessesForShellPids(
             !isIgnoredWin32ConsoleHelper(procName)
           ) {
             count += 1;
+            outCountsByShellPid?.set(
+              parentPid,
+              (outCountsByShellPid.get(parentPid) ?? 0) + 1
+            );
           }
         }
         return count;
@@ -401,12 +454,15 @@ function countActiveSubprocessesForShellPids(
 
       let count = 0;
       for (const shellPid of validShellPids) {
+        let shellCount = 0;
         const directChildren = byParent.get(shellPid) ?? [];
         for (const child of directChildren) {
           if (hasRealWorkInSubtree(child, new Set([shellPid]))) {
-            count += 1;
+            shellCount += 1;
           }
         }
+        count += shellCount;
+        outCountsByShellPid?.set(shellPid, shellCount);
       }
       return count;
     }
@@ -428,6 +484,7 @@ function countActiveSubprocessesForShellPids(
           .map((s) => Number(s.trim()))
           .filter((n) => Number.isInteger(n) && n > 0);
         fallbackCount += childPids.length;
+        outCountsByShellPid?.set(shellPid, childPids.length);
       }
     } catch {
       // Ignore
@@ -438,11 +495,15 @@ function countActiveSubprocessesForShellPids(
 
 interface ProjectTerminalInstance {
   projectId: string;
+  terminalId: string;
+  title: string;
   proc: ChildProcessWithoutNullStreams | null;
   selectedShell: TerminalShellOption;
   cwd: string;
   lastExitCode: number | null | undefined;
   intentionalStop: boolean;
+  lastHasActiveSubprocess?: boolean;
+  lastCommand?: string;
   bufferedChunks: TerminalOutputChunk[];
   bufferedBytes: number;
   nextSeq: number;
@@ -456,6 +517,7 @@ export interface TerminalShellHubCallbacks {
 export class TerminalShellHub {
   private readonly instances = new Map<string, ProjectTerminalInstance>();
   private readonly projectDefaultCwds = new Map<string, string>();
+  private readonly projectNextTermSeq = new Map<string, number>();
   private availableShells: TerminalShellOption[];
   private fallbackCwd: string;
 
@@ -478,31 +540,89 @@ export class TerminalShellHub {
     );
   }
 
-  private getOrCreateInstance(projectId = "_unbound"): ProjectTerminalInstance {
-    const key = projectId || "_unbound";
-    let inst = this.instances.get(key);
+  private bumpProjectSeqForTerminalId(projectId: string, terminalId: string): void {
+    const m = /^term-(\d+)$/i.exec(terminalId);
+    if (!m) return;
+    const num = Number(m[1]);
+    if (!Number.isInteger(num) || num <= 0) return;
+    const prev = this.projectNextTermSeq.get(projectId) ?? 1;
+    if (num >= prev) {
+      this.projectNextTermSeq.set(projectId, num + 1);
+    }
+  }
+
+  private allocateNextTerminalSlot(projectId: string): { terminalId: string; defaultTitle: string } {
+    const projKey = normalizeProjectKey(projectId);
+    let seq = this.projectNextTermSeq.get(projKey) ?? 1;
+    while (this.instances.has(composeTerminalInstanceKey(projKey, `term-${seq}`))) {
+      seq += 1;
+    }
+    this.projectNextTermSeq.set(projKey, seq + 1);
+    return {
+      terminalId: `term-${seq}`,
+      defaultTitle: `终端 ${seq}`,
+    };
+  }
+
+  private getProjectInstances(projectId?: string): ProjectTerminalInstance[] {
+    const projKey = normalizeProjectKey(projectId);
+    const out: ProjectTerminalInstance[] = [];
+    for (const inst of this.instances.values()) {
+      if (inst.projectId === projKey) {
+        out.push(inst);
+      }
+    }
+    return out;
+  }
+
+  private getOrCreateInstance(
+    projectId = "_unbound",
+    terminalId = DEFAULT_TERMINAL_ID,
+    preferredTitle?: string
+  ): ProjectTerminalInstance {
+    const projKey = normalizeProjectKey(projectId);
+    const termKey = normalizeTerminalKey(terminalId);
+    const compKey = composeTerminalInstanceKey(projKey, termKey);
+    let inst = this.instances.get(compKey);
     if (!inst) {
-      const defaultCwd = this.projectDefaultCwds.get(key) ?? this.fallbackCwd;
+      const defaultCwd = this.projectDefaultCwds.get(projKey) ?? this.fallbackCwd;
+      this.bumpProjectSeqForTerminalId(projKey, termKey);
       inst = {
-        projectId: key,
+        projectId: projKey,
+        terminalId: termKey,
+        title: preferredTitle?.trim() || defaultTitleForTerminalId(termKey),
         proc: null,
         selectedShell: this.pickDefaultShell(),
         cwd: defaultCwd,
         lastExitCode: undefined,
         intentionalStop: false,
+        lastHasActiveSubprocess: false,
+        lastCommand: undefined,
         bufferedChunks: [],
         bufferedBytes: 0,
         nextSeq: 0,
       };
-      this.instances.set(key, inst);
+      this.instances.set(compKey, inst);
+    } else if (preferredTitle?.trim()) {
+      inst.title = preferredTitle.trim();
     }
     return inst;
   }
 
+  /**
+   * Performance invariant: NEVER calls `spawnSync("ps")` here; only serializes
+   * cached instance fields. Subprocess sampling happens exclusively on-demand in
+   * `list()`, `close()` pre-check, and `getActiveSubprocessCount()`.
+   */
   private serializeState(inst: ProjectTerminalInstance): TerminalSessionState {
+    const running = Boolean(inst.proc && inst.proc.pid);
     return {
       projectId: inst.projectId,
-      running: Boolean(inst.proc && inst.proc.pid),
+      terminalId: inst.terminalId,
+      title: inst.title,
+      running,
+      hasActiveSubprocess: running ? Boolean(inst.lastHasActiveSubprocess) : false,
+      lastCommand: inst.lastCommand,
       pid: inst.proc?.pid,
       cwd: inst.cwd,
       shellId: inst.selectedShell.id,
@@ -513,9 +633,141 @@ export class TerminalShellHub {
     };
   }
 
-  getState(projectId = "_unbound"): TerminalSessionState {
-    const inst = this.getOrCreateInstance(projectId);
+  private buildUnstartedDefaultState(
+    projectId = "_unbound",
+    terminalId = DEFAULT_TERMINAL_ID
+  ): TerminalSessionState {
+    const projKey = normalizeProjectKey(projectId);
+    const termKey = normalizeTerminalKey(terminalId);
+    const defaultShell = this.pickDefaultShell();
+    const defaultCwd = this.projectDefaultCwds.get(projKey) ?? this.fallbackCwd;
+    return {
+      projectId: projKey,
+      terminalId: termKey,
+      title: defaultTitleForTerminalId(termKey),
+      running: false,
+      hasActiveSubprocess: false,
+      cwd: defaultCwd,
+      shellId: defaultShell.id,
+      shellLabel: defaultShell.label,
+      availableShells: [...this.availableShells],
+      exitCode: undefined,
+      bufferedOutput: [],
+    };
+  }
+
+  getState(projectId = "_unbound", terminalId = DEFAULT_TERMINAL_ID): TerminalSessionState {
+    const compKey = composeTerminalInstanceKey(projectId, terminalId);
+    const existing = this.instances.get(compKey);
+    if (!existing) {
+      return this.buildUnstartedDefaultState(projectId, terminalId);
+    }
+    return this.serializeState(existing);
+  }
+
+  list(projectId = "_unbound"): TerminalSessionState[] {
+    const projInstances = this.getProjectInstances(projectId);
+    if (projInstances.length === 0) {
+      return [];
+    }
+
+    const aliveShellPids: number[] = [];
+    for (const inst of projInstances) {
+      if (inst.proc?.pid && inst.proc.exitCode === null && !inst.proc.killed) {
+        aliveShellPids.push(inst.proc.pid);
+      }
+    }
+
+    const countsByPid = new Map<number, number>();
+    if (aliveShellPids.length > 0) {
+      countActiveSubprocessesForShellPids(aliveShellPids, process.platform, countsByPid);
+    }
+
+    return projInstances.map((inst) => {
+      const pid = inst.proc?.pid;
+      inst.lastHasActiveSubprocess = Boolean(
+        pid &&
+          inst.proc?.exitCode === null &&
+          !inst.proc?.killed &&
+          (countsByPid.get(pid) ?? 0) > 0
+      );
+      return this.serializeState(inst);
+    });
+  }
+
+  async create(input: {
+    projectId?: string;
+    title?: string;
+    shellId?: string;
+    cwd?: string;
+  }): Promise<TerminalSessionState> {
+    const projKey = normalizeProjectKey(input?.projectId);
+    const currentList = this.getProjectInstances(projKey);
+    if (currentList.length >= MAX_TERMINALS_PER_PROJECT) {
+      throw new Error(
+        `单个项目最多同时开启 ${MAX_TERMINALS_PER_PROJECT} 个并行终端实例，请先关闭闲置终端标签。`
+      );
+    }
+
+    const { terminalId, defaultTitle } = this.allocateNextTerminalSlot(projKey);
+    const title = input?.title?.trim() || defaultTitle;
+    return this.start({
+      projectId: projKey,
+      terminalId,
+      title,
+      shellId: input?.shellId,
+      cwd: input?.cwd,
+    });
+  }
+
+  rename(input: {
+    projectId?: string;
+    terminalId: string;
+    title: string;
+  }): TerminalSessionState {
+    const projKey = normalizeProjectKey(input.projectId);
+    const termKey = normalizeTerminalKey(input.terminalId);
+    const inst = this.getOrCreateInstance(projKey, termKey);
+    const nextTitle = input.title.trim() || defaultTitleForTerminalId(termKey);
+    inst.title = nextTitle;
+    this.emitState(inst);
     return this.serializeState(inst);
+  }
+
+  async close(input: {
+    projectId?: string;
+    terminalId: string;
+    force?: boolean;
+  }): Promise<{ closed: boolean; busy?: boolean; state?: TerminalSessionState }> {
+    const projKey = normalizeProjectKey(input.projectId);
+    const termKey = normalizeTerminalKey(input.terminalId);
+    const compKey = composeTerminalInstanceKey(projKey, termKey);
+    const inst = this.instances.get(compKey);
+    if (!inst) {
+      return { closed: true };
+    }
+
+    const alivePid =
+      inst.proc?.pid && inst.proc.exitCode === null && !inst.proc.killed
+        ? inst.proc.pid
+        : undefined;
+
+    if (!input.force && alivePid) {
+      const activeCount = countActiveSubprocessesForShellPids([alivePid]);
+      if (activeCount > 0) {
+        inst.lastHasActiveSubprocess = true;
+        this.emitState(inst);
+        return {
+          closed: false,
+          busy: true,
+          state: this.serializeState(inst),
+        };
+      }
+    }
+
+    this.instances.delete(compKey);
+    await this.stopInstanceInternal(inst, false, true);
+    return { closed: true };
   }
 
   getActiveSubprocessCount(): number {
@@ -534,14 +786,15 @@ export class TerminalShellHub {
 
   configureProjectCwd(projectId: string, nextCwd: string): void {
     if (!nextCwd || !fs.existsSync(nextCwd)) return;
-    const key = projectId || "_unbound";
+    const key = normalizeProjectKey(projectId);
     const resolved = path.resolve(nextCwd);
     this.projectDefaultCwds.set(key, resolved);
 
-    const existing = this.instances.get(key);
-    if (existing && !existing.proc && existing.cwd !== resolved) {
-      existing.cwd = resolved;
-      this.emitState(existing);
+    for (const inst of this.instances.values()) {
+      if (inst.projectId === key && !inst.proc && inst.cwd !== resolved) {
+        inst.cwd = resolved;
+        this.emitState(inst);
+      }
     }
   }
 
@@ -554,11 +807,17 @@ export class TerminalShellHub {
 
   async start(input?: {
     projectId?: string;
+    terminalId?: string;
+    title?: string;
     shellId?: string;
     cwd?: string;
   }): Promise<TerminalSessionState> {
     this.availableShells = detectAvailableShells();
-    const inst = this.getOrCreateInstance(input?.projectId ?? "_unbound");
+    const inst = this.getOrCreateInstance(
+      input?.projectId ?? "_unbound",
+      input?.terminalId ?? DEFAULT_TERMINAL_ID,
+      input?.title
+    );
 
     if (input?.shellId) {
       const found = this.availableShells.find((s) => s.id === input.shellId);
@@ -583,6 +842,7 @@ export class TerminalShellHub {
 
     inst.intentionalStop = false;
     inst.lastExitCode = undefined;
+    inst.lastHasActiveSubprocess = false;
 
     const env = buildTerminalSubprocessEnv({
       TERM: "xterm-256color",
@@ -632,6 +892,7 @@ export class TerminalShellHub {
       if (inst.proc === child) {
         inst.proc = null;
         inst.lastExitCode = code;
+        inst.lastHasActiveSubprocess = false;
         if (!inst.intentionalStop) {
           this.emitChunk(
             inst,
@@ -657,20 +918,29 @@ export class TerminalShellHub {
       | string
       | {
           projectId?: string;
+          terminalId?: string;
           data: string;
           echoPrompt?: string;
         }
   ): Promise<{ ok: boolean; error?: string }> {
     const projectId = typeof input === "string" ? "_unbound" : input.projectId ?? "_unbound";
+    const terminalId =
+      typeof input === "string" ? DEFAULT_TERMINAL_ID : input.terminalId ?? DEFAULT_TERMINAL_ID;
     const rawData = typeof input === "string" ? input : input.data;
     const echoPrompt = typeof input === "string" ? undefined : input.echoPrompt;
 
-    const inst = this.getOrCreateInstance(projectId);
+    const inst = this.getOrCreateInstance(projectId, terminalId);
     if (!inst.proc || !inst.proc.stdin.writable) {
-      await this.start({ projectId });
+      await this.start({ projectId: inst.projectId, terminalId: inst.terminalId });
     }
     if (!inst.proc || !inst.proc.stdin.writable) {
       return { ok: false, error: "终端进程未就绪" };
+    }
+
+    const cmdSummary = extractCommandSummary(rawData);
+    if (cmdSummary && inst.lastCommand !== cmdSummary) {
+      inst.lastCommand = cmdSummary;
+      this.emitState(inst);
     }
 
     if (echoPrompt) {
@@ -687,10 +957,18 @@ export class TerminalShellHub {
     }
   }
 
-  async interrupt(projectId = "_unbound"): Promise<TerminalSessionState> {
-    const inst = this.getOrCreateInstance(projectId);
+  async interrupt(
+    projectId = "_unbound",
+    terminalId = DEFAULT_TERMINAL_ID
+  ): Promise<TerminalSessionState> {
+    const inst = this.getOrCreateInstance(projectId, terminalId);
     if (!inst.proc?.pid) {
-      return this.start({ projectId: inst.projectId, cwd: inst.cwd });
+      return this.start({
+        projectId: inst.projectId,
+        terminalId: inst.terminalId,
+        title: inst.title,
+        cwd: inst.cwd,
+      });
     }
     await this.stopInstanceInternal(inst, false);
     this.emitChunk(
@@ -700,33 +978,54 @@ export class TerminalShellHub {
     );
     return this.start({
       projectId: inst.projectId,
+      terminalId: inst.terminalId,
+      title: inst.title,
       shellId: inst.selectedShell.id,
       cwd: inst.cwd,
     });
   }
 
-  async stop(projectId = "_unbound"): Promise<TerminalSessionState> {
-    const inst = this.getOrCreateInstance(projectId);
-    await this.stopInstanceInternal(inst, true);
-    return this.serializeState(inst);
+  async stop(
+    projectId = "_unbound",
+    terminalId = DEFAULT_TERMINAL_ID
+  ): Promise<TerminalSessionState> {
+    const compKey = composeTerminalInstanceKey(projectId, terminalId);
+    const existing = this.instances.get(compKey);
+    if (!existing) {
+      return this.buildUnstartedDefaultState(projectId, terminalId);
+    }
+    await this.stopInstanceInternal(existing, true);
+    return this.serializeState(existing);
   }
 
   async disposeProject(projectId: string): Promise<void> {
-    const key = projectId || "_unbound";
-    const existing = this.instances.get(key);
+    const key = normalizeProjectKey(projectId);
     this.projectDefaultCwds.delete(key);
-    if (!existing) return;
-    await this.stopInstanceInternal(existing, false);
-    this.instances.delete(key);
+    this.projectNextTermSeq.delete(key);
+
+    const targets: Array<[string, ProjectTerminalInstance]> = [];
+    for (const [compKey, inst] of this.instances.entries()) {
+      if (inst.projectId === key) {
+        targets.push([compKey, inst]);
+      }
+    }
+    for (const [compKey] of targets) {
+      this.instances.delete(compKey);
+    }
+    await Promise.all(
+      targets.map(([, inst]) => this.stopInstanceInternal(inst, false, true))
+    );
   }
 
   private async stopInstanceInternal(
     inst: ProjectTerminalInstance,
-    announceStop: boolean
+    announceStop: boolean,
+    skipEmit = false
   ): Promise<void> {
     const child = inst.proc;
     inst.proc = null;
     inst.intentionalStop = true;
+    inst.lastHasActiveSubprocess = false;
     if (child?.pid) {
       try {
         child.stdin.end();
@@ -738,7 +1037,9 @@ export class TerminalShellHub {
     if (announceStop) {
       this.emitChunk(inst, "system", "\x1b[2m[终端已关闭]\x1b[0m\n");
     }
-    this.emitState(inst);
+    if (!skipEmit) {
+      this.emitState(inst);
+    }
   }
 
   private appendRingBufferChunk(inst: ProjectTerminalInstance, chunk: TerminalOutputChunk): void {
@@ -774,6 +1075,7 @@ export class TerminalShellHub {
   ): void {
     const chunk: TerminalOutputChunk = {
       projectId: inst.projectId,
+      terminalId: inst.terminalId,
       seq: ++inst.nextSeq,
       stream,
       data,
@@ -790,6 +1092,7 @@ export class TerminalShellHub {
   async dispose(): Promise<void> {
     const all = [...this.instances.values()];
     this.instances.clear();
-    await Promise.all(all.map((inst) => this.stopInstanceInternal(inst, false)));
+    this.projectNextTermSeq.clear();
+    await Promise.all(all.map((inst) => this.stopInstanceInternal(inst, false, true)));
   }
 }

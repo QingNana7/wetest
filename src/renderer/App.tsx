@@ -24,7 +24,11 @@ import { ModelSettingsModal } from "./components/ModelSettingsModal.js";
 import { ProjectBindDialog } from "./components/ProjectBindDialog.js";
 import { SelectionQuotePopover } from "./components/SelectionQuotePopover.js";
 import { SidebarLeft } from "./components/SidebarLeft.js";
-import { DEFAULT_DRAWER_WIDTH, WorkPanelRight } from "./components/WorkPanelRight.js";
+import {
+  DEFAULT_DRAWER_WIDTH,
+  type ExternalDrawerFocusRequest,
+  WorkPanelRight,
+} from "./components/WorkPanelRight.js";
 
 interface ProjectDrawerMemory {
   activeTab: RightDrawerTab;
@@ -181,6 +185,9 @@ export const App: React.FC = () => {
   const [drawerWidth, setDrawerWidth] = useState(DEFAULT_DRAWER_WIDTH);
   const [selectedReportPath, setSelectedReportPath] = useState<string | null>(null);
   const [reportReloadNonce, setReportReloadNonce] = useState(0);
+  const [externalDrawerFocus, setExternalDrawerFocus] =
+    useState<ExternalDrawerFocusRequest | null>(null);
+  const drawerFocusSeqRef = useRef(0);
 
   const activeProjectIdRef = useRef<string | null>(null);
   activeProjectIdRef.current = activeProjectId;
@@ -233,6 +240,19 @@ export const App: React.FC = () => {
         selectedReportPath: null,
       };
       drawerMemoryByProjectRef.current[key] = { ...prevMem, selectedReportPath: nextPath };
+    },
+    []
+  );
+
+  const triggerExternalDrawerFocus = useCallback(
+    (tab: RightDrawerTab, reportFilePath?: string | null) => {
+      const seq = ++drawerFocusSeqRef.current;
+      setExternalDrawerFocus({
+        seq,
+        projectId: activeProjectIdRef.current,
+        tab,
+        reportFilePath,
+      });
     },
     []
   );
@@ -464,6 +484,7 @@ export const App: React.FC = () => {
         updateSelectedReportPath(ev.reportFilePath);
         setReportReloadNonce((n) => n + 1);
       }
+      triggerExternalDrawerFocus(ev.tab, ev.reportFilePath ?? null);
       setDrawerOpen(true);
     });
     const unsubCloseGuard = window.qaDesktop.onCloseGuardPrompt((payload) => {
@@ -480,7 +501,12 @@ export const App: React.FC = () => {
       unsubDrawer();
       unsubCloseGuard();
     };
-  }, [reconcileIncomingSessionView, updateDrawerTab, updateSelectedReportPath]);
+    }, [
+      reconcileIncomingSessionView,
+      triggerExternalDrawerFocus,
+      updateDrawerTab,
+      updateSelectedReportPath,
+    ]);
 
   const activeProject = useMemo(
     () => projects.find((p) => p.id === activeProjectId) ?? null,
@@ -587,6 +613,7 @@ export const App: React.FC = () => {
           onToggleDrawer={(tab) => {
             if (tab) {
               updateDrawerTab(tab);
+              triggerExternalDrawerFocus(tab);
               setDrawerOpen(true);
             } else {
               setDrawerOpen((prevOpen) => {
@@ -601,6 +628,7 @@ export const App: React.FC = () => {
             updateSelectedReportPath(reportPath);
             setReportReloadNonce((n) => n + 1);
             updateDrawerTab("report");
+            triggerExternalDrawerFocus("report", reportPath);
             setDrawerOpen(true);
           }}
           onSelectProject={handleSelectProject}
@@ -811,8 +839,10 @@ export const App: React.FC = () => {
           activeTab={drawerTab}
           width={drawerWidth}
           activeProject={activeProject}
+          registeredProjectIds={projects.map((p) => p.id)}
           selectedReportPath={selectedReportPath}
           reportReloadNonce={reportReloadNonce}
+          externalFocusRequest={externalDrawerFocus}
           onChangeTab={(tab) => updateDrawerTab(tab)}
           onSelectReportPath={(p) => updateSelectedReportPath(p)}
           onResizeWidth={setDrawerWidth}

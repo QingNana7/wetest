@@ -1,209 +1,101 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
-import remarkGfm from "remark-gfm";
-import {
-  ClipboardList,
-  Copy,
-  Download,
-  FileText,
-  Globe,
-  ImageOff,
-  Loader2,
-  Maximize2,
-  Minimize2,
-  Minus,
-  PanelRightClose,
-  RefreshCw,
-  Square,
-  Terminal,
-  X,
-} from "lucide-react";
+import { AlertTriangle } from "lucide-react";
 import type {
   ProjectProfile,
-  ReportFileSummary,
   RightDrawerTab,
-  WorkspaceDocKind,
+  TerminalSessionState,
 } from "../../shared/ipc-types.js";
 import { BrowserStageView } from "./BrowserStageView.js";
-import { MarkdownCodeBlock } from "./MarkdownCodeBlock.js";
-import { TerminalView } from "./TerminalView.js";
-import { ThemedSelectDropdown } from "./ThemedSelectDropdown.js";
+import { clearTerminalClientCache, TerminalView } from "./TerminalView.js";
+import {
+  formatDocTabTitle,
+  inferDocKindFromPath,
+  WorkPanelDocView,
+} from "./WorkPanelDocView.js";
+import {
+  type LauncherDocAsset,
+  WorkPanelLauncherView,
+} from "./WorkPanelLauncherView.js";
+import { WorkPanelTabBar, type WorkPanelTabItem } from "./WorkPanelTabBar.js";
 
 export const DEFAULT_DRAWER_WIDTH = 480;
 const MIN_DRAWER_WIDTH = 340;
 const CENTER_PANE_MIN_WIDTH = 450;
 
-const workspaceImageDataUrlCache = new Map<string, { dataUrl: string; name?: string }>();
-
-function evictWorkspaceImageCacheForDoc(docPath: string): void {
-  const prefix = `${docPath}::`;
-  for (const key of workspaceImageDataUrlCache.keys()) {
-    if (key.startsWith(prefix)) {
-      workspaceImageDataUrlCache.delete(key);
-    }
-  }
+export interface ExternalDrawerFocusRequest {
+  seq: number;
+  projectId: string | null;
+  tab: RightDrawerTab;
+  reportFilePath?: string | null;
 }
 
-function inferDocKindFromPath(filePath?: string | null): WorkspaceDocKind {
-  if (!filePath) return "reports";
-  if (/[/\\]cases[/\\]/i.test(filePath)) return "cases";
-  return "reports";
+interface BusyTerminalClosePrompt {
+  projectId: string;
+  tabId: string;
+  terminalId: string;
+  title: string;
 }
 
-interface WorkspaceMarkdownImageProps {
-  src?: string;
-  alt?: string;
-  title?: string;
-  markdownFilePath: string | null;
-  refreshNonce: number;
-  onZoom: (img: { name: string; dataUrl: string }) => void;
+interface ProjectPanelTabState {
+  tabs: WorkPanelTabItem[];
+  activeTabId: string;
 }
 
-const WorkspaceMarkdownImage: React.FC<WorkspaceMarkdownImageProps> = ({
-  src,
-  alt,
-  title,
-  markdownFilePath,
-  refreshNonce,
-  onZoom,
-}) => {
-  const rawSrc = (src ?? "").trim();
-  const isDirectSrc =
-    /^data:image\//i.test(rawSrc) || /^https?:\/\//i.test(rawSrc);
-
-  const cacheKey = markdownFilePath ? `${markdownFilePath}::${rawSrc}` : "";
-  const cached = !isDirectSrc && cacheKey ? workspaceImageDataUrlCache.get(cacheKey) : undefined;
-
-  const [loading, setLoading] = useState<boolean>(!isDirectSrc && !cached && Boolean(rawSrc && markdownFilePath));
-  const [resolvedDataUrl, setResolvedDataUrl] = useState<string | null>(
-    isDirectSrc ? rawSrc : (cached?.dataUrl ?? null)
-  );
-  const [resolvedName, setResolvedName] = useState<string>(
-    alt?.trim() || cached?.name || "测试证据截图"
-  );
-  const [errorReason, setErrorReason] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!rawSrc) {
-      setLoading(false);
-      setResolvedDataUrl(null);
-      setErrorReason("图片地址为空");
-      return;
-    }
-
-    if (isDirectSrc) {
-      setLoading(false);
-      setResolvedDataUrl(rawSrc);
-      setResolvedName(alt?.trim() || "测试截图");
-      setErrorReason(null);
-      return;
-    }
-
-    if (!markdownFilePath) {
-      setLoading(false);
-      setResolvedDataUrl(null);
-      setErrorReason("缺少所属文档上下文");
-      return;
-    }
-
-    const hit = workspaceImageDataUrlCache.get(cacheKey);
-    if (hit) {
-      setLoading(false);
-      setResolvedDataUrl(hit.dataUrl);
-      setResolvedName(alt?.trim() || hit.name || "测试证据截图");
-      setErrorReason(null);
-      return;
-    }
-
-    let cancelled = false;
-    setLoading(true);
-    setErrorReason(null);
-
-    void window.qaDesktop
-      .readWorkspaceImage({
-        markdownFilePath,
-        imageSrc: rawSrc,
-      })
-      .then((res) => {
-        if (cancelled) return;
-        setLoading(false);
-        if (res.ok && res.dataUrl) {
-          if (workspaceImageDataUrlCache.size > 120) {
-            const oldestKey = workspaceImageDataUrlCache.keys().next().value;
-            if (oldestKey) workspaceImageDataUrlCache.delete(oldestKey);
-          }
-          workspaceImageDataUrlCache.set(cacheKey, {
-            dataUrl: res.dataUrl,
-            name: res.name,
-          });
-          setResolvedDataUrl(res.dataUrl);
-          setResolvedName(alt?.trim() || res.name || "测试证据截图");
-          setErrorReason(null);
-        } else {
-          setResolvedDataUrl(null);
-          setErrorReason(res.reason || "无法加载本地图片");
-        }
-      })
-      .catch(() => {
-        if (cancelled) return;
-        setLoading(false);
-        setResolvedDataUrl(null);
-        setErrorReason("读取本地图片异常");
-      });
-
-    return () => {
-      cancelled = true;
+function createInitialProjectTabState(
+  initialTab: RightDrawerTab,
+  initialReportPath: string | null
+): ProjectPanelTabState {
+  if (initialTab === "terminal") {
+    return {
+      tabs: [
+        {
+          id: "term:term-1",
+          type: "terminal",
+          terminalId: "term-1",
+          title: "终端 1",
+        },
+      ],
+      activeTabId: "term:term-1",
     };
-  }, [alt, cacheKey, isDirectSrc, markdownFilePath, rawSrc, refreshNonce]);
-
-  if (loading) {
-    return (
-      <span className="work-panel-img-loading">
-        <Loader2 size={13} className="spin" />
-        <span>正在加载截图 {alt || rawSrc}…</span>
-      </span>
-    );
   }
-
-  if (!resolvedDataUrl) {
-    const label = alt?.trim() || rawSrc || "本地图片";
-    return (
-      <span className="work-panel-img-fallback" role="note">
-        <ImageOff size={13} />
-        <span>
-          截图暂不可用：{label}
-          {errorReason ? `（${errorReason}）` : ""}
-        </span>
-      </span>
-    );
+  if (initialTab === "report") {
+    const docKind = inferDocKindFromPath(initialReportPath);
+    const id = `doc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    return {
+      tabs: [
+        {
+          id,
+          type: "doc",
+          filePath: initialReportPath,
+          docKind,
+          title: formatDocTabTitle(initialReportPath, docKind),
+          reloadNonce: 0,
+        },
+      ],
+      activeTabId: id,
+    };
   }
+  return {
+    tabs: [
+      {
+        id: "browser",
+        type: "browser",
+        title: "浏览器",
+      },
+    ],
+    activeTabId: "browser",
+  };
+}
 
-  const displayCaption = alt?.trim() || resolvedName;
-
-  return (
-    <button
-      type="button"
-      className="work-panel-md-img-btn"
-      title={title || `点击放大查看原图：${displayCaption}`}
-      onClick={() =>
-        onZoom({
-          name: displayCaption,
-          dataUrl: resolvedDataUrl,
-        })
-      }
-    >
-      <img
-        src={resolvedDataUrl}
-        alt={displayCaption}
-        className="work-panel-md-img"
-      />
-      <span className="work-panel-md-img-caption">
-        <span>{displayCaption}</span>
-        <span className="work-panel-md-img-zoom-hint">点击放大</span>
-      </span>
-    </button>
-  );
-};
+function mapTabTypeToLegacyDrawerTab(
+  tab: WorkPanelTabItem | undefined
+): RightDrawerTab | null {
+  if (!tab) return null;
+  if (tab.type === "browser") return "browser";
+  if (tab.type === "terminal") return "terminal";
+  if (tab.type === "doc") return "report";
+  return null;
+}
 
 interface WorkPanelRightProps {
   isMac: boolean;
@@ -214,8 +106,10 @@ interface WorkPanelRightProps {
   activeTab: RightDrawerTab;
   width: number;
   activeProject: ProjectProfile | null;
+  registeredProjectIds?: string[];
   selectedReportPath: string | null;
   reportReloadNonce?: number;
+  externalFocusRequest?: ExternalDrawerFocusRequest | null;
   onChangeTab: (tab: RightDrawerTab) => void;
   onSelectReportPath: (reportPath: string | null) => void;
   onResizeWidth: (newWidth: number) => void;
@@ -233,8 +127,10 @@ export const WorkPanelRight: React.FC<WorkPanelRightProps> = ({
   activeTab,
   width,
   activeProject,
+  registeredProjectIds,
   selectedReportPath,
   reportReloadNonce = 0,
+  externalFocusRequest = null,
   onChangeTab,
   onSelectReportPath,
   onResizeWidth,
@@ -242,180 +138,773 @@ export const WorkPanelRight: React.FC<WorkPanelRightProps> = ({
   onClose,
   onToast,
 }) => {
+  const projectKey = activeProject?.id ?? "_unbound";
+  const projectKeyRef = useRef(projectKey);
+  projectKeyRef.current = projectKey;
+
   const [resizingDrawer, setResizingDrawer] = useState(false);
-  const [docKind, setDocKind] = useState<WorkspaceDocKind>(() =>
-    inferDocKindFromPath(selectedReportPath)
-  );
-  const [reports, setReports] = useState<ReportFileSummary[]>([]);
-  const [currentReportPath, setCurrentReportPath] = useState<string | null>(null);
-  const [reportContent, setReportContent] = useState<string>("");
-  const [imgRefreshNonce, setImgRefreshNonce] = useState(0);
-  const [lightboxImage, setLightboxImage] = useState<{
-    name: string;
-    dataUrl: string;
-  } | null>(null);
   const [visitedBrowser, setVisitedBrowser] = useState(false);
-  const [visitedTerminal, setVisitedTerminal] = useState(false);
+  const [launcherFocusNonce, setLauncherFocusNonce] = useState(0);
+  const [busyClosePrompt, setBusyClosePrompt] =
+    useState<BusyTerminalClosePrompt | null>(null);
+  const [closingBusyForce, setClosingBusyForce] = useState(false);
 
-  const lastSyncedExternalPathRef = useRef<string | null>(selectedReportPath);
-  const lastHandledReloadNonceRef = useRef<number>(reportReloadNonce);
-  const loadSeqRef = useRef(0);
+  const [panelStateByProject, setPanelStateByProject] = useState<
+    Record<string, ProjectPanelTabState>
+  >(() => ({
+    [projectKey]: createInitialProjectTabState(activeTab, selectedReportPath),
+  }));
+
+  const [terminalStatesByProject, setTerminalStatesByProject] = useState<
+    Record<string, Record<string, TerminalSessionState>>
+  >({});
+  const [browserUrlByProject, setBrowserUrlByProject] = useState<
+    Record<string, string>
+  >({});
+
+  const handledFocusSeqRef = useRef<number>(0);
+  const handledReloadNonceRef = useRef<number>(reportReloadNonce);
+  const cmdRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const currentProjectPanel: ProjectPanelTabState = useMemo(
+    () =>
+      panelStateByProject[projectKey] ??
+      createInitialProjectTabState(activeTab, selectedReportPath),
+    [activeTab, panelStateByProject, projectKey, selectedReportPath]
+  );
+
+  const currentTabs = currentProjectPanel.tabs;
+  const activeTabItem = useMemo(
+    () =>
+      currentTabs.find((t) => t.id === currentProjectPanel.activeTabId) ??
+      currentTabs[0],
+    [currentProjectPanel.activeTabId, currentTabs]
+  );
+
+  // Ensure project entry exists in state map when switching to a newly selected project
+  useEffect(() => {
+    setPanelStateByProject((prev) => {
+      if (prev[projectKey]) return prev;
+      return {
+        ...prev,
+        [projectKey]: createInitialProjectTabState(activeTab, selectedReportPath),
+      };
+    });
+  }, [activeTab, projectKey, selectedReportPath]);
+
+  // Garbage-collect tab & terminal metadata when a project is unbound
+  useEffect(() => {
+    if (!registeredProjectIds) return;
+    const validKeys = new Set([...registeredProjectIds, "_unbound"]);
+    setPanelStateByProject((prev) => {
+      let mutated = false;
+      const next: Record<string, ProjectPanelTabState> = {};
+      for (const [k, v] of Object.entries(prev)) {
+        if (validKeys.has(k)) {
+          next[k] = v;
+        } else {
+          mutated = true;
+        }
+      }
+      return mutated ? next : prev;
+    });
+    setTerminalStatesByProject((prev) => {
+      let mutated = false;
+      const next: Record<string, Record<string, TerminalSessionState>> = {};
+      for (const [k, v] of Object.entries(prev)) {
+        if (validKeys.has(k)) {
+          next[k] = v;
+        } else {
+          mutated = true;
+        }
+      }
+      return mutated ? next : prev;
+    });
+  }, [registeredProjectIds]);
+
+  const refreshProjectTerminals = useCallback(async (targetPid: string) => {
+    try {
+      const list = await window.qaDesktop.terminalList(targetPid);
+      const map: Record<string, TerminalSessionState> = {};
+      for (const item of list) {
+        map[item.terminalId] = item;
+      }
+      setTerminalStatesByProject((prev) => ({
+        ...prev,
+        [targetPid]: map,
+      }));
+      // Sync titles onto any open terminal tabs
+      setPanelStateByProject((prev) => {
+        const entry = prev[targetPid];
+        if (!entry) return prev;
+        let changed = false;
+        const updatedTabs = entry.tabs.map((t) => {
+          if (t.type === "terminal" && map[t.terminalId] && t.title !== map[t.terminalId].title) {
+            changed = true;
+            return { ...t, title: map[t.terminalId].title };
+          }
+          return t;
+        });
+        return changed ? { ...prev, [targetPid]: { ...entry, tabs: updatedTabs } } : prev;
+      });
+      return list;
+    } catch {
+      return [];
+    }
+  }, []);
+
+  const scheduleRefreshProjectTerminals = useCallback(
+    (targetPid: string) => {
+      if (cmdRefreshTimerRef.current) {
+        clearTimeout(cmdRefreshTimerRef.current);
+      }
+      cmdRefreshTimerRef.current = setTimeout(() => {
+        cmdRefreshTimerRef.current = null;
+        void refreshProjectTerminals(targetPid);
+      }, 650);
+    },
+    [refreshProjectTerminals]
+  );
 
   useEffect(() => {
-    if (!open) return;
-    if (activeTab === "browser") setVisitedBrowser(true);
-    if (activeTab === "terminal") setVisitedTerminal(true);
-  }, [open, activeTab]);
-
-  useEffect(() => {
-    if (!lightboxImage) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setLightboxImage(null);
+    return () => {
+      if (cmdRefreshTimerRef.current) {
+        clearTimeout(cmdRefreshTimerRef.current);
       }
     };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [lightboxImage]);
+  }, []);
 
-  const loadDocsForKind = useCallback(
-    async (
-      targetKind: WorkspaceDocKind,
-      preferredPath: string | null,
-      syncParentSelection: boolean
-    ) => {
-      const seq = ++loadSeqRef.current;
-      const pid = activeProject?.id ?? "_unbound";
-      const list = await window.qaDesktop.listReports(pid, targetKind);
-      if (seq !== loadSeqRef.current) return;
-      setReports(list);
+  // Subscribe to main-process terminal & browser state updates
+  useEffect(() => {
+    const unsubTerm = window.qaDesktop.onTerminalState((st) => {
+      const pid = st.projectId || "_unbound";
+      const tid = st.terminalId || "term-1";
+      setTerminalStatesByProject((prev) => {
+        const prevMap = prev[pid] ?? {};
+        const prevTerm = prevMap[tid];
+        return {
+          ...prev,
+          [pid]: {
+            ...prevMap,
+            [tid]: {
+              ...prevTerm,
+              ...st,
+              hasActiveSubprocess:
+                st.hasActiveSubprocess ?? prevTerm?.hasActiveSubprocess ?? false,
+            },
+          },
+        };
+      });
 
-      const preferredMatchesKind =
-        preferredPath && inferDocKindFromPath(preferredPath) === targetKind;
-      const validPreferred =
-        preferredMatchesKind && list.some((r) => r.filePath === preferredPath)
-          ? preferredPath
-          : preferredMatchesKind && list.length === 0
-            ? null
-            : preferredMatchesKind
-              ? preferredPath
-              : null;
-
-      const target = validPreferred ?? list[0]?.filePath ?? null;
-      if (target) {
-        try {
-          const loaded = await window.qaDesktop.readReport(target);
-          if (seq !== loadSeqRef.current) return;
-          setCurrentReportPath(loaded.filePath);
-          setReportContent(loaded.content);
-          if (syncParentSelection && selectedReportPath !== loaded.filePath) {
-            lastSyncedExternalPathRef.current = loaded.filePath;
-            onSelectReportPath(loaded.filePath);
+      setPanelStateByProject((prev) => {
+        const entry = prev[pid];
+        if (!entry) return prev;
+        let changed = false;
+        const nextTabs = entry.tabs.map((t) => {
+          if (t.type === "terminal" && t.terminalId === tid && st.title && t.title !== st.title) {
+            changed = true;
+            return { ...t, title: st.title };
           }
-        } catch {
-          if (seq !== loadSeqRef.current) return;
-          setCurrentReportPath(null);
-          setReportContent("");
+          return t;
+        });
+        return changed ? { ...prev, [pid]: { ...entry, tabs: nextTabs } } : prev;
+      });
+    });
+
+    const unsubBrowser = window.qaDesktop.onBrowserState((st) => {
+      const pid = st.projectId || "_unbound";
+      setBrowserUrlByProject((prev) =>
+        prev[pid] === st.currentUrl ? prev : { ...prev, [pid]: st.currentUrl }
+      );
+    });
+
+    return () => {
+      unsubTerm();
+      unsubBrowser();
+    };
+  }, []);
+
+  // Refresh terminal list & browser URL when drawer opens or project switches
+  useEffect(() => {
+    if (!open) return;
+    void refreshProjectTerminals(projectKey);
+    void window.qaDesktop
+      .browserGetState(projectKey)
+      .then((st) => {
+        setBrowserUrlByProject((prev) => ({
+          ...prev,
+          [projectKey]: st.currentUrl,
+        }));
+      })
+      .catch(() => undefined);
+  }, [open, projectKey, refreshProjectTerminals]);
+
+  useEffect(() => {
+    if (open && activeTabItem?.type === "browser") {
+      setVisitedBrowser(true);
+    }
+  }, [activeTabItem?.type, open]);
+
+  // Clear inline busy guard if it belonged to another project or a closed tab
+  useEffect(() => {
+    if (!busyClosePrompt) return;
+    if (busyClosePrompt.projectId !== projectKey) {
+      setBusyClosePrompt(null);
+      return;
+    }
+    if (!currentTabs.some((t) => t.id === busyClosePrompt.tabId)) {
+      setBusyClosePrompt(null);
+    }
+  }, [busyClosePrompt, currentTabs, projectKey]);
+
+  const syncParentTabAndDoc = useCallback(
+    (tab: WorkPanelTabItem | undefined) => {
+      const mapped = mapTabTypeToLegacyDrawerTab(tab);
+      if (mapped && mapped !== activeTab) {
+        onChangeTab(mapped);
+      }
+      if (tab?.type === "doc" && tab.filePath !== selectedReportPath) {
+        onSelectReportPath(tab.filePath);
+      }
+    },
+    [activeTab, onChangeTab, onSelectReportPath, selectedReportPath]
+  );
+
+  const updateProjectTabs = useCallback(
+    (
+      targetPid: string,
+      updater: (cur: ProjectPanelTabState) => ProjectPanelTabState
+    ) => {
+      setPanelStateByProject((prev) => {
+        const cur =
+          prev[targetPid] ??
+          createInitialProjectTabState("browser", null);
+        const next = updater(cur);
+        return { ...prev, [targetPid]: next };
+      });
+    },
+    []
+  );
+
+  const handleSelectTab = useCallback(
+    (tabId: string) => {
+      const targetTab = currentTabs.find((t) => t.id === tabId);
+      updateProjectTabs(projectKey, (cur) => ({
+        ...cur,
+        activeTabId: tabId,
+      }));
+      if (targetTab?.type === "launcher") {
+        setLauncherFocusNonce((n) => n + 1);
+      }
+      syncParentTabAndDoc(targetTab);
+    },
+    [currentTabs, projectKey, syncParentTabAndDoc, updateProjectTabs]
+  );
+
+  const handleOpenLauncher = useCallback(() => {
+    updateProjectTabs(projectKey, (cur) => {
+      const existing = cur.tabs.find((t) => t.type === "launcher");
+      if (existing) {
+        return { ...cur, activeTabId: existing.id };
+      }
+      const launcherTab: WorkPanelTabItem = {
+        id: `launcher-${Date.now()}`,
+        type: "launcher",
+        title: "新标签页",
+      };
+      return {
+        tabs: [...cur.tabs, launcherTab],
+        activeTabId: launcherTab.id,
+      };
+    });
+    setLauncherFocusNonce((n) => n + 1);
+  }, [projectKey, updateProjectTabs]);
+
+  const replaceLauncherOrOpenTab = useCallback(
+    (targetPid: string, newTab: WorkPanelTabItem) => {
+      updateProjectTabs(targetPid, (cur) => {
+        const activeIdx = cur.tabs.findIndex((t) => t.id === cur.activeTabId);
+        const activeIsLauncher =
+          activeIdx >= 0 && cur.tabs[activeIdx]?.type === "launcher";
+
+        const duplicate = cur.tabs.find((t) => {
+          if (newTab.type === "browser" && t.type === "browser") return true;
+          if (
+            newTab.type === "terminal" &&
+            t.type === "terminal" &&
+            t.terminalId === newTab.terminalId
+          ) {
+            return true;
+          }
+          if (
+            newTab.type === "doc" &&
+            t.type === "doc" &&
+            Boolean(newTab.filePath) &&
+            t.filePath === newTab.filePath
+          ) {
+            return true;
+          }
+          return false;
+        });
+
+        if (duplicate) {
+          let nextTabs = [...cur.tabs];
+          if (activeIsLauncher && duplicate.id !== cur.tabs[activeIdx].id) {
+            nextTabs.splice(activeIdx, 1);
+          }
+          if (newTab.type === "doc" && duplicate.type === "doc") {
+            nextTabs = nextTabs.map((t) =>
+              t.id === duplicate.id && t.type === "doc"
+                ? { ...t, reloadNonce: t.reloadNonce + 1 }
+                : t
+            );
+          }
+          return {
+            tabs: nextTabs,
+            activeTabId: duplicate.id,
+          };
         }
+
+        if (activeIsLauncher) {
+          const nextTabs = [...cur.tabs];
+          nextTabs[activeIdx] = newTab;
+          return {
+            tabs: nextTabs,
+            activeTabId: newTab.id,
+          };
+        }
+
+        return {
+          tabs: [...cur.tabs, newTab],
+          activeTabId: newTab.id,
+        };
+      });
+      syncParentTabAndDoc(newTab);
+    },
+    [syncParentTabAndDoc, updateProjectTabs]
+  );
+
+  const ensureTerminalTabMountedAndFocused = useCallback(
+    async (targetPid: string, cwdHint?: string) => {
+      const existingState = panelStateByProject[targetPid];
+      const existingOpenTerm = existingState?.tabs.find((t) => t.type === "terminal");
+      if (existingOpenTerm) {
+        updateProjectTabs(targetPid, (cur) => ({
+          ...cur,
+          activeTabId: existingOpenTerm.id,
+        }));
+        onChangeTab("terminal");
+        return;
+      }
+
+      const aliveList = await refreshProjectTerminals(targetPid);
+      if (aliveList.length > 0) {
+        const firstAlive = aliveList[0];
+        replaceLauncherOrOpenTab(targetPid, {
+          id: `term:${firstAlive.terminalId}`,
+          type: "terminal",
+          terminalId: firstAlive.terminalId,
+          title: firstAlive.title,
+        });
+        return;
+      }
+
+      try {
+        const created = await window.qaDesktop.terminalCreate({
+          projectId: targetPid,
+          cwd: cwdHint,
+        });
+        replaceLauncherOrOpenTab(targetPid, {
+          id: `term:${created.terminalId}`,
+          type: "terminal",
+          terminalId: created.terminalId,
+          title: created.title,
+        });
+      } catch (err) {
+        onToast(err instanceof Error ? err.message : "创建终端失败");
+      }
+    },
+    [
+      onChangeTab,
+      onToast,
+      panelStateByProject,
+      refreshProjectTerminals,
+      replaceLauncherOrOpenTab,
+      updateProjectTabs,
+    ]
+  );
+
+  // Handle host auto-wake & middle-pane focus requests with zero regression
+  useEffect(() => {
+    if (!externalFocusRequest) return;
+    if (externalFocusRequest.seq === handledFocusSeqRef.current) return;
+    handledFocusSeqRef.current = externalFocusRequest.seq;
+
+    const targetPid = externalFocusRequest.projectId ?? projectKeyRef.current;
+
+    if (externalFocusRequest.tab === "browser") {
+      setVisitedBrowser(true);
+      replaceLauncherOrOpenTab(targetPid, {
+        id: "browser",
+        type: "browser",
+        title: "浏览器",
+      });
+      return;
+    }
+
+    if (externalFocusRequest.tab === "terminal") {
+      void ensureTerminalTabMountedAndFocused(targetPid, activeProject?.rootDir);
+      return;
+    }
+
+    if (externalFocusRequest.tab === "report") {
+      const docPath = externalFocusRequest.reportFilePath ?? selectedReportPath ?? null;
+      if (docPath) {
+        const docKind = inferDocKindFromPath(docPath);
+        replaceLauncherOrOpenTab(targetPid, {
+          id: `doc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          type: "doc",
+          filePath: docPath,
+          docKind,
+          title: formatDocTabTitle(docPath, docKind),
+          reloadNonce: externalFocusRequest.seq,
+        });
       } else {
-        setCurrentReportPath(null);
-        setReportContent("");
-        if (syncParentSelection && selectedReportPath !== null) {
-          lastSyncedExternalPathRef.current = null;
-          onSelectReportPath(null);
+        updateProjectTabs(targetPid, (cur) => {
+          const existingDoc = cur.tabs.find((t) => t.type === "doc");
+          if (existingDoc) {
+            return {
+              tabs: cur.tabs.map((t) =>
+                t.id === existingDoc.id && t.type === "doc"
+                  ? { ...t, reloadNonce: t.reloadNonce + 1 }
+                  : t
+              ),
+              activeTabId: existingDoc.id,
+            };
+          }
+          const newDocTab: WorkPanelTabItem = {
+            id: `doc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            type: "doc",
+            filePath: null,
+            docKind: "reports",
+            title: "报告与用例",
+            reloadNonce: externalFocusRequest.seq,
+          };
+          const activeIdx = cur.tabs.findIndex((t) => t.id === cur.activeTabId);
+          if (activeIdx >= 0 && cur.tabs[activeIdx]?.type === "launcher") {
+            const nextTabs = [...cur.tabs];
+            nextTabs[activeIdx] = newDocTab;
+            return { tabs: nextTabs, activeTabId: newDocTab.id };
+          }
+          return {
+            tabs: [...cur.tabs, newDocTab],
+            activeTabId: newDocTab.id,
+          };
+        });
+        onChangeTab("report");
+      }
+    }
+  }, [
+    activeProject?.rootDir,
+    ensureTerminalTabMountedAndFocused,
+    externalFocusRequest,
+    onChangeTab,
+    replaceLauncherOrOpenTab,
+    selectedReportPath,
+    updateProjectTabs,
+  ]);
+
+  // Also bump reloadNonce on matching open doc tab if `reportReloadNonce` increments
+  useEffect(() => {
+    if (reportReloadNonce === handledReloadNonceRef.current) return;
+    handledReloadNonceRef.current = reportReloadNonce;
+    if (!selectedReportPath) return;
+
+    updateProjectTabs(projectKey, (cur) => {
+      const hit = cur.tabs.find(
+        (t) => t.type === "doc" && t.filePath === selectedReportPath
+      );
+      if (!hit) return cur;
+      return {
+        ...cur,
+        tabs: cur.tabs.map((t) =>
+          t.id === hit.id && t.type === "doc"
+            ? { ...t, reloadNonce: t.reloadNonce + 1 }
+            : t
+        ),
+      };
+    });
+  }, [projectKey, reportReloadNonce, selectedReportPath, updateProjectTabs]);
+
+  const removeTabFromProject = useCallback(
+    (targetPid: string, tabId: string) => {
+      let nextActiveTab: WorkPanelTabItem | undefined;
+      updateProjectTabs(targetPid, (cur) => {
+        const idx = cur.tabs.findIndex((t) => t.id === tabId);
+        if (idx < 0) return cur;
+        const remaining = cur.tabs.filter((t) => t.id !== tabId);
+        if (remaining.length === 0) {
+          const fallbackLauncher: WorkPanelTabItem = {
+            id: `launcher-${Date.now()}`,
+            type: "launcher",
+            title: "新标签页",
+          };
+          nextActiveTab = fallbackLauncher;
+          return {
+            tabs: [fallbackLauncher],
+            activeTabId: fallbackLauncher.id,
+          };
+        }
+
+        if (cur.activeTabId === tabId) {
+          const chosen = remaining[idx] ?? remaining[idx - 1] ?? remaining[0];
+          nextActiveTab = chosen;
+          return {
+            tabs: remaining,
+            activeTabId: chosen.id,
+          };
+        }
+
+        nextActiveTab = remaining.find((t) => t.id === cur.activeTabId);
+        return {
+          tabs: remaining,
+          activeTabId: cur.activeTabId,
+        };
+      });
+
+      if (nextActiveTab) {
+        if (nextActiveTab.type === "launcher") {
+          setLauncherFocusNonce((n) => n + 1);
+        }
+        syncParentTabAndDoc(nextActiveTab);
+      }
+    },
+    [syncParentTabAndDoc, updateProjectTabs]
+  );
+
+  const handleRequestCloseTab = useCallback(
+    async (tabId: string) => {
+      const targetTab = currentTabs.find((t) => t.id === tabId);
+      if (!targetTab) return;
+
+      if (targetTab.type === "terminal") {
+        const res = await window.qaDesktop.terminalClose({
+          projectId: projectKey,
+          terminalId: targetTab.terminalId,
+          force: false,
+        });
+        if (!res.closed && res.busy) {
+          if (res.state) {
+            setTerminalStatesByProject((prev) => ({
+              ...prev,
+              [projectKey]: {
+                ...(prev[projectKey] ?? {}),
+                [targetTab.terminalId]: res.state!,
+              },
+            }));
+          }
+          setBusyClosePrompt({
+            projectId: projectKey,
+            tabId: targetTab.id,
+            terminalId: targetTab.terminalId,
+            title: res.state?.title || targetTab.title,
+          });
+          return;
+        }
+
+        clearTerminalClientCache(projectKey, targetTab.terminalId);
+        setTerminalStatesByProject((prev) => {
+          const nextMap = { ...(prev[projectKey] ?? {}) };
+          delete nextMap[targetTab.terminalId];
+          return { ...prev, [projectKey]: nextMap };
+        });
+        removeTabFromProject(projectKey, tabId);
+        return;
+      }
+
+      removeTabFromProject(projectKey, tabId);
+    },
+    [currentTabs, projectKey, removeTabFromProject]
+  );
+
+  const handleConfirmForceCloseBusyTerminal = useCallback(async () => {
+    if (!busyClosePrompt || closingBusyForce) return;
+    const target = busyClosePrompt;
+    setClosingBusyForce(true);
+    try {
+      await window.qaDesktop.terminalClose({
+        projectId: target.projectId,
+        terminalId: target.terminalId,
+        force: true,
+      });
+      clearTerminalClientCache(target.projectId, target.terminalId);
+      setTerminalStatesByProject((prev) => {
+        const nextMap = { ...(prev[target.projectId] ?? {}) };
+        delete nextMap[target.terminalId];
+        return { ...prev, [target.projectId]: nextMap };
+      });
+      setBusyClosePrompt(null);
+      removeTabFromProject(target.projectId, target.tabId);
+    } finally {
+      setClosingBusyForce(false);
+    }
+  }, [busyClosePrompt, closingBusyForce, removeTabFromProject]);
+
+  const handleRenameTerminal = useCallback(
+    async (terminalId: string, nextTitle: string) => {
+      try {
+        const updated = await window.qaDesktop.terminalRename({
+          projectId: projectKey,
+          terminalId,
+          title: nextTitle,
+        });
+        setTerminalStatesByProject((prev) => ({
+          ...prev,
+          [projectKey]: {
+            ...(prev[projectKey] ?? {}),
+            [terminalId]: updated,
+          },
+        }));
+        updateProjectTabs(projectKey, (cur) => ({
+          ...cur,
+          tabs: cur.tabs.map((t) =>
+            t.type === "terminal" && t.terminalId === terminalId
+              ? { ...t, title: updated.title }
+              : t
+          ),
+        }));
+      } catch (err) {
+        onToast(err instanceof Error ? err.message : "重命名终端失败");
+      }
+    },
+    [onToast, projectKey, updateProjectTabs]
+  );
+
+  const handleCreateTerminalFromLauncher = useCallback(async () => {
+    try {
+      const created = await window.qaDesktop.terminalCreate({
+        projectId: projectKey,
+        cwd: activeProject?.rootDir,
+      });
+      setTerminalStatesByProject((prev) => ({
+        ...prev,
+        [projectKey]: {
+          ...(prev[projectKey] ?? {}),
+          [created.terminalId]: created,
+        },
+      }));
+      replaceLauncherOrOpenTab(projectKey, {
+        id: `term:${created.terminalId}`,
+        type: "terminal",
+        terminalId: created.terminalId,
+        title: created.title,
+      });
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "无法创建新终端实例");
+    }
+  }, [activeProject?.rootDir, onToast, projectKey, replaceLauncherOrOpenTab]);
+
+  const handleOpenExistingTerminalFromLauncher = useCallback(
+    (tm: TerminalSessionState) => {
+      replaceLauncherOrOpenTab(projectKey, {
+        id: `term:${tm.terminalId}`,
+        type: "terminal",
+        terminalId: tm.terminalId,
+        title: tm.title,
+      });
+    },
+    [projectKey, replaceLauncherOrOpenTab]
+  );
+
+  const handleOpenBrowserFromLauncher = useCallback(
+    async (rawUrl?: string) => {
+      setVisitedBrowser(true);
+      replaceLauncherOrOpenTab(projectKey, {
+        id: "browser",
+        type: "browser",
+        title: "浏览器",
+      });
+      if (rawUrl?.trim()) {
+        const navRes = await window.qaDesktop.browserNavigate({
+          projectId: projectKey,
+          rawUrl: rawUrl.trim(),
+        });
+        if (!navRes.ok && navRes.error && !navRes.state.loadError) {
+          onToast(navRes.error);
         }
       }
     },
-    [activeProject?.id, onSelectReportPath, selectedReportPath]
+    [onToast, projectKey, replaceLauncherOrOpenTab]
   );
 
-  // Clear local document content immediately when switching projects so previous project's doc never lingers
-  useEffect(() => {
-    const nextKind = selectedReportPath
-      ? inferDocKindFromPath(selectedReportPath)
-      : "reports";
-    setDocKind(nextKind);
-    setReports([]);
-    setCurrentReportPath(selectedReportPath);
-    setReportContent("");
-    setLightboxImage(null);
-    lastSyncedExternalPathRef.current = selectedReportPath;
-  }, [activeProject?.id]);
-
-  useEffect(() => {
-    if (open && activeTab === "report") {
-      const hasPendingExternalSync =
-        Boolean(selectedReportPath) &&
-        (reportReloadNonce !== lastHandledReloadNonceRef.current ||
-          selectedReportPath !== lastSyncedExternalPathRef.current);
-      if (hasPendingExternalSync) {
+  const handleOpenDocsEntryFromLauncher = useCallback(
+    (latestDoc: LauncherDocAsset | null) => {
+      if (latestDoc) {
+        replaceLauncherOrOpenTab(projectKey, {
+          id: `doc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          type: "doc",
+          filePath: latestDoc.filePath,
+          docKind: latestDoc.docKind,
+          title: formatDocTabTitle(latestDoc.filePath, latestDoc.docKind),
+          reloadNonce: 0,
+        });
         return;
       }
-      const preferred =
-        selectedReportPath && inferDocKindFromPath(selectedReportPath) === docKind
-          ? selectedReportPath
-          : currentReportPath && inferDocKindFromPath(currentReportPath) === docKind
-            ? currentReportPath
-            : null;
-      void loadDocsForKind(docKind, preferred, false);
-    }
-  }, [open, activeTab, activeProject?.id]);
 
-  // Sync `docKind` and force reload whenever `selectedReportPath` or `reportReloadNonce` changes
-  useEffect(() => {
-    const nonceChanged = reportReloadNonce !== lastHandledReloadNonceRef.current;
-    const pathChanged =
-      Boolean(selectedReportPath) &&
-      selectedReportPath !== lastSyncedExternalPathRef.current;
+      // When 0 docs exist on disk, focus an existing empty doc tab or replace Launcher with an empty-state guide doc tab
+      updateProjectTabs(projectKey, (cur) => {
+        const existingEmptyDoc = cur.tabs.find((t) => t.type === "doc" && !t.filePath);
+        const activeIdx = cur.tabs.findIndex((t) => t.id === cur.activeTabId);
+        const activeIsLauncher =
+          activeIdx >= 0 && cur.tabs[activeIdx]?.type === "launcher";
 
-    if (nonceChanged) {
-      lastHandledReloadNonceRef.current = reportReloadNonce;
-    }
+        if (existingEmptyDoc) {
+          const nextTabs = [...cur.tabs];
+          if (activeIsLauncher && existingEmptyDoc.id !== cur.tabs[activeIdx].id) {
+            nextTabs.splice(activeIdx, 1);
+          }
+          return { tabs: nextTabs, activeTabId: existingEmptyDoc.id };
+        }
 
-    if (selectedReportPath && (nonceChanged || pathChanged)) {
-      lastSyncedExternalPathRef.current = selectedReportPath;
-      evictWorkspaceImageCacheForDoc(selectedReportPath);
-      setImgRefreshNonce((n) => n + 1);
-      const inferred = inferDocKindFromPath(selectedReportPath);
-      if (inferred !== docKind) {
-        setDocKind(inferred);
-      }
-      if (open && activeTab === "report") {
-        void loadDocsForKind(inferred, selectedReportPath, true);
-      }
-    }
-  }, [activeTab, docKind, loadDocsForKind, open, reportReloadNonce, selectedReportPath]);
+        const emptyTab: WorkPanelTabItem = {
+          id: `doc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          type: "doc",
+          filePath: null,
+          docKind: "reports",
+          title: "报告与用例",
+          reloadNonce: 0,
+        };
+        if (activeIsLauncher) {
+          const nextTabs = [...cur.tabs];
+          nextTabs[activeIdx] = emptyTab;
+          return { tabs: nextTabs, activeTabId: emptyTab.id };
+        }
+        return { tabs: [...cur.tabs, emptyTab], activeTabId: emptyTab.id };
+      });
+      onChangeTab("report");
+    },
+    [onChangeTab, projectKey, replaceLauncherOrOpenTab, updateProjectTabs]
+  );
 
-  const handleSwitchDocKind = async (nextKind: WorkspaceDocKind) => {
-    setDocKind(nextKind);
-    await loadDocsForKind(nextKind, null, true);
-  };
-
-  const handleManualRefresh = async () => {
-    workspaceImageDataUrlCache.clear();
-    setImgRefreshNonce((n) => n + 1);
-    await loadDocsForKind(docKind, currentReportPath, true);
-  };
-
-  const markdownComponents = useMemo<Components>(
-    () => ({
-      pre: MarkdownCodeBlock,
-      img: ({ src, alt, title }) => (
-        <WorkspaceMarkdownImage
-          src={src}
-          alt={alt}
-          title={title}
-          markdownFilePath={currentReportPath}
-          refreshNonce={imgRefreshNonce}
-          onZoom={(img) => setLightboxImage(img)}
-        />
-      ),
-    }),
-    [currentReportPath, imgRefreshNonce]
+  const handleOpenDocFileFromLauncher = useCallback(
+    (doc: LauncherDocAsset) => {
+      replaceLauncherOrOpenTab(projectKey, {
+        id: `doc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        type: "doc",
+        filePath: doc.filePath,
+        docKind: doc.docKind,
+        title: formatDocTabTitle(doc.filePath, doc.docKind),
+        reloadNonce: 0,
+      });
+    },
+    [projectKey, replaceLauncherOrOpenTab]
   );
 
   const computeMaxAllowedWidth = () =>
-    Math.max(MIN_DRAWER_WIDTH, window.innerWidth - leftOccupiedWidth - CENTER_PANE_MIN_WIDTH);
+    Math.max(
+      MIN_DRAWER_WIDTH,
+      window.innerWidth - leftOccupiedWidth - CENTER_PANE_MIN_WIDTH
+    );
 
   const startDragResize = (e: React.MouseEvent) => {
     if (!open || maximized) return;
@@ -427,7 +916,10 @@ export const WorkPanelRight: React.FC<WorkPanelRightProps> = ({
     const onMove = (moveEv: MouseEvent) => {
       const maxAllowed = computeMaxAllowedWidth();
       const delta = startX - moveEv.clientX;
-      const clamped = Math.max(MIN_DRAWER_WIDTH, Math.min(maxAllowed, startWidth + delta));
+      const clamped = Math.max(
+        MIN_DRAWER_WIDTH,
+        Math.min(maxAllowed, startWidth + delta)
+      );
       onResizeWidth(clamped);
     };
 
@@ -444,23 +936,50 @@ export const WorkPanelRight: React.FC<WorkPanelRightProps> = ({
   const handleResetWidth = () => {
     if (!open || maximized) return;
     const maxAllowed = computeMaxAllowedWidth();
-    onResizeWidth(Math.max(MIN_DRAWER_WIDTH, Math.min(maxAllowed, DEFAULT_DRAWER_WIDTH)));
+    onResizeWidth(
+      Math.max(MIN_DRAWER_WIDTH, Math.min(maxAllowed, DEFAULT_DRAWER_WIDTH))
+    );
   };
 
-  const handleExport = async (format: "md" | "html") => {
-    if (!currentReportPath) return;
-    const res = await window.qaDesktop.exportReport({
-      filePath: currentReportPath,
-      format,
-    });
-    if (res.savedPath) {
-      const label = docKind === "cases" ? "测试用例清单" : "测试报告";
-      onToast(`${label}已导出至：${res.savedPath}`);
-    }
-  };
+  const hasBrowserTab = useMemo(
+    () => currentTabs.some((t) => t.type === "browser"),
+    [currentTabs]
+  );
+  const isBrowserActive = activeTabItem?.type === "browser";
+  const shouldMountBrowser = visitedBrowser || hasBrowserTab;
 
-  const shouldMountBrowser = visitedBrowser || (open && activeTab === "browser");
-  const shouldMountTerminal = visitedTerminal || (open && activeTab === "terminal");
+  const openTerminalTabs = useMemo(
+    () =>
+      currentTabs.filter(
+        (t): t is Extract<WorkPanelTabItem, { type: "terminal" }> =>
+          t.type === "terminal"
+      ),
+    [currentTabs]
+  );
+
+  const openDocTabs = useMemo(
+    () =>
+      currentTabs.filter(
+        (t): t is Extract<WorkPanelTabItem, { type: "doc" }> => t.type === "doc"
+      ),
+    [currentTabs]
+  );
+
+  const openTerminalIdSet = useMemo(
+    () => new Set(openTerminalTabs.map((t) => t.terminalId)),
+    [openTerminalTabs]
+  );
+
+  const openDocPathSet = useMemo(
+    () =>
+      new Set(
+        openDocTabs
+          .map((t) => t.filePath)
+          .filter((p): p is string => Boolean(p))
+      ),
+    [openDocTabs]
+  );
+
   const maxWidthCss = `calc(100vw - ${leftOccupiedWidth + CENTER_PANE_MIN_WIDTH}px)`;
 
   return (
@@ -500,294 +1019,169 @@ export const WorkPanelRight: React.FC<WorkPanelRightProps> = ({
               }
         }
       >
-        <div className="work-panel-header drag">
-          <div className="work-panel-tabs no-drag">
-            <button
-              type="button"
-              className={`work-panel-tab ${activeTab === "browser" ? "active" : ""}`}
-              onClick={() => onChangeTab("browser")}
-            >
-              <Globe size={12.5} /> 浏览器
-            </button>
-            <button
-              type="button"
-              className={`work-panel-tab ${activeTab === "terminal" ? "active" : ""}`}
-              onClick={() => onChangeTab("terminal")}
-            >
-              <Terminal size={12.5} /> 终端
-            </button>
-            <button
-              type="button"
-              className={`work-panel-tab ${activeTab === "report" ? "active" : ""}`}
-              onClick={() => onChangeTab("report")}
-            >
-              <FileText size={12.5} /> 报告与用例
-            </button>
+        <WorkPanelTabBar
+          isMac={isMac}
+          isWindowMaximized={isWindowMaximized}
+          maximized={maximized}
+          tabs={currentTabs}
+          activeTabId={activeTabItem?.id ?? ""}
+          terminalStatesById={terminalStatesByProject[projectKey] ?? {}}
+          onSelectTab={handleSelectTab}
+          onRequestCloseTab={(tid) => void handleRequestCloseTab(tid)}
+          onOpenLauncher={handleOpenLauncher}
+          onRenameTerminal={handleRenameTerminal}
+          onToggleMaximize={onToggleMaximize}
+          onCloseDrawer={onClose}
+        />
+
+        {busyClosePrompt && busyClosePrompt.projectId === projectKey && (
+          <div className="work-panel-busy-guard" role="alert">
+            <div className="work-panel-busy-guard-text">
+              <AlertTriangle size={13.5} className="work-panel-busy-guard-icon" />
+              <span>
+                终端「{busyClosePrompt.title}」正在运行活跃子进程，确认终止子进程树并关闭标签？
+              </span>
+            </div>
+            <div className="work-panel-busy-guard-actions">
+              <button
+                type="button"
+                className="work-panel-busy-cancel-btn"
+                disabled={closingBusyForce}
+                onClick={() => setBusyClosePrompt(null)}
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                className="work-panel-busy-confirm-btn"
+                disabled={closingBusyForce}
+                onClick={() => void handleConfirmForceCloseBusyTerminal()}
+              >
+                {closingBusyForce ? "终止中…" : "终止并关闭"}
+              </button>
+            </div>
           </div>
+        )}
 
-          <div className="work-panel-actions no-drag">
-            <button
-              type="button"
-              className="icon-btn"
-              title={maximized ? "还原抽屉宽度" : "最大化工作面板"}
-              onClick={onToggleMaximize}
-            >
-              {maximized ? <Minimize2 size={13.5} /> : <Maximize2 size={13.5} />}
-            </button>
-            <button
-              type="button"
-              className="icon-btn"
-              title="收起工作台面板 (Cmd/Ctrl+J)"
-              onClick={onClose}
-            >
-              <PanelRightClose size={15} />
-            </button>
+        <div className="work-panel-sheet-wrap">
+          <div className="work-panel-sheet">
+            {shouldMountBrowser && (
+              <div
+                className="work-panel-tab-pane"
+                hidden={!isBrowserActive}
+                style={{
+                  display: isBrowserActive ? "flex" : "none",
+                  flex: 1,
+                  minHeight: 0,
+                  flexDirection: "column",
+                }}
+              >
+                <BrowserStageView
+                  activeProject={activeProject}
+                  isVisible={open && isBrowserActive}
+                  onSwitchToTerminal={() =>
+                    void ensureTerminalTabMountedAndFocused(
+                      projectKey,
+                      activeProject?.rootDir
+                    )
+                  }
+                  onToast={onToast}
+                />
+              </div>
+            )}
 
-            {!isMac && (
-              <div className="window-controls-bar">
-                <button
-                  type="button"
-                  className="win-ctrl-btn"
-                  title="最小化"
-                  onClick={() => void window.qaDesktop.minimizeWindow()}
+            {openTerminalTabs.map((tab) => {
+              const isTabActive = activeTabItem?.id === tab.id;
+              return (
+                <div
+                  key={`${projectKey}::${tab.terminalId}`}
+                  className="work-panel-tab-pane"
+                  hidden={!isTabActive}
+                  style={{
+                    display: isTabActive ? "flex" : "none",
+                    flex: 1,
+                    minHeight: 0,
+                    flexDirection: "column",
+                  }}
                 >
-                  <Minus size={14} />
-                </button>
-                <button
-                  type="button"
-                  className="win-ctrl-btn"
-                  title={isWindowMaximized ? "还原窗口" : "最大化窗口"}
-                  onClick={() => void window.qaDesktop.toggleMaximizeWindow()}
+                  <TerminalView
+                    activeProject={activeProject}
+                    terminalId={tab.terminalId}
+                    isActive={open && isTabActive}
+                    onCommandSubmitted={() =>
+                      scheduleRefreshProjectTerminals(projectKey)
+                    }
+                    onToast={onToast}
+                  />
+                </div>
+              );
+            })}
+
+            {openDocTabs.map((tab) => {
+              const isTabActive = activeTabItem?.id === tab.id;
+              return (
+                <div
+                  key={tab.id}
+                  className="work-panel-tab-pane"
+                  hidden={!isTabActive}
+                  style={{
+                    display: isTabActive ? "flex" : "none",
+                    flex: 1,
+                    minHeight: 0,
+                    flexDirection: "column",
+                  }}
                 >
-                  {isWindowMaximized ? <Copy size={12} /> : <Square size={12} />}
-                </button>
-                <button
-                  type="button"
-                  className="win-ctrl-btn close"
-                  title="关闭窗口"
-                  onClick={() => void window.qaDesktop.closeWindow()}
-                >
-                  <X size={15} />
-                </button>
+                  <WorkPanelDocView
+                    activeProject={activeProject}
+                    initialFilePath={tab.filePath}
+                    initialDocKind={tab.docKind}
+                    reloadNonce={tab.reloadNonce}
+                    isActive={open && isTabActive}
+                    onDocResolved={({ filePath, docKind, title }) => {
+                      updateProjectTabs(projectKey, (cur) => ({
+                        ...cur,
+                        tabs: cur.tabs.map((item) =>
+                          item.id === tab.id && item.type === "doc"
+                            ? {
+                                ...item,
+                                filePath,
+                                docKind,
+                                title,
+                              }
+                            : item
+                        ),
+                      }));
+                      if (isTabActive) {
+                        onSelectReportPath(filePath);
+                      }
+                    }}
+                    onToast={onToast}
+                  />
+                </div>
+              );
+            })}
+
+            {activeTabItem?.type === "launcher" && (
+              <div className="work-panel-tab-pane" style={{ display: "flex" }}>
+                <WorkPanelLauncherView
+                  activeProject={activeProject}
+                  isActive={open && activeTabItem.type === "launcher"}
+                  focusNonce={launcherFocusNonce}
+                  openTerminalIds={openTerminalIdSet}
+                  openDocPaths={openDocPathSet}
+                  isBrowserTabOpen={hasBrowserTab}
+                  browserCurrentUrl={browserUrlByProject[projectKey]}
+                  onCreateTerminal={handleCreateTerminalFromLauncher}
+                  onOpenExistingTerminal={handleOpenExistingTerminalFromLauncher}
+                  onOpenBrowser={handleOpenBrowserFromLauncher}
+                  onOpenDocsEntry={handleOpenDocsEntryFromLauncher}
+                  onOpenDocFile={handleOpenDocFileFromLauncher}
+                />
               </div>
             )}
           </div>
         </div>
-
-        <div className={`work-panel-body ${activeTab !== "report" ? "flush" : ""}`}>
-          {shouldMountBrowser && (
-            <div
-              style={{
-                display: activeTab === "browser" ? "flex" : "none",
-                flex: 1,
-                minHeight: 0,
-                flexDirection: "column",
-              }}
-            >
-              <BrowserStageView
-                activeProject={activeProject}
-                isVisible={open && activeTab === "browser"}
-                onSwitchToTerminal={() => onChangeTab("terminal")}
-                onToast={onToast}
-              />
-            </div>
-          )}
-
-          {shouldMountTerminal && (
-            <div
-              style={{
-                display: activeTab === "terminal" ? "flex" : "none",
-                flex: 1,
-                minHeight: 0,
-                flexDirection: "column",
-              }}
-            >
-              <TerminalView activeProject={activeProject} onToast={onToast} />
-            </div>
-          )}
-
-          {activeTab === "report" && (
-            <>
-              <div className="work-panel-report-toolbar">
-                <div className="work-panel-doc-seg" role="tablist" aria-label="文档分类">
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={docKind === "reports"}
-                    className={`work-panel-doc-seg-btn ${docKind === "reports" ? "active" : ""}`}
-                    onClick={() => void handleSwitchDocKind("reports")}
-                  >
-                    测试报告
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={docKind === "cases"}
-                    className={`work-panel-doc-seg-btn ${docKind === "cases" ? "active" : ""}`}
-                    onClick={() => void handleSwitchDocKind("cases")}
-                  >
-                    测试用例
-                  </button>
-                </div>
-
-                <ThemedSelectDropdown
-                  variant="field"
-                  className="work-panel-doc-dropdown"
-                  value={currentReportPath ?? ""}
-                  options={reports.map((r) => ({
-                    value: r.filePath,
-                    label: r.name,
-                  }))}
-                  emptyLabel={
-                    docKind === "cases"
-                      ? "暂无已落盘用例 (cases/)"
-                      : "暂无已落盘报告 (reports/)"
-                  }
-                  title={
-                    currentReportPath
-                      ? (reports.find((r) => r.filePath === currentReportPath)?.name ??
-                        currentReportPath)
-                      : docKind === "cases"
-                        ? "选择测试用例文档"
-                        : "选择测试报告文档"
-                  }
-                  ariaLabel={
-                    docKind === "cases" ? "选择测试用例文档" : "选择测试报告文档"
-                  }
-                  popoverMinWidth={240}
-                  onChange={(p) => {
-                    if (!p) return;
-                    void window.qaDesktop.readReport(p).then((loaded) => {
-                      setCurrentReportPath(loaded.filePath);
-                      setReportContent(loaded.content);
-                      lastSyncedExternalPathRef.current = loaded.filePath;
-                      onSelectReportPath(loaded.filePath);
-                    });
-                  }}
-                />
-
-                <button
-                  type="button"
-                  className="icon-btn"
-                  title={docKind === "cases" ? "刷新用例列表" : "刷新报告列表"}
-                  onClick={() => void handleManualRefresh()}
-                >
-                  <RefreshCw size={13} />
-                </button>
-
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  disabled={!currentReportPath}
-                  onClick={() => void handleExport("md")}
-                  title="导出 Markdown (.md)"
-                >
-                  <Download size={12} /> .md
-                </button>
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  disabled={!currentReportPath}
-                  onClick={() => void handleExport("html")}
-                  title="导出单文件图文 HTML (.html)"
-                >
-                  <Download size={12} /> .html
-                </button>
-              </div>
-
-              {reportContent ? (
-                <div
-                  className="work-panel-report-card prose-markdown"
-                  data-quote-zone="report"
-                >
-                  <ReactMarkdown
-                    remarkPlugins={[remarkGfm]}
-                    components={markdownComponents}
-                    urlTransform={(url, key, node) => {
-                      if (
-                        key === "src" &&
-                        node.tagName === "img" &&
-                        (/^file:\/\//i.test(url) ||
-                          /^data:image\/(?:png|jpeg|jpg|webp|gif|svg\+xml);base64,/i.test(url))
-                      ) {
-                        return url;
-                      }
-                      return defaultUrlTransform(url);
-                    }}
-                  >
-                    {reportContent}
-                  </ReactMarkdown>
-                </div>
-              ) : docKind === "cases" ? (
-                <div className="work-panel-stage-placeholder">
-                  <ClipboardList size={28} style={{ color: "var(--ds-accent)" }} />
-                  <div style={{ fontWeight: 600, fontSize: 14 }}>
-                    中文《测试用例清单》持久预览与导出
-                  </div>
-                  <div
-                    style={{
-                      fontSize: 12.5,
-                      color: "var(--ds-text-secondary)",
-                      lineHeight: 1.6,
-                    }}
-                  >
-                    在对话中使用 <code>/contract-review</code> 拟定带 <code>TC-UI-xxx</code> /{" "}
-                    <code>TC-API-xxx</code> 编号的中文用例并经确认后，将自动落盘至{" "}
-                    <code>qa-workspace/projects/&lt;项目&gt;/cases/</code>{" "}
-                    跨会话持久复用，支持一键导出 <code>.md</code> 与单文件 <code>.html</code>。
-                  </div>
-                </div>
-              ) : (
-                <div className="work-panel-stage-placeholder">
-                  <FileText size={28} style={{ color: "var(--ds-accent)" }} />
-                  <div style={{ fontWeight: 600, fontSize: 14 }}>
-                    结构化《测试报告》预览与单文件图文导出
-                  </div>
-                  <div
-                    style={{
-                      fontSize: 12.5,
-                      color: "var(--ds-text-secondary)",
-                      lineHeight: 1.6,
-                    }}
-                  >
-                    当模型将测试报告写入 <code>qa-workspace/projects/&lt;项目&gt;/reports/</code>{" "}
-                    时，本抽屉自动滑出展示（支持渲染 <code>evidence/</code>{" "}
-                    本地截图并点击全屏放大），支持一键导出 <code>.md</code> 与内嵌 Base64 截图的单文件{" "}
-                    <code>.html</code>。
-                  </div>
-                </div>
-              )}
-            </>
-          )}
-        </div>
       </div>
-
-      {lightboxImage && (
-        <div
-          className="attachment-lightbox-backdrop"
-          onClick={() => setLightboxImage(null)}
-        >
-          <div
-            className="attachment-lightbox-panel"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <button
-              type="button"
-              className="attachment-lightbox-close"
-              aria-label="关闭原图预览"
-              onClick={() => setLightboxImage(null)}
-            >
-              <X size={16} />
-            </button>
-            <img
-              src={lightboxImage.dataUrl}
-              alt={lightboxImage.name}
-              className="attachment-lightbox-img"
-            />
-            <div className="attachment-lightbox-caption">{lightboxImage.name}</div>
-          </div>
-        </div>
-      )}
     </aside>
   );
 };

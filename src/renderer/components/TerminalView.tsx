@@ -153,40 +153,73 @@ interface TerminalEntry {
 
 const MAX_TERMINAL_ENTRIES = 500;
 const MAX_CMD_HISTORY = 100;
+const DEFAULT_TERMINAL_ID = "term-1";
+
+const historyByCompositeKey = new Map<string, string[]>();
+const cmdDraftByCompositeKey = new Map<string, string>();
+const scrollTopByCompositeKey = new Map<string, number>();
+
+export function clearTerminalClientCache(projectKey: string, terminalId: string): void {
+  const compositeKey = `${projectKey}::${terminalId}`;
+  historyByCompositeKey.delete(compositeKey);
+  cmdDraftByCompositeKey.delete(compositeKey);
+  scrollTopByCompositeKey.delete(compositeKey);
+}
 
 interface TerminalViewProps {
   activeProject: ProjectProfile | null;
+  terminalId?: string;
+  isActive?: boolean;
+  onCommandSubmitted?: () => void;
   onToast: (msg: string) => void;
 }
 
 export const TerminalView: React.FC<TerminalViewProps> = ({
   activeProject,
+  terminalId = DEFAULT_TERMINAL_ID,
+  isActive = true,
+  onCommandSubmitted,
   onToast,
 }) => {
   const projectKey = activeProject?.id ?? "_unbound";
+  const resolvedTerminalId = terminalId || DEFAULT_TERMINAL_ID;
+  const compositeKey = `${projectKey}::${resolvedTerminalId}`;
+
   const activeProjectKeyRef = useRef(projectKey);
   activeProjectKeyRef.current = projectKey;
+  const activeTerminalIdRef = useRef(resolvedTerminalId);
+  activeTerminalIdRef.current = resolvedTerminalId;
+  const activeCompositeKeyRef = useRef(compositeKey);
+  activeCompositeKeyRef.current = compositeKey;
 
   const [termState, setTermState] = useState<TerminalSessionState | null>(null);
   const [entries, setEntries] = useState<TerminalEntry[]>([]);
-  const [cmdText, setCmdText] = useState("");
-  const [history, setHistory] = useState<string[]>([]);
+  const [cmdText, setCmdText] = useState(
+    () => cmdDraftByCompositeKey.get(compositeKey) ?? ""
+  );
+  const [history, setHistory] = useState<string[]>(
+    () => historyByCompositeKey.get(compositeKey) ?? []
+  );
   const [historyCursor, setHistoryCursor] = useState<number>(-1);
   const draftBeforeHistoryRef = useRef<string>("");
-
-  const historyByProjectRef = useRef<Record<string, string[]>>({});
-  const cmdDraftByProjectRef = useRef<Record<string, string>>({});
-  const lastSeqByProjectRef = useRef<Record<string, number>>({});
+  const lastSeqByCompositeRef = useRef<Record<string, number>>({});
 
   const entrySeqRef = useRef(0);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const cmdInputRef = useRef<HTMLInputElement | null>(null);
 
   const appendLiveChunk = useCallback((chunk: TerminalOutputChunk) => {
-    if (chunk.projectId !== activeProjectKeyRef.current) return;
-    const prevSeq = lastSeqByProjectRef.current[chunk.projectId] ?? 0;
+    const chunkTermId = chunk.terminalId || DEFAULT_TERMINAL_ID;
+    if (
+      chunk.projectId !== activeProjectKeyRef.current ||
+      chunkTermId !== activeTerminalIdRef.current
+    ) {
+      return;
+    }
+    const compKey = `${chunk.projectId}::${chunkTermId}`;
+    const prevSeq = lastSeqByCompositeRef.current[compKey] ?? 0;
     if (chunk.seq <= prevSeq) return;
-    lastSeqByProjectRef.current[chunk.projectId] = chunk.seq;
+    lastSeqByCompositeRef.current[compKey] = chunk.seq;
 
     if (chunk.data.includes("\x1b[2J") || chunk.data.includes("\x1bc")) {
       setEntries([]);
@@ -204,7 +237,7 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
   }, []);
 
   const hydrateBufferedOutput = useCallback(
-    (targetProjectKey: string, chunks: TerminalOutputChunk[]) => {
+    (targetCompositeKey: string, chunks: TerminalOutputChunk[]) => {
       let maxSeq = 0;
       const rebuilt: TerminalEntry[] = [];
       for (const ch of chunks) {
@@ -221,7 +254,7 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
           spans,
         });
       }
-      lastSeqByProjectRef.current[targetProjectKey] = maxSeq;
+      lastSeqByCompositeRef.current[targetCompositeKey] = maxSeq;
       setEntries(
         rebuilt.length > MAX_TERMINAL_ENTRIES
           ? rebuilt.slice(rebuilt.length - MAX_TERMINAL_ENTRIES)
@@ -234,7 +267,11 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
   // Subscribe once to main-process terminal streams
   useEffect(() => {
     const unsubState = window.qaDesktop.onTerminalState((st) => {
-      if (st.projectId === activeProjectKeyRef.current) {
+      const stTermId = st.terminalId || DEFAULT_TERMINAL_ID;
+      if (
+        st.projectId === activeProjectKeyRef.current &&
+        stTermId === activeTerminalIdRef.current
+      ) {
         setTermState(st);
       }
     });
@@ -248,40 +285,54 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
     };
   }, [appendLiveChunk]);
 
-  // Switch active project terminal view & replay main-process ring buffer losslessly
+  // Switch active project/terminal view & replay main-process ring buffer losslessly
   useEffect(() => {
     let cancelled = false;
-    setHistory(historyByProjectRef.current[projectKey] ?? []);
-    setCmdText(cmdDraftByProjectRef.current[projectKey] ?? "");
+    setHistory(historyByCompositeKey.get(compositeKey) ?? []);
+    setCmdText(cmdDraftByCompositeKey.get(compositeKey) ?? "");
     setHistoryCursor(-1);
     draftBeforeHistoryRef.current = "";
 
-    void window.qaDesktop.terminalGetState(projectKey).then(async (st) => {
-      if (cancelled || activeProjectKeyRef.current !== projectKey) return;
-      setTermState(st);
-      hydrateBufferedOutput(projectKey, st.bufferedOutput ?? []);
-      if (!st.running) {
-        const started = await window.qaDesktop.terminalStart({
-          projectId: projectKey,
-          cwd: activeProject?.rootDir,
-        });
-        if (!cancelled && activeProjectKeyRef.current === projectKey) {
-          setTermState(started);
-          hydrateBufferedOutput(projectKey, started.bufferedOutput ?? []);
+    void window.qaDesktop
+      .terminalGetState(projectKey, resolvedTerminalId)
+      .then(async (st) => {
+        if (cancelled || activeCompositeKeyRef.current !== compositeKey) return;
+        setTermState(st);
+        hydrateBufferedOutput(compositeKey, st.bufferedOutput ?? []);
+        if (!st.running) {
+          const started = await window.qaDesktop.terminalStart({
+            projectId: projectKey,
+            terminalId: resolvedTerminalId,
+            cwd: activeProject?.rootDir,
+          });
+          if (!cancelled && activeCompositeKeyRef.current === compositeKey) {
+            setTermState(started);
+            hydrateBufferedOutput(compositeKey, started.bufferedOutput ?? []);
+          }
         }
-      }
-    });
+      });
 
     return () => {
       cancelled = true;
     };
-  }, [activeProject?.rootDir, hydrateBufferedOutput, projectKey]);
+  }, [activeProject?.rootDir, compositeKey, hydrateBufferedOutput, projectKey, resolvedTerminalId]);
 
   useEffect(() => {
-    if (scrollRef.current) {
-      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+    if (!scrollRef.current) return;
+    scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+    scrollTopByCompositeKey.set(compositeKey, scrollRef.current.scrollTop);
+  }, [compositeKey, entries]);
+
+  useEffect(() => {
+    if (!isActive) return;
+    const savedScroll = scrollTopByCompositeKey.get(compositeKey);
+    if (scrollRef.current && savedScroll !== undefined) {
+      scrollRef.current.scrollTop = savedScroll;
     }
-  }, [entries]);
+    if (!window.getSelection()?.toString()) {
+      cmdInputRef.current?.focus();
+    }
+  }, [compositeKey, isActive]);
 
   const promptGlyph =
     termState?.shellId === "pwsh" || termState?.shellId === "powershell"
@@ -292,7 +343,7 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
 
   const updateDraftText = (val: string) => {
     setCmdText(val);
-    cmdDraftByProjectRef.current[projectKey] = val;
+    cmdDraftByCompositeKey.set(compositeKey, val);
   };
 
   const handleRunCommand = async (e: React.FormEvent) => {
@@ -314,7 +365,7 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
           deduped.length > MAX_CMD_HISTORY
             ? deduped.slice(deduped.length - MAX_CMD_HISTORY)
             : deduped;
-        historyByProjectRef.current[projectKey] = capped;
+        historyByCompositeKey.set(compositeKey, capped);
         return capped;
       });
     }
@@ -325,11 +376,16 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
     const echoPrompt = `\x1b[1m\x1b[34m${promptGlyph}\x1b[0m ${raw}\n`;
     const res = await window.qaDesktop.terminalWrite({
       projectId: projectKey,
+      terminalId: resolvedTerminalId,
       data: `${raw}\n`,
       echoPrompt,
     });
     if (!res.ok && res.error) {
       onToast(res.error);
+      return;
+    }
+    if (trimmed) {
+      onCommandSubmitted?.();
     }
   };
 
@@ -337,7 +393,12 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
     if (e.ctrlKey && e.key.toLowerCase() === "c") {
       if (!cmdText) {
         e.preventDefault();
-        void window.qaDesktop.terminalInterrupt(projectKey).then(setTermState);
+        void window.qaDesktop
+          .terminalInterrupt(projectKey, resolvedTerminalId)
+          .then((st) => {
+            setTermState(st);
+            onCommandSubmitted?.();
+          });
       }
       return;
     }
@@ -381,6 +442,7 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
   const handleSwitchShell = async (newShellId: string) => {
     const st = await window.qaDesktop.terminalStart({
       projectId: projectKey,
+      terminalId: resolvedTerminalId,
       shellId: newShellId,
       cwd: activeProject?.rootDir || termState?.cwd,
     });
@@ -391,6 +453,7 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
   const handleRestart = async () => {
     const st = await window.qaDesktop.terminalStart({
       projectId: projectKey,
+      terminalId: resolvedTerminalId,
       shellId: termState?.shellId,
       cwd: activeProject?.rootDir || termState?.cwd,
     });
@@ -401,6 +464,7 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
   return (
     <div
       className="terminal-root"
+      hidden={!isActive}
       onClick={(e) => {
         if (window.getSelection()?.toString()) return;
         const target = e.target instanceof Element ? e.target : null;
@@ -425,8 +489,8 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
               label: sh.label,
             }))}
             emptyLabel="默认 Shell"
-            title="切换当前项目的命令行 Shell"
-            ariaLabel="切换当前项目的命令行 Shell"
+            title="切换当前终端的命令行 Shell"
+            ariaLabel="切换当前终端的命令行 Shell"
             popoverMinWidth={190}
             onChange={(nextShellId) => void handleSwitchShell(nextShellId)}
           />
@@ -439,7 +503,7 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
         <div className="terminal-toolbar-right">
           <span
             className="badge-pill"
-            title="本终端按项目独立隔离，仅供人工启停被测前后端服务，对测试 AI 模型物理不可见"
+            title="本终端按项目与标签独立隔离，仅供人工启停被测前后端服务，对测试 AI 模型物理不可见"
             style={{ fontSize: 10.5 }}
           >
             <ShieldCheck size={11} style={{ color: "var(--ds-status-pass)" }} />
@@ -449,8 +513,15 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
           <button
             type="button"
             className="browser-nav-btn"
-            title="中断当前项目终端进程并清理整棵子进程树 (Ctrl+C)"
-            onClick={() => void window.qaDesktop.terminalInterrupt(projectKey).then(setTermState)}
+            title="中断当前终端进程并清理整棵子进程树 (Ctrl+C)"
+            onClick={() =>
+              void window.qaDesktop
+                .terminalInterrupt(projectKey, resolvedTerminalId)
+                .then((st) => {
+                  setTermState(st);
+                  onCommandSubmitted?.();
+                })
+            }
           >
             <Square size={12.5} />
           </button>
@@ -467,7 +538,7 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
           <button
             type="button"
             className="browser-nav-btn"
-            title="在当前项目根目录重启终端"
+            title="在当前项目根目录重启此终端实例"
             onClick={() => void handleRestart()}
           >
             <RotateCw size={13} />
@@ -475,7 +546,17 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
         </div>
       </div>
 
-      <div ref={scrollRef} className="terminal-output-scroll">
+      <div
+        ref={scrollRef}
+        className="terminal-output-scroll"
+        data-quote-zone="terminal"
+        hidden={!isActive}
+        onScroll={() => {
+          if (scrollRef.current) {
+            scrollTopByCompositeKey.set(compositeKey, scrollRef.current.scrollTop);
+          }
+        }}
+      >
         {entries.map((entry) => (
           <span
             key={entry.id}

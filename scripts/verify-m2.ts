@@ -32,7 +32,8 @@ import {
   projectSessionTranscript,
 } from "../src/main/transcript-projector.js";
 import { parseAnsiToSpans } from "../src/renderer/components/TerminalView.js";
-import type { BrowserAgentActionEvent } from "../src/shared/ipc-types.js";
+import { detectDirectNavigableUrl } from "../src/renderer/components/WorkPanelLauncherView.js";
+import type { BrowserAgentActionEvent, TerminalSessionState } from "../src/shared/ipc-types.js";
 import {
   inferApiFromBaseUrl,
   normalizeProviderBaseUrl,
@@ -344,16 +345,37 @@ async function main(): Promise<void> {
     assert.equal(mcpCfg.exposure, "direct");
     assert.equal(mcpCfg.toolExposure.browser_run_code_unsafe, "hidden");
 
+    assert.equal(detectDirectNavigableUrl("http://localhost:5173"), "http://localhost:5173");
+    assert.equal(detectDirectNavigableUrl("localhost:3000/login"), "localhost:3000/login");
+    assert.equal(detectDirectNavigableUrl("127.0.0.1:8080/api"), "127.0.0.1:8080/api");
+    assert.equal(detectDirectNavigableUrl("dev.internal:9000"), "dev.internal:9000");
+    assert.equal(detectDirectNavigableUrl("订单结算测试报告.md"), null);
+    assert.equal(detectDirectNavigableUrl("TC-UI-001"), null);
+
     const termChunksByProj: Record<string, string[]> = {};
+    const termChunksByCompKey: Record<string, string[]> = {};
+    const emittedStates: TerminalSessionState[] = [];
     terminalHub = new TerminalShellHub(sutDir, {
-      onStateChanged: () => {},
+      onStateChanged: (st) => {
+        emittedStates.push(st);
+      },
       onOutput: (chunk) => {
         termChunksByProj[chunk.projectId] ??= [];
         termChunksByProj[chunk.projectId].push(chunk.data);
+        const compKey = `${chunk.projectId}::${chunk.terminalId}`;
+        termChunksByCompKey[compKey] ??= [];
+        termChunksByCompKey[compKey].push(chunk.data);
       },
     });
     terminalHub.configureProjectCwd(project.id, sutDir);
     terminalHub.configureProjectCwd(projectB.id, sutDirB);
+
+    // Initially, `list()` returns `[]` without blindly pre-spawning idle processes
+    assert.deepEqual(
+      terminalHub.list(project.id),
+      [],
+      "list(projectId) must return [] before any terminal instance is created"
+    );
 
     const termStateA = await terminalHub.start({ projectId: project.id, cwd: sutDir });
     const termStateB = await terminalHub.start({ projectId: projectB.id, cwd: sutDirB });
@@ -452,6 +474,171 @@ async function main(): Promise<void> {
       terminalHub.hasActiveSubprocess(),
       false,
       "After stop(), terminalHub.hasActiveSubprocess() must return to false"
+    );
+
+    // 3b. Multi-instance terminal pool (`feat/multi-terminal-tabs`):
+    //     create 2nd independent PID instance in same project, isolated output streams,
+    //     rename, busy-close guard (`force: false` -> `{ closed: false, busy: true }`),
+    //     forced close (`force: true` -> kills process tree & removes instance),
+    //     and `disposeProject` cleaning up ALL instances under the project.
+    const restartedTerm1 = await terminalHub.start({ projectId: project.id, cwd: sutDir });
+    assert.equal(restartedTerm1.terminalId, "term-1");
+    assert.equal(restartedTerm1.title, "终端 1");
+    assert.equal(restartedTerm1.running, true);
+
+    const createdTerm2 = await terminalHub.create({ projectId: project.id, cwd: sutDir });
+    assert.equal(createdTerm2.terminalId, "term-2");
+    assert.equal(createdTerm2.title, "终端 2");
+    assert.equal(createdTerm2.running, true);
+    assert.ok(createdTerm2.pid && restartedTerm1.pid);
+    assert.notEqual(
+      createdTerm2.pid,
+      restartedTerm1.pid,
+      "Same-project 2nd terminal must spawn an independent OS PID"
+    );
+
+    await terminalHub.write({
+      projectId: project.id,
+      terminalId: "term-1",
+      data: 'echo "MULTI_TERM_ONE_ONLY=111"\n',
+    });
+    await terminalHub.write({
+      projectId: project.id,
+      terminalId: "term-2",
+      data: 'echo "MULTI_TERM_TWO_ONLY=222"\n',
+    });
+
+    const compKeyA1 = `${project.id}::term-1`;
+    const compKeyA2 = `${project.id}::term-2`;
+    const deadlineMultiOut = Date.now() + 4500;
+    while (
+      Date.now() < deadlineMultiOut &&
+      (!(termChunksByCompKey[compKeyA1]?.join("") ?? "").includes("MULTI_TERM_ONE_ONLY=111") ||
+        !(termChunksByCompKey[compKeyA2]?.join("") ?? "").includes("MULTI_TERM_TWO_ONLY=222"))
+    ) {
+      await new Promise((r) => setTimeout(r, 60));
+    }
+
+    const bufTerm1 = terminalHub
+      .getState(project.id, "term-1")
+      .bufferedOutput.map((c) => c.data)
+      .join("");
+    const bufTerm2 = terminalHub
+      .getState(project.id, "term-2")
+      .bufferedOutput.map((c) => c.data)
+      .join("");
+    assert.ok(bufTerm1.includes("MULTI_TERM_ONE_ONLY=111"));
+    assert.ok(
+      !bufTerm1.includes("MULTI_TERM_TWO_ONLY=222"),
+      "term-1 output must never cross-stream from term-2"
+    );
+    assert.ok(bufTerm2.includes("MULTI_TERM_TWO_ONLY=222"));
+    assert.ok(
+      !bufTerm2.includes("MULTI_TERM_ONE_ONLY=111"),
+      "term-2 output must never cross-stream from term-1"
+    );
+    assert.equal(
+      terminalHub.getState(project.id, "term-2").lastCommand,
+      'echo "MULTI_TERM_TWO_ONLY=222"'
+    );
+
+    // Rename `term-2` and verify broadcast + persisted state
+    emittedStates.length = 0;
+    const renamedTerm2 = terminalHub.rename({
+      projectId: project.id,
+      terminalId: "term-2",
+      title: "后端服务 :8080",
+    });
+    assert.equal(renamedTerm2.title, "后端服务 :8080");
+    assert.ok(
+      emittedStates.some(
+        (s) =>
+          s.projectId === project.id &&
+          s.terminalId === "term-2" &&
+          s.title === "后端服务 :8080"
+      ),
+      "rename() must broadcast updated terminal state"
+    );
+
+    // Spawn long-running child subprocess ONLY in `term-2`, verify batch `list()` per-instance accuracy
+    await terminalHub.write({
+      projectId: project.id,
+      terminalId: "term-2",
+      data: 'node -e "setTimeout(()=>{}, 20000)"\n',
+    });
+    let listedTerms = terminalHub.list(project.id);
+    const deadlineTerm2Busy = Date.now() + 4500;
+    while (
+      Date.now() < deadlineTerm2Busy &&
+      !listedTerms.find((t) => t.terminalId === "term-2")?.hasActiveSubprocess
+    ) {
+      await new Promise((r) => setTimeout(r, 70));
+      listedTerms = terminalHub.list(project.id);
+    }
+    assert.equal(listedTerms.length, 2);
+    assert.equal(
+      listedTerms.find((t) => t.terminalId === "term-1")?.hasActiveSubprocess,
+      false,
+      "Idle term-1 must have hasActiveSubprocess === false"
+    );
+    assert.equal(
+      listedTerms.find((t) => t.terminalId === "term-2")?.hasActiveSubprocess,
+      true,
+      "Busy term-2 must have hasActiveSubprocess === true"
+    );
+
+    // Close guard (`force: false`) must block closing busy `term-2`
+    const blockedClose = await terminalHub.close({
+      projectId: project.id,
+      terminalId: "term-2",
+      force: false,
+    });
+    assert.equal(blockedClose.closed, false);
+    assert.equal(blockedClose.busy, true);
+    assert.equal(blockedClose.state?.title, "后端服务 :8080");
+    assert.equal(terminalHub.list(project.id).length, 2, "Blocked close must keep term-2 alive");
+
+    // Forced close (`force: true`) must kill process tree and remove `term-2` from pool
+    const forcedClose = await terminalHub.close({
+      projectId: project.id,
+      terminalId: "term-2",
+      force: true,
+    });
+    assert.deepEqual(forcedClose, { closed: true });
+    const afterForceList = terminalHub.list(project.id);
+    assert.equal(afterForceList.length, 1);
+    assert.equal(afterForceList[0]?.terminalId, "term-1");
+    assert.equal(
+      terminalHub.hasActiveSubprocess(),
+      false,
+      "close({ force: true }) must cleanly terminate the child process tree"
+    );
+
+    // Verify `disposeProject` cleans up ALL multi-terminal instances under the same project
+    const createdTerm3 = await terminalHub.create({ projectId: project.id, cwd: sutDir });
+    assert.equal(createdTerm3.terminalId, "term-3", "Next allocated terminalId must increment monotonically to term-3");
+    await terminalHub.write({
+      projectId: project.id,
+      terminalId: "term-3",
+      data: 'node -e "setTimeout(()=>{}, 20000)"\n',
+    });
+    const deadlineTerm3Busy = Date.now() + 4500;
+    while (Date.now() < deadlineTerm3Busy && !terminalHub.hasActiveSubprocess()) {
+      await new Promise((r) => setTimeout(r, 70));
+    }
+    assert.equal(terminalHub.list(project.id).length, 2);
+    assert.equal(terminalHub.hasActiveSubprocess(), true);
+
+    await terminalHub.disposeProject(project.id);
+    assert.deepEqual(
+      terminalHub.list(project.id),
+      [],
+      "disposeProject must terminate and remove ALL terminal instances for that project"
+    );
+    assert.equal(
+      terminalHub.hasActiveSubprocess(),
+      false,
+      "disposeProject must leave 0 orphaned subprocesses across all project terminals"
     );
 
     // -------------------------------------------------------------------------
