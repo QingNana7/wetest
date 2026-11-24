@@ -5,6 +5,7 @@ import "./styles/shell-layout.css";
 import "./styles/messages-prose.css";
 import "./styles/composer.css";
 import "./styles/work-panel.css";
+import "./styles/api-waterfall.css";
 import "./styles/dialogs.css";
 import { App } from "./App.js";
 

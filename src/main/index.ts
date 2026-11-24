@@ -25,6 +25,11 @@ import {
   DIALOG_IMAGE_EXTENSIONS,
 } from "./services/composer-attachments.js";
 import {
+  listProjectWaterfallIndex,
+  readProjectEvidenceReceipt,
+  readProjectEvidenceScreenshot,
+} from "./services/evidence-waterfall-reader.js";
+import {
   readWorkspaceImageAsDataUrl,
   renderMarkdownDocumentToStandaloneHtml,
   resolveWorkspaceDocOwner,
@@ -594,6 +599,36 @@ function registerIpcHandlers(): void {
           reason: err instanceof Error ? err.message : "读取本地截图失败",
         };
       }
+    }
+  );
+
+  ipcMain.handle("evidence:waterfall-index", async (_ev, projectId?: string) => {
+    return listProjectWaterfallIndex(configStore, projectId);
+  });
+
+  ipcMain.handle(
+    "evidence:waterfall-receipt",
+    async (_ev, input: { projectId?: string; filePath: string }) => {
+      return readProjectEvidenceReceipt(
+        configStore,
+        input?.projectId,
+        input?.filePath ?? ""
+      );
+    }
+  );
+
+  ipcMain.handle(
+    "evidence:read-image",
+    async (
+      _ev,
+      input: { projectId?: string; receiptFilePath: string; imageSrc: string }
+    ) => {
+      return readProjectEvidenceScreenshot(
+        configStore,
+        input?.projectId,
+        input?.receiptFilePath ?? "",
+        input?.imageSrc ?? ""
+      );
     }
   );
 

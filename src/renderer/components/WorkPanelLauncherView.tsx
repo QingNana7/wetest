@@ -1,12 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  Activity,
   ClipboardList,
   FileText,
   Globe,
   Search,
   Terminal,
   X,
-  Zap,
 } from "lucide-react";
 import type {
   ProjectProfile,
@@ -26,12 +26,14 @@ interface WorkPanelLauncherViewProps {
   openTerminalIds: Set<string>;
   openDocPaths: Set<string>;
   isBrowserTabOpen: boolean;
+  isWaterfallTabOpen?: boolean;
   browserCurrentUrl?: string;
   onCreateTerminal: () => Promise<void> | void;
   onOpenExistingTerminal: (term: TerminalSessionState) => void;
   onOpenBrowser: (rawUrl?: string) => Promise<void> | void;
   onOpenDocsEntry: (latestDoc: LauncherDocAsset | null) => void;
   onOpenDocFile: (doc: LauncherDocAsset) => void;
+  onOpenWaterfall: () => void;
 }
 
 interface SelectableActionEntry {
@@ -61,12 +63,14 @@ export const WorkPanelLauncherView: React.FC<WorkPanelLauncherViewProps> = ({
   openTerminalIds,
   openDocPaths,
   isBrowserTabOpen,
+  isWaterfallTabOpen = false,
   browserCurrentUrl,
   onCreateTerminal,
   onOpenExistingTerminal,
   onOpenBrowser,
   onOpenDocsEntry,
   onOpenDocFile,
+  onOpenWaterfall,
 }) => {
   const projectKey = activeProject?.id ?? "_unbound";
   const [query, setQuery] = useState("");
@@ -74,6 +78,10 @@ export const WorkPanelLauncherView: React.FC<WorkPanelLauncherViewProps> = ({
   const [docsExpanded, setDocsExpanded] = useState(false);
   const [docs, setDocs] = useState<LauncherDocAsset[]>([]);
   const [terminals, setTerminals] = useState<TerminalSessionState[]>([]);
+  const [waterfallCounts, setWaterfallCounts] = useState<{
+    httpCount: number;
+    runCount: number;
+  }>({ httpCount: 0, runCount: 0 });
 
   const inputRef = useRef<HTMLInputElement | null>(null);
   const rowRefs = useRef<Record<string, HTMLElement | null>>({});
@@ -81,10 +89,13 @@ export const WorkPanelLauncherView: React.FC<WorkPanelLauncherViewProps> = ({
 
   const refreshAssets = useCallback(async () => {
     const targetPid = projectKey;
-    const [reportList, caseList, termList] = await Promise.all([
+    const [reportList, caseList, termList, waterfallIndex] = await Promise.all([
       window.qaDesktop.listReports(targetPid, "reports").catch(() => []),
       window.qaDesktop.listReports(targetPid, "cases").catch(() => []),
       window.qaDesktop.terminalList(targetPid).catch(() => []),
+      window.qaDesktop
+        .listWaterfallIndex(targetPid)
+        .catch(() => ({ projectId: targetPid, httpRequests: [], suiteRuns: [] })),
     ]);
     const mergedDocs: LauncherDocAsset[] = [
       ...reportList.map((r) => ({ ...r, docKind: "reports" as const })),
@@ -96,12 +107,17 @@ export const WorkPanelLauncherView: React.FC<WorkPanelLauncherViewProps> = ({
     });
     setDocs(mergedDocs);
     setTerminals(termList);
+    setWaterfallCounts({
+      httpCount: waterfallIndex.httpRequests.length,
+      runCount: waterfallIndex.suiteRuns.length,
+    });
   }, [projectKey]);
 
   useEffect(() => {
     setQuery("");
     setSelectedIndex(0);
     setDocsExpanded(false);
+    setWaterfallCounts({ httpCount: 0, runCount: 0 });
   }, [projectKey]);
 
   useEffect(() => {
@@ -158,6 +174,16 @@ export const WorkPanelLauncherView: React.FC<WorkPanelLauncherViewProps> = ({
     return isBrowserTabOpen ? "已开启实时画布" : "打开受控实时画布";
   }, [activeProject?.frontendUrl, browserCurrentUrl, isBrowserTabOpen]);
 
+  const waterfallSubtitle = useMemo(() => {
+    if (waterfallCounts.httpCount > 0 || waterfallCounts.runCount > 0) {
+      const countsText = `HTTP ${waterfallCounts.httpCount} 条 · 套件 ${waterfallCounts.runCount} 轮`;
+      return isWaterfallTabOpen ? `已开启 · ${countsText}` : countsText;
+    }
+    return isWaterfallTabOpen
+      ? "已开启 · 查看 HTTP 调用链、并发竞态与套件结果"
+      : "查看 HTTP 调用链、并发竞态与套件结果";
+  }, [isWaterfallTabOpen, waterfallCounts.httpCount, waterfallCounts.runCount]);
+
   const coreEntries = useMemo(() => {
     const all = [
       {
@@ -189,12 +215,12 @@ export const WorkPanelLauncherView: React.FC<WorkPanelLauncherViewProps> = ({
       },
       {
         key: "core-api-waterfall",
-        label: "接口与并发透视",
-        keywords: "api http probe waterfall 并发 接口 瀑布流",
-        subtitle: "即将推出",
-        icon: <Zap size={14} />,
-        disabled: true,
-        execute: undefined,
+        label: "接口与测试透视",
+        keywords: `api http probe waterfall suite runs 并发 竞态 接口 套件 测试透视 瀑布流 ${waterfallSubtitle}`,
+        subtitle: waterfallSubtitle,
+        icon: <Activity size={14} />,
+        disabled: false,
+        execute: () => onOpenWaterfall(),
       },
     ];
     if (!normalizedQuery) return all;
@@ -204,7 +230,16 @@ export const WorkPanelLauncherView: React.FC<WorkPanelLauncherViewProps> = ({
         item.subtitle.toLowerCase().includes(normalizedQuery) ||
         item.keywords.toLowerCase().includes(normalizedQuery)
     );
-  }, [browserSubtitle, docs, normalizedQuery, onCreateTerminal, onOpenBrowser, onOpenDocsEntry]);
+  }, [
+    browserSubtitle,
+    docs,
+    normalizedQuery,
+    onCreateTerminal,
+    onOpenBrowser,
+    onOpenDocsEntry,
+    onOpenWaterfall,
+    waterfallSubtitle,
+  ]);
 
   const filteredDocs = useMemo(() => {
     if (!normalizedQuery) return docs;

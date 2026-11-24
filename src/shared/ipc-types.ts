@@ -273,6 +273,144 @@ export interface ReportFileSummary {
   sizeBytes: number;
 }
 
+// ============================================================================
+// Right-Drawer API & Test Waterfall Inspector (Read-only Evidence Receipts)
+// ============================================================================
+
+export type WaterfallTone = "pass" | "warn" | "fail";
+
+export interface WaterfallHttpSummary {
+  id: string;
+  filePath: string;
+  capturedAt: string;
+  method: string;
+  url: string;
+  routePath: string;
+  queryString: string;
+  concurrency: number;
+  totalDurationMs: number;
+  autoInjectedCookieCount: number;
+  responseSizeBytes: number;
+  status?: number;
+  statusLabel: string;
+  tone: WaterfallTone;
+}
+
+export interface WaterfallRunSummary {
+  runId: string;
+  filePath: string;
+  timestamp: string;
+  durationMs: number;
+  track: string;
+  counts: {
+    total: number;
+    passed: number;
+    failed: number;
+    skipped: number;
+  };
+  snapshotMutated: boolean;
+  usedLiveCdpBrowser: boolean;
+  usedSavedAuthState: boolean;
+  hasRunnerError: boolean;
+}
+
+export interface WaterfallIndexPayload {
+  projectId: string;
+  httpRequests: WaterfallHttpSummary[];
+  suiteRuns: WaterfallRunSummary[];
+}
+
+export interface HttpEvidenceMultipartFileMeta {
+  field: string;
+  filename: string;
+  contentType: string;
+  sizeBytes: number;
+  source: string;
+}
+
+export interface HttpEvidenceSlotResponse {
+  slot: number;
+  durationMs: number;
+  status?: number;
+  statusText?: string;
+  redirected?: boolean;
+  finalUrl?: string;
+  headers?: Record<string, string>;
+  bodyByteLength?: number;
+  body?: unknown;
+  errorKind?: string;
+  errorCode?: string;
+  errorMessage?: string;
+}
+
+export interface HttpEvidenceReceiptDetail {
+  capturedAt: string;
+  request: {
+    method: string;
+    url: string;
+    concurrency: number;
+    timeoutMs?: number;
+    followRedirects?: boolean;
+    autoInjectedCookieCount?: number;
+    headers?: Record<string, string>;
+    body?: unknown;
+    multipart?: {
+      fields?: Record<string, unknown>;
+      files?: HttpEvidenceMultipartFileMeta[];
+    };
+  };
+  totalDurationMs: number;
+  responses: HttpEvidenceSlotResponse[];
+}
+
+export interface RunEvidenceSnapshotDiff {
+  mutated: boolean;
+  added: string[];
+  modified: string[];
+  deleted: string[];
+  scannedFiles: number;
+  truncated: boolean;
+}
+
+export interface RunEvidenceCaseItem {
+  track: "api" | "e2e";
+  file: string;
+  title: string;
+  fullTitle: string;
+  status: "passed" | "failed" | "skipped";
+  durationMs: number;
+  error?: string;
+  screenshots?: string[];
+}
+
+export interface RunEvidenceReceiptDetail {
+  runId: string;
+  timestamp: string;
+  durationMs: number;
+  track: string;
+  filter?: {
+    file?: string;
+    caseIds?: string[];
+    grep?: string;
+  };
+  counts: {
+    total: number;
+    passed: number;
+    failed: number;
+    skipped: number;
+  };
+  badges?: UiToolBadge[];
+  usedLiveCdpBrowser?: boolean;
+  usedSavedAuthState?: boolean;
+  targetSnapshotDiff?: RunEvidenceSnapshotDiff;
+  runnerErrors?: string[];
+  cases: RunEvidenceCaseItem[];
+}
+
+export type WaterfallReceiptPayload =
+  | { kind: "http"; filePath: string; receipt: HttpEvidenceReceiptDetail }
+  | { kind: "run"; filePath: string; receipt: RunEvidenceReceiptDetail };
+
 export interface ExtensionDialogRequest {
   requestId: string;
   sessionId: string;
@@ -556,6 +694,18 @@ export interface QaDesktopApi {
   exportReport(input: { filePath: string; format: "md" | "html" }): Promise<{ savedPath: string | null }>;
   readWorkspaceImage(input: {
     markdownFilePath: string;
+    imageSrc: string;
+  }): Promise<{ ok: boolean; dataUrl?: string; name?: string; reason?: string }>;
+
+  // Read-Only HTTP Waterfall & Test Suite Evidence Inspector
+  listWaterfallIndex(projectId: string): Promise<WaterfallIndexPayload>;
+  readWaterfallReceipt(input: {
+    projectId: string;
+    filePath: string;
+  }): Promise<WaterfallReceiptPayload>;
+  readEvidenceImage(input: {
+    projectId: string;
+    receiptFilePath: string;
     imageSrc: string;
   }): Promise<{ ok: boolean; dataUrl?: string; name?: string; reason?: string }>;
 

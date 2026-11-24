@@ -12,6 +12,7 @@ import {
   inferDocKindFromPath,
   WorkPanelDocView,
 } from "./WorkPanelDocView.js";
+import { WorkPanelApiWaterfallView } from "./WorkPanelApiWaterfallView.js";
 import {
   type LauncherDocAsset,
   WorkPanelLauncherView,
@@ -112,6 +113,7 @@ export const WorkPanelRight: React.FC<WorkPanelRightProps> = ({
 
   const [resizingDrawer, setResizingDrawer] = useState(false);
   const [visitedBrowser, setVisitedBrowser] = useState(false);
+  const [visitedWaterfall, setVisitedWaterfall] = useState(false);
   const [launcherFocusNonce, setLauncherFocusNonce] = useState(0);
   const [busyClosePrompt, setBusyClosePrompt] =
     useState<BusyTerminalClosePrompt | null>(null);
@@ -314,6 +316,9 @@ export const WorkPanelRight: React.FC<WorkPanelRightProps> = ({
     if (open && activeTabItem?.type === "browser") {
       setVisitedBrowser(true);
     }
+    if (open && activeTabItem?.type === "waterfall") {
+      setVisitedWaterfall(true);
+    }
   }, [activeTabItem?.type, open]);
 
   const prevOpenRef = useRef(open);
@@ -434,6 +439,7 @@ export const WorkPanelRight: React.FC<WorkPanelRightProps> = ({
 
         const duplicate = cur.tabs.find((t) => {
           if (newTab.type === "browser" && t.type === "browser") return true;
+          if (newTab.type === "waterfall" && t.type === "waterfall") return true;
           if (
             newTab.type === "terminal" &&
             t.type === "terminal" &&
@@ -927,6 +933,15 @@ export const WorkPanelRight: React.FC<WorkPanelRightProps> = ({
     [projectKey, replaceLauncherOrOpenTab]
   );
 
+  const handleOpenWaterfallFromLauncher = useCallback(() => {
+    setVisitedWaterfall(true);
+    replaceLauncherOrOpenTab(projectKey, {
+      id: "waterfall",
+      type: "waterfall",
+      title: "接口与测试透视",
+    });
+  }, [projectKey, replaceLauncherOrOpenTab]);
+
   const computeMaxAllowedWidth = () =>
     Math.max(
       MIN_DRAWER_WIDTH,
@@ -974,6 +989,13 @@ export const WorkPanelRight: React.FC<WorkPanelRightProps> = ({
   );
   const isBrowserActive = activeTabItem?.type === "browser";
   const shouldMountBrowser = visitedBrowser || hasBrowserTab;
+
+  const hasWaterfallTab = useMemo(
+    () => currentTabs.some((t) => t.type === "waterfall"),
+    [currentTabs]
+  );
+  const isWaterfallActive = activeTabItem?.type === "waterfall";
+  const shouldMountWaterfall = visitedWaterfall || hasWaterfallTab;
 
   const openTerminalTabs = useMemo(
     () =>
@@ -1189,6 +1211,25 @@ export const WorkPanelRight: React.FC<WorkPanelRightProps> = ({
               );
             })}
 
+            {shouldMountWaterfall && (
+              <div
+                className="work-panel-tab-pane"
+                hidden={!isWaterfallActive}
+                style={{
+                  display: isWaterfallActive ? "flex" : "none",
+                  flex: 1,
+                  minHeight: 0,
+                  flexDirection: "column",
+                }}
+              >
+                <WorkPanelApiWaterfallView
+                  activeProject={activeProject}
+                  isActive={open && isWaterfallActive}
+                  onToast={onToast}
+                />
+              </div>
+            )}
+
             {activeTabItem?.type === "launcher" && (
               <div className="work-panel-tab-pane" style={{ display: "flex" }}>
                 <WorkPanelLauncherView
@@ -1199,12 +1240,14 @@ export const WorkPanelRight: React.FC<WorkPanelRightProps> = ({
                   openTerminalIds={openTerminalIdSet}
                   openDocPaths={openDocPathSet}
                   isBrowserTabOpen={hasBrowserTab}
+                  isWaterfallTabOpen={hasWaterfallTab}
                   browserCurrentUrl={browserUrlByProject[projectKey]}
                   onCreateTerminal={handleCreateTerminalFromLauncher}
                   onOpenExistingTerminal={handleOpenExistingTerminalFromLauncher}
                   onOpenBrowser={handleOpenBrowserFromLauncher}
                   onOpenDocsEntry={handleOpenDocsEntryFromLauncher}
                   onOpenDocFile={handleOpenDocFileFromLauncher}
+                  onOpenWaterfall={handleOpenWaterfallFromLauncher}
                 />
               </div>
             )}

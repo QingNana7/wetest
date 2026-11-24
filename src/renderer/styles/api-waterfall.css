@@ -1,0 +1,1061 @@
+/* ==========================================================================
+ * api-waterfall.css — 右栏「接口与测试透视」面板样式
+ *
+ * 视觉与铁律契约：
+ * 1. 100% 消费 tokens.css 语义变量，零裸色值（#hex / rgb / hsl / rgba）。
+ * 2. 采用 container-type: inline-size 自适应：
+ *    - < 680px（含 480px 默认抽屉宽）：上表 + 可拖拽分隔条 + 下方分段详情检视器；
+ *    - >= 680px（拉宽或最大化）：左表右详双栏并排。
+ * 3. 代码/载荷/报错统一使用 .waterfall-code-surface（div），零 <pre> 标签以直通划词引用。
+ * ========================================================================== */
+
+.waterfall-root {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--ds-bg-primary);
+  color: var(--ds-text-primary);
+  container-type: inline-size;
+  container-name: waterfall-panel;
+  overflow: hidden;
+}
+
+.waterfall-root[hidden] {
+  display: none !important;
+}
+
+/* --------------------------------------------------------------------------
+ * Top Mode & Filter Toolbar (35px)
+ * -------------------------------------------------------------------------- */
+
+.waterfall-topbar {
+  min-height: 35px;
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--ds-border-subtle);
+  background: var(--ds-bg-primary);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-shrink: 0;
+  user-select: none;
+}
+
+.waterfall-topbar-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.waterfall-topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.waterfall-track-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--radius-xs);
+  background: var(--ds-bg-surface);
+  border: 1px solid var(--ds-border-subtle);
+  flex-shrink: 0;
+}
+
+.waterfall-track-seg-btn {
+  height: 22px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ds-text-muted);
+  font-size: 11.5px;
+  font-family: var(--font-sans);
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background var(--motion-duration-fast) ease,
+    color var(--motion-duration-fast) ease;
+}
+
+.waterfall-track-seg-btn:hover {
+  color: var(--ds-text-primary);
+}
+
+.waterfall-track-seg-btn.active {
+  background: var(--ds-bg-elevated);
+  color: var(--ds-text-primary);
+  font-weight: 600;
+  box-shadow: var(--ds-shadow-sm);
+}
+
+.waterfall-filter-pill {
+  height: 22px;
+  padding: 0 8px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--ds-border-default);
+  background: transparent;
+  color: var(--ds-text-muted);
+  font-size: 11.5px;
+  font-family: var(--font-sans);
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: all var(--motion-duration-fast) ease;
+}
+
+.waterfall-filter-pill:hover {
+  color: var(--ds-text-primary);
+  border-color: var(--ds-border-strong);
+  background: var(--ds-bg-hover);
+}
+
+.waterfall-filter-pill.active {
+  background: var(--ds-status-fail-soft);
+  color: var(--ds-status-fail);
+  border-color: var(--ds-status-fail);
+  font-weight: 600;
+}
+
+.waterfall-search-box {
+  height: 22px;
+  min-width: 72px;
+  max-width: 168px;
+  flex: 1;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--ds-border-subtle);
+  background: var(--ds-bg-surface);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  transition: border-color var(--motion-duration-fast) ease;
+}
+
+.waterfall-search-box:focus-within {
+  border-color: var(--ds-accent-border);
+  background: var(--ds-bg-elevated);
+}
+
+.waterfall-search-icon {
+  color: var(--ds-text-faint);
+  flex-shrink: 0;
+}
+
+.waterfall-search-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--ds-text-primary);
+  font-size: 11.5px;
+  font-family: var(--font-sans);
+}
+
+.waterfall-search-input::placeholder {
+  color: var(--ds-text-faint);
+}
+
+.waterfall-search-clear {
+  width: 15px;
+  height: 15px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--ds-text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.waterfall-search-clear:hover {
+  background: var(--ds-bg-hover);
+  color: var(--ds-text-primary);
+}
+
+.waterfall-run-dropdown {
+  height: 22px !important;
+  min-height: 22px !important;
+  max-width: 196px;
+  padding: 0 7px !important;
+  font-size: 11.5px !important;
+}
+
+.waterfall-top-meta {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ds-text-muted);
+  white-space: nowrap;
+}
+
+.waterfall-snapshot-ok {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ds-status-pass);
+  white-space: nowrap;
+}
+
+.waterfall-snapshot-mutated-btn {
+  height: 22px;
+  padding: 0 7px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--ds-status-warn);
+  background: var(--ds-status-warn-soft);
+  color: var(--ds-status-warn);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.waterfall-snapshot-mutated-btn:hover {
+  filter: brightness(1.06);
+}
+
+.waterfall-refresh-btn {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--ds-text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    background var(--motion-duration-fast) ease,
+    color var(--motion-duration-fast) ease;
+}
+
+.waterfall-refresh-btn:hover {
+  background: var(--ds-bg-hover);
+  color: var(--ds-text-primary);
+}
+
+@container waterfall-panel (max-width: 460px) {
+  .waterfall-top-meta {
+    display: none;
+  }
+}
+
+/* --------------------------------------------------------------------------
+ * Snapshot Diff Alert Drawer (when targetSnapshotDiff.mutated === true)
+ * -------------------------------------------------------------------------- */
+
+.waterfall-snapshot-diff-banner {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--ds-status-warn);
+  background: var(--ds-status-warn-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.waterfall-snapshot-diff-title {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ds-status-warn);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+/* --------------------------------------------------------------------------
+ * Mode A: Network Waterfall Split (< 680px Top/Bottom, >= 680px Left/Right)
+ * -------------------------------------------------------------------------- */
+
+.waterfall-net-split {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.waterfall-req-table-pane {
+  height: var(--waterfall-top-pane-h, 156px);
+  min-height: 108px;
+  overflow-y: auto;
+  flex-shrink: 0;
+  background: var(--ds-bg-primary);
+}
+
+.waterfall-splitter-h {
+  height: 5px;
+  flex-shrink: 0;
+  cursor: row-resize;
+  background: transparent;
+  border-top: 1px solid var(--ds-border-subtle);
+  position: relative;
+  user-select: none;
+  transition: background var(--motion-duration-fast) ease;
+}
+
+.waterfall-splitter-h::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 28px;
+  height: 2px;
+  transform: translate(-50%, -50%);
+  border-radius: var(--radius-pill);
+  background: var(--ds-border-default);
+  transition: background var(--motion-duration-fast) ease;
+}
+
+.waterfall-splitter-h:hover,
+.waterfall-splitter-h.dragging {
+  background: var(--ds-accent-soft);
+  border-top-color: var(--ds-accent-border);
+}
+
+.waterfall-splitter-h:hover::after,
+.waterfall-splitter-h.dragging::after {
+  background: var(--ds-accent);
+}
+
+.waterfall-inspector-pane {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--ds-bg-code);
+  overflow: hidden;
+}
+
+@container waterfall-panel (min-width: 680px) {
+  .waterfall-net-split {
+    flex-direction: row;
+  }
+
+  .waterfall-req-table-pane {
+    width: 44%;
+    min-width: 276px;
+    max-width: 52%;
+    height: auto;
+    min-height: 0;
+    border-right: 1px solid var(--ds-border-subtle);
+  }
+
+  .waterfall-splitter-h {
+    display: none;
+  }
+}
+
+/* --------------------------------------------------------------------------
+ * Compact Request Rows (28.5px height)
+ * -------------------------------------------------------------------------- */
+
+.waterfall-req-row {
+  height: 28.5px;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--ds-border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  user-select: none;
+  transition: background var(--motion-duration-fast) ease;
+}
+
+.waterfall-req-row:hover {
+  background: var(--ds-bg-hover);
+}
+
+.waterfall-req-row.selected {
+  background: var(--ds-accent-soft);
+}
+
+.waterfall-req-row-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.waterfall-status-badge {
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.35;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.waterfall-status-badge.tone-pass {
+  background: var(--ds-status-pass-soft);
+  color: var(--ds-status-pass);
+}
+
+.waterfall-status-badge.tone-warn {
+  background: var(--ds-status-warn-soft);
+  color: var(--ds-status-warn);
+}
+
+.waterfall-status-badge.tone-fail {
+  background: var(--ds-status-fail-soft);
+  color: var(--ds-status-fail);
+}
+
+.waterfall-req-method {
+  width: 40px;
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ds-text-muted);
+}
+
+.waterfall-req-route {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--ds-text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.waterfall-req-route.tone-fail {
+  color: var(--ds-status-fail);
+  font-weight: 500;
+}
+
+.waterfall-concurrency-pill {
+  padding: 0 6px;
+  height: 17px;
+  border-radius: var(--radius-pill);
+  background: var(--ds-status-warn-soft);
+  color: var(--ds-status-warn);
+  font-size: 10.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.waterfall-req-row-right {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-shrink: 0;
+}
+
+.waterfall-mini-bar-track {
+  width: 36px;
+  height: 5px;
+  border-radius: var(--radius-pill);
+  background: var(--ds-bg-surface);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.waterfall-mini-bar-fill {
+  height: 100%;
+  border-radius: var(--radius-pill);
+}
+
+.waterfall-mini-bar-fill.tone-pass {
+  background: var(--ds-status-pass);
+}
+
+.waterfall-mini-bar-fill.tone-warn {
+  background: var(--ds-status-warn);
+}
+
+.waterfall-mini-bar-fill.tone-fail {
+  background: var(--ds-status-fail);
+}
+
+.waterfall-req-ms {
+  width: 44px;
+  text-align: right;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ds-text-muted);
+  flex-shrink: 0;
+}
+
+/* --------------------------------------------------------------------------
+ * Bottom / Right Segmented Inspector
+ * -------------------------------------------------------------------------- */
+
+.waterfall-subtab-bar {
+  height: 29.5px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--ds-border-subtle);
+  background: var(--ds-bg-surface);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-shrink: 0;
+  user-select: none;
+}
+
+.waterfall-subtab-list {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.waterfall-subtab-list::-webkit-scrollbar {
+  display: none;
+}
+
+.waterfall-subtab-btn {
+  height: 22px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ds-text-muted);
+  font-size: 11.5px;
+  font-family: var(--font-sans);
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: all var(--motion-duration-fast) ease;
+}
+
+.waterfall-subtab-btn:hover {
+  color: var(--ds-text-primary);
+  background: var(--ds-bg-hover);
+}
+
+.waterfall-subtab-btn.active {
+  background: var(--ds-bg-elevated);
+  color: var(--ds-accent);
+  font-weight: 600;
+}
+
+.waterfall-subtab-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.waterfall-quote-hint {
+  font-size: 11px;
+  color: var(--ds-text-muted);
+  white-space: nowrap;
+}
+
+@container waterfall-panel (max-width: 420px) {
+  .waterfall-quote-hint {
+    display: none;
+  }
+}
+
+.waterfall-copy-btn {
+  height: 22px;
+  padding: 0 6px;
+  border: 1px solid var(--ds-border-subtle);
+  border-radius: 4px;
+  background: var(--ds-bg-elevated);
+  color: var(--ds-text-secondary);
+  font-size: 11px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  transition: all var(--motion-duration-fast) ease;
+}
+
+.waterfall-copy-btn:hover {
+  color: var(--ds-text-primary);
+  border-color: var(--ds-border-default);
+}
+
+.waterfall-copy-btn.copied {
+  color: var(--ds-status-pass);
+  border-color: var(--ds-status-pass);
+}
+
+.waterfall-inspector-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 9px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* Quote-compatible code surface (Strictly NO <pre> so SelectionQuotePopover works 100%) */
+.waterfall-code-surface {
+  font-family: var(--font-mono);
+  font-size: 11.8px;
+  line-height: 1.5;
+  color: var(--ds-text-primary);
+  white-space: pre-wrap;
+  word-break: break-word;
+  user-select: text;
+}
+
+.waterfall-code-muted {
+  color: var(--ds-text-muted);
+}
+
+.waterfall-slot-quickbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--ds-border-subtle);
+  user-select: none;
+}
+
+.waterfall-slot-quickbar-label {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ds-text-muted);
+  margin-right: 2px;
+}
+
+.waterfall-slot-pill {
+  height: 21px;
+  padding: 0 7px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--ds-border-default);
+  background: var(--ds-bg-surface);
+  color: var(--ds-text-secondary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  transition: all var(--motion-duration-fast) ease;
+}
+
+.waterfall-slot-pill:hover {
+  border-color: var(--ds-border-strong);
+  color: var(--ds-text-primary);
+}
+
+.waterfall-slot-pill.active {
+  background: var(--ds-accent-soft);
+  border-color: var(--ds-accent-border);
+  color: var(--ds-accent);
+  font-weight: 600;
+}
+
+.waterfall-section-block {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.waterfall-section-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ds-text-muted);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  user-select: none;
+}
+
+.waterfall-cookie-tag {
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  background: var(--ds-accent-soft);
+  color: var(--ds-accent);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 500;
+}
+
+.waterfall-kv-box {
+  padding: 6px 8px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--ds-border-subtle);
+  background: var(--ds-bg-surface);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.waterfall-kv-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.45;
+  user-select: text;
+}
+
+.waterfall-kv-key {
+  color: var(--ds-text-secondary);
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.waterfall-kv-val {
+  color: var(--ds-text-primary);
+  word-break: break-all;
+}
+
+/* Concurrency Slots Waterfall List */
+.waterfall-slots-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.waterfall-slot-row {
+  padding: 5px 8px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--ds-border-subtle);
+  background: var(--ds-bg-surface);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  cursor: pointer;
+  user-select: none;
+  transition: all var(--motion-duration-fast) ease;
+}
+
+.waterfall-slot-row:hover {
+  border-color: var(--ds-border-strong);
+  background: var(--ds-bg-elevated);
+}
+
+.waterfall-slot-row.active {
+  border-color: var(--ds-accent-border);
+  background: var(--ds-accent-soft);
+}
+
+.waterfall-slot-idx {
+  width: 28px;
+  font-family: var(--font-mono);
+  font-weight: 600;
+  color: var(--ds-text-secondary);
+  flex-shrink: 0;
+}
+
+.waterfall-slot-bar-track {
+  flex: 1;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--ds-bg-code);
+  overflow: hidden;
+}
+
+.waterfall-slot-bar-fill {
+  height: 100%;
+  border-radius: var(--radius-pill);
+}
+
+.waterfall-slot-bar-fill.tone-pass {
+  background: var(--ds-status-pass);
+}
+
+.waterfall-slot-bar-fill.tone-warn {
+  background: var(--ds-status-warn);
+}
+
+.waterfall-slot-bar-fill.tone-fail {
+  background: var(--ds-status-fail);
+}
+
+.waterfall-slot-bar-fill.tone-muted {
+  background: var(--ds-text-muted);
+}
+
+.waterfall-slot-status {
+  width: 44px;
+  text-align: right;
+  font-family: var(--font-mono);
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.waterfall-slot-status.tone-pass {
+  color: var(--ds-status-pass);
+}
+
+.waterfall-slot-status.tone-warn {
+  color: var(--ds-status-warn);
+}
+
+.waterfall-slot-status.tone-fail {
+  color: var(--ds-status-fail);
+}
+
+.waterfall-slot-status.tone-muted {
+  color: var(--ds-text-secondary);
+}
+
+.waterfall-slot-ms {
+  width: 46px;
+  text-align: right;
+  font-family: var(--font-mono);
+  color: var(--ds-text-muted);
+  flex-shrink: 0;
+}
+
+/* --------------------------------------------------------------------------
+ * Mode B: Suite Runs — Failure-First Cards + Clean Single-Line Passed Rows
+ * -------------------------------------------------------------------------- */
+
+.waterfall-runs-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 9px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.waterfall-runner-err-card {
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--ds-status-fail);
+  background: var(--ds-status-fail-soft);
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.waterfall-runner-err-header {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ds-status-fail);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.waterfall-case-fail-card {
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--ds-status-fail);
+  background: var(--ds-status-fail-soft);
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.waterfall-case-fail-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  user-select: none;
+  color: var(--ds-status-fail);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.waterfall-case-fail-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.waterfall-case-id-badge {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: color-mix(in oklab, var(--ds-text-primary) 9%, transparent);
+  color: var(--ds-text-secondary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.waterfall-case-fail-card .waterfall-case-id-badge {
+  background: color-mix(in oklab, var(--ds-status-fail) 18%, transparent);
+  color: var(--ds-status-fail);
+}
+
+.waterfall-case-title-text {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.waterfall-case-ms {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ds-text-muted);
+  flex-shrink: 0;
+}
+
+.waterfall-case-fail-card .waterfall-case-ms {
+  color: var(--ds-status-fail);
+}
+
+.waterfall-case-file-meta {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ds-text-muted);
+  user-select: text;
+}
+
+.waterfall-error-surface {
+  padding: 7px 8px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--ds-border-default);
+  background: var(--ds-bg-primary);
+  color: var(--ds-status-fail);
+}
+
+.waterfall-screenshots-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+.waterfall-shot-thumb-btn {
+  width: 128px;
+  padding: 4px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--ds-border-default);
+  background: var(--ds-bg-primary);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  cursor: pointer;
+  text-align: left;
+  transition: border-color var(--motion-duration-fast) ease;
+}
+
+.waterfall-shot-thumb-btn:hover {
+  border-color: var(--ds-accent);
+}
+
+.waterfall-shot-thumb-img {
+  width: 100%;
+  height: 72px;
+  object-fit: cover;
+  border-radius: 4px;
+  background: var(--ds-bg-surface);
+}
+
+.waterfall-shot-thumb-caption {
+  font-size: 10.5px;
+  color: var(--ds-text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  width: 100%;
+}
+
+.waterfall-shot-fallback {
+  padding: 4px 8px;
+  border-radius: var(--radius-xs);
+  border: 1px dashed var(--ds-border-default);
+  background: var(--ds-bg-primary);
+  color: var(--ds-text-muted);
+  font-size: 11px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+/* Clean 29.5px Single-Line Passed / Skipped Row (Zero Green Progress Bar) */
+.waterfall-case-line-row {
+  height: 29.5px;
+  padding: 0 10px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--ds-border-subtle);
+  background: var(--ds-bg-surface);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+.waterfall-case-line-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.waterfall-case-mark-pass {
+  color: var(--ds-status-pass);
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.waterfall-case-mark-skip {
+  color: var(--ds-text-muted);
+  flex-shrink: 0;
+}
+
+/* --------------------------------------------------------------------------
+ * Empty & Placeholder States
+ * -------------------------------------------------------------------------- */
+
+.waterfall-empty-state {
+  flex: 1;
+  min-height: 160px;
+  padding: 24px 20px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 8px;
+  color: var(--ds-text-muted);
+}
+
+.waterfall-empty-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ds-text-primary);
+}
+
+.waterfall-empty-desc {
+  max-width: 340px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--ds-text-secondary);
+}

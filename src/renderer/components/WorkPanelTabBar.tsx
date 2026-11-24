@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
+  Activity,
   ClipboardList,
   Copy,
   FileText,
@@ -46,6 +47,11 @@ export type WorkPanelTabItem =
       docKind: WorkspaceDocKind;
       title: string;
       reloadNonce: number;
+    }
+  | {
+      id: string;
+      type: "waterfall";
+      title: string;
     }
   | {
       id: string;
@@ -545,6 +551,7 @@ export const WorkPanelTabBar: React.FC<WorkPanelTabBarProps> = ({
   const renderTabIcon = (tab: WorkPanelTabItem) => {
     if (tab.type === "browser") return <Globe size={13} />;
     if (tab.type === "terminal") return <Terminal size={13} />;
+    if (tab.type === "waterfall") return <Activity size={13} />;
     if (tab.type === "doc") {
       return tab.docKind === "cases" ? <ClipboardList size={13} /> : <FileText size={13} />;
     }

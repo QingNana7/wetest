@@ -84,6 +84,13 @@ const api: QaDesktopApi = {
   exportReport: (input) => ipcRenderer.invoke("reports:export", input),
   readWorkspaceImage: (input) => ipcRenderer.invoke("reports:read-image", input),
 
+  listWaterfallIndex: (projectId) =>
+    ipcRenderer.invoke("evidence:waterfall-index", projectId),
+  readWaterfallReceipt: (input) =>
+    ipcRenderer.invoke("evidence:waterfall-receipt", input),
+  readEvidenceImage: (input) =>
+    ipcRenderer.invoke("evidence:read-image", input),
+
   browserGetState: (projectId) => ipcRenderer.invoke("browser:state", projectId),
   browserStart: (projectId) => ipcRenderer.invoke("browser:start", projectId),
   browserNavigate: (input) => ipcRenderer.invoke("browser:navigate", input),
