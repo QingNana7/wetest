@@ -2,16 +2,15 @@ export type UiThemeMode = "dark" | "light";
 
 /**
  * 全仓唯一品牌、持久化目录与首帧主题配置源。
- * 开源主线定名为 `PiScope`，底层 `storageDirName` 保持 `"pi-qa-harness"` 以无缝继承存量工作区；
- * 派生定制分支仅需修改本文件及对应图标/色阶资源即可完成一键换肤。
+ * 参赛定制分支定名为 `WeTest`，底层 `storageDirName` 独立隔离为 `"wetest"` 并默认启用清爽蓝白浅色主题。
  */
 export const BRAND_CONFIG = {
-  productName: "PiScope",
-  storageDirName: "pi-qa-harness",
-  defaultTheme: "dark" as const,
-  launchBgDark: "#181818",
+  productName: "WeTest",
+  storageDirName: "wetest",
+  defaultTheme: "light" as const,
+  launchBgDark: "#111827",
   launchBgLight: "#ffffff",
-  themeStorageKey: "piscope.ui.theme",
+  themeStorageKey: "wetest.ui.theme",
 } as const;
 
 export const THEME_STORAGE_KEY = BRAND_CONFIG.themeStorageKey;

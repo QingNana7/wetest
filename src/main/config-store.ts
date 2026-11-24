@@ -501,4 +501,141 @@ export class ConfigStore {
     map[path.resolve(sessionFile)] = title.trim();
     fs.writeFileSync(this.sessionTitlesFilePath, JSON.stringify(map, null, 2), "utf-8");
   }
+
+  /**
+   * First-run credential & model configuration seeding from a sibling workspace
+   * (e.g. local `PiScope` workspace -> isolated `WeTest` workspace) without copying
+   * bound projects or session history, and forcing `theme: BRAND_CONFIG.defaultTheme`.
+   */
+  seedModelCredentialsFromSiblingIfEmpty(siblingQaWorkspaceRoot: string): void {
+    const cleanSibling = siblingQaWorkspaceRoot?.trim();
+    if (!cleanSibling) return;
+
+    const resolvedSibling = path.resolve(cleanSibling);
+    if (resolvedSibling === path.resolve(this.qaWorkspaceRoot)) return;
+    if (!fs.existsSync(resolvedSibling)) return;
+    if (fs.existsSync(this.settingsFilePath)) return;
+
+    const siblingAgentHome = path.join(resolvedSibling, "agent-home");
+    const srcAuthPath = path.join(siblingAgentHome, "auth.json");
+    if (fs.existsSync(srcAuthPath)) {
+      try {
+        const srcAuth = JSON.parse(fs.readFileSync(srcAuthPath, "utf-8")) as Record<
+          string,
+          unknown
+        >;
+        if (srcAuth && typeof srcAuth === "object") {
+          const dstAuthPath = this.getAuthFilePath();
+          let dstAuth: Record<string, unknown> = {};
+          if (fs.existsSync(dstAuthPath)) {
+            try {
+              const parsedDst = JSON.parse(fs.readFileSync(dstAuthPath, "utf-8"));
+              if (parsedDst && typeof parsedDst === "object") {
+                dstAuth = parsedDst as Record<string, unknown>;
+              }
+            } catch {
+              dstAuth = {};
+            }
+          }
+
+          let changed = false;
+          for (const [providerId, entryVal] of Object.entries(srcAuth)) {
+            if (!providerId.trim() || !entryVal || typeof entryVal !== "object") {
+              continue;
+            }
+            const rec = entryVal as Record<string, unknown>;
+            if ("key" in rec && typeof rec.key === "string" && !rec.key.trim()) {
+              continue;
+            }
+            const hasNonEmptyField = Object.values(rec).some(
+              (v) =>
+                (typeof v === "string" && v.trim().length > 0) ||
+                (typeof v === "number" && Number.isFinite(v)) ||
+                typeof v === "boolean"
+            );
+            if (!hasNonEmptyField) continue;
+            dstAuth[providerId] = entryVal;
+            changed = true;
+          }
+
+          if (changed) {
+            fs.writeFileSync(dstAuthPath, JSON.stringify(dstAuth, null, 2), "utf-8");
+          }
+        }
+      } catch {
+        // Ignore malformed sibling auth.json
+      }
+    }
+
+    for (const filename of ["models.json", "models-store.json"]) {
+      const srcFile = path.join(siblingAgentHome, filename);
+      const dstFile = path.join(this.agentHomeDir, filename);
+      if (fs.existsSync(srcFile) && !fs.existsSync(dstFile)) {
+        try {
+          fs.copyFileSync(srcFile, dstFile);
+        } catch {
+          // Ignore copy errors
+        }
+      }
+    }
+
+    const srcSettingsPath = path.join(resolvedSibling, "harness-settings.json");
+    if (!fs.existsSync(srcSettingsPath)) return;
+
+    try {
+      const parsed = JSON.parse(
+        fs.readFileSync(srcSettingsPath, "utf-8")
+      ) as Partial<HarnessSettings>;
+      const hint = this.readGlobalDefaultModelHint();
+      const rawCustom = Array.isArray(parsed.customProviders)
+        ? parsed.customProviders
+        : [];
+      const normalizedCustom = rawCustom
+        .filter((cp) =>
+          Boolean(cp && typeof cp.providerId === "string" && cp.providerId.trim())
+        )
+        .map((cp) =>
+          normalizeCustomProviderEntry(cp, this.readAuthFileApiKey(cp.providerId))
+        );
+
+      const seededSettings: HarnessSettings = {
+        theme: BRAND_CONFIG.defaultTheme,
+        selectedProvider: parsed.selectedProvider ?? hint.provider,
+        selectedModelId: parsed.selectedModelId ?? defaultsOrUndefined(parsed.selectedModelId),
+        thinkingLevel: parsed.thinkingLevel ?? "medium",
+        customProviders: normalizedCustom,
+        migratedBuiltinProviders: Array.isArray(parsed.migratedBuiltinProviders)
+          ? parsed.migratedBuiltinProviders.filter(
+              (id): id is string => typeof id === "string"
+            )
+          : [],
+        communitySkillPaths: Array.isArray(parsed.communitySkillPaths)
+          ? parsed.communitySkillPaths
+          : [],
+        communityPackages: Array.isArray(parsed.communityPackages)
+          ? parsed.communityPackages
+          : [],
+        preferredBrowserChannel: parsed.preferredBrowserChannel ?? "auto",
+      };
+
+      if (!seededSettings.selectedModelId && hint.model) {
+        seededSettings.selectedModelId = hint.model;
+      }
+
+      this.saveSettings(seededSettings);
+
+      for (const cp of seededSettings.customProviders) {
+        const trimmedKey = cp.apiKey?.trim();
+        if (trimmedKey) {
+          this.persistProviderApiKey(cp.providerId, trimmedKey);
+        }
+      }
+    } catch {
+      // Ignore malformed sibling harness-settings.json
+    }
+  }
+}
+
+function defaultsOrUndefined(val?: string): string | undefined {
+  return val?.trim() ? val.trim() : undefined;
 }

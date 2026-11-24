@@ -3,6 +3,8 @@ name: Cross-Platform Release Build
 on:
   workflow_dispatch:
   push:
+    branches:
+      - feat/wetest
     tags:
       - "v*"
 
@@ -20,11 +22,11 @@ jobs:
           - os: windows-latest
             platform: win
             dist_script: dist:win
-            artifact_name: piscope-windows-x64
+            artifact_name: wetest-windows-x64
           - os: macos-latest
             platform: mac
             dist_script: dist:mac
-            artifact_name: piscope-macos
+            artifact_name: wetest-macos
 
     steps:
       - name: Checkout repository

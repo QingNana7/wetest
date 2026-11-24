@@ -1,37 +1,37 @@
 /* ==========================================================================
- * tokens.css — 双层语义令牌体系 (对标 PI-Desktop 中性石墨灰阶 + oklab 透明文字阶梯)
+ * tokens.css — WeTest 双层语义令牌体系 (清爽蓝白默认主皮肤 + 深空科技蓝辅皮肤)
  *
  * 换肤铁律：
  * 1. 全仓仅本文件允许出现 #hex / rgb() / rgba() / hsl() 颜色字面量（由 check-style-tokens 门禁守护）。
- * 2. 后期替换为参考项目的品牌色系时，仅需修改下方底层灰阶 (--gray-*) 与品牌色阶 (--accent-*)。
+ * 2. 其余 31 个渲染层文件 100% 仅引用语义令牌 (--ds-*)。
  * ========================================================================== */
 
 :root,
 :root[data-theme="dark"] {
-  /* 第 1 层：底层中性石墨灰阶与品牌色阶 */
+  /* 第 1 层：底层深空科技蓝灰阶与品牌色阶 */
   --gray-0: #ffffff;
-  --gray-50: #f4f4f5;
-  --gray-100: #e4e4e7;
-  --gray-200: #d4d4d8;
-  --gray-400: #a1a1aa;
-  --gray-500: #71717a;
-  --gray-600: #52525b;
-  --gray-700: #2f2f2f;
-  --gray-750: #262626;
-  --gray-800: #212121;
-  --gray-850: #1c1c1c;
-  --gray-900: #181818;
-  --gray-950: #121212;
-  --gray-1000: #0d0d0d;
+  --gray-50: #f1f5f9;
+  --gray-100: #e2e8f0;
+  --gray-200: #cbd5e1;
+  --gray-400: #94a3b8;
+  --gray-500: #64748b;
+  --gray-600: #475569;
+  --gray-700: #2b3b59;
+  --gray-750: #22304a;
+  --gray-800: #1b273d;
+  --gray-850: #162033;
+  --gray-900: #111827;
+  --gray-950: #0e1526;
+  --gray-1000: #0b1120;
 
-  --accent-50: #eef4ff;
-  --accent-100: #dbe7ff;
-  --accent-300: #8fb2ff;
-  --accent-400: #6695ff;
-  --accent-500: #4a7dff;
-  --accent-600: #3668eb;
-  --accent-700: #2651c7;
-  --accent-900: #172b63;
+  --accent-50: #eff6ff;
+  --accent-100: #dbeafe;
+  --accent-300: #93c5fd;
+  --accent-400: #60a5fa;
+  --accent-500: #3b82f6;
+  --accent-600: #2563eb;
+  --accent-700: #1d4ed8;
+  --accent-900: #1e3a8a;
 
   --green-500: #22c55e;
   --red-500: #ef4444;
@@ -47,7 +47,7 @@
   --ds-bg-code: var(--gray-1000);
   --ds-bg-hover: color-mix(in oklab, var(--gray-0) 6%, transparent);
   --ds-bg-active: color-mix(in oklab, var(--gray-0) 10%, transparent);
-  --ds-bg-overlay: rgba(0, 0, 0, 0.68);
+  --ds-bg-overlay: rgba(2, 6, 23, 0.68);
 
   /* oklab 透明文字阶梯 (确保任意底色悬停对比度自然达标) */
   --ds-text-primary: color-mix(in oklab, var(--gray-0) 96%, transparent);
@@ -57,9 +57,9 @@
   --ds-text-inverse: #ffffff;
 
   /* 边框阶梯 */
-  --ds-border-subtle: color-mix(in oklab, var(--gray-0) 7%, transparent);
-  --ds-border-default: color-mix(in oklab, var(--gray-0) 12%, transparent);
-  --ds-border-strong: color-mix(in oklab, var(--gray-0) 20%, transparent);
+  --ds-border-subtle: color-mix(in oklab, var(--gray-0) 8%, transparent);
+  --ds-border-default: color-mix(in oklab, var(--gray-0) 13%, transparent);
+  --ds-border-strong: color-mix(in oklab, var(--gray-0) 22%, transparent);
 
   /* 品牌强调与状态色 */
   --ds-accent: var(--accent-500);
@@ -75,15 +75,15 @@
   --ds-status-warn-soft: color-mix(in oklab, var(--amber-500) 16%, transparent);
 
   /* 终端 ANSI 16 色语义映射令牌 (深色主题) */
-  --ds-ansi-black: #52525b;
+  --ds-ansi-black: #475569;
   --ds-ansi-red: #f87171;
   --ds-ansi-green: #4ade80;
   --ds-ansi-yellow: #facc15;
   --ds-ansi-blue: #60a5fa;
   --ds-ansi-magenta: #c084fc;
   --ds-ansi-cyan: #22d3ee;
-  --ds-ansi-white: #e4e4e7;
-  --ds-ansi-bright-black: #71717a;
+  --ds-ansi-white: #e2e8f0;
+  --ds-ansi-bright-black: #64748b;
   --ds-ansi-bright-red: #fca5a5;
   --ds-ansi-bright-green: #86efac;
   --ds-ansi-bright-yellow: #fde047;
@@ -103,9 +103,9 @@
   --radius-lg-plus: 20px;
   --radius-pill: 999px;
 
-  --ds-shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.28);
-  --ds-shadow-md: 0 10px 30px rgba(0, 0, 0, 0.42);
-  --ds-shadow-lg: 0 22px 54px rgba(0, 0, 0, 0.58);
+  --ds-shadow-sm: 0 2px 8px rgba(2, 6, 23, 0.32);
+  --ds-shadow-md: 0 10px 30px rgba(2, 6, 23, 0.46);
+  --ds-shadow-lg: 0 22px 54px rgba(2, 6, 23, 0.62);
 
   --motion-duration-fast: 120ms;
   --motion-duration-normal: 180ms;
@@ -115,25 +115,25 @@
 }
 
 :root[data-theme="light"] {
-  --gray-0: #141416;
-  --gray-50: #1f1f23;
-  --gray-100: #2c2c31;
+  --gray-0: #0f172a;
+  --gray-50: #1e293b;
+  --gray-100: #334155;
   --gray-800: #ffffff;
-  --gray-850: #f9f9fb;
+  --gray-850: #f3f7fd;
   --gray-900: #ffffff;
-  --gray-950: #f4f4f6;
-  --gray-1000: #ededf0;
+  --gray-950: #f6f9fe;
+  --gray-1000: #f2f6fc;
 
-  --accent-400: #2955e3;
-  --accent-500: #3664f4;
+  --accent-400: #1d4ed8;
+  --accent-500: #1664ff;
 
   --ds-bg-primary: var(--gray-900);
   --ds-bg-sidebar: var(--gray-1000);
   --ds-bg-dock: var(--gray-950);
   --ds-bg-surface: var(--gray-850);
   --ds-bg-elevated: var(--gray-800);
-  --ds-bg-composer: var(--gray-850);
-  --ds-bg-code: #f1f2f5;
+  --ds-bg-composer: #ffffff;
+  --ds-bg-code: #f1f5fb;
   --ds-bg-hover: color-mix(in oklab, var(--gray-0) 5%, transparent);
   --ds-bg-active: color-mix(in oklab, var(--gray-0) 9%, transparent);
   --ds-bg-overlay: rgba(15, 23, 42, 0.42);
@@ -148,25 +148,30 @@
   --ds-border-default: color-mix(in oklab, var(--gray-0) 12%, transparent);
   --ds-border-strong: color-mix(in oklab, var(--gray-0) 20%, transparent);
 
+  --ds-accent: var(--accent-500);
+  --ds-accent-hover: var(--accent-400);
+  --ds-accent-soft: color-mix(in oklab, var(--accent-500) 11%, transparent);
+  --ds-accent-border: color-mix(in oklab, var(--accent-500) 30%, transparent);
+
   /* 终端 ANSI 16 色语义映射令牌 (浅色主题高对比度) */
-  --ds-ansi-black: #27272a;
+  --ds-ansi-black: #1e293b;
   --ds-ansi-red: #dc2626;
   --ds-ansi-green: #16a34a;
   --ds-ansi-yellow: #b45309;
-  --ds-ansi-blue: #2563eb;
+  --ds-ansi-blue: #1664ff;
   --ds-ansi-magenta: #9333ea;
   --ds-ansi-cyan: #0891b2;
-  --ds-ansi-white: #52525b;
-  --ds-ansi-bright-black: #71717a;
+  --ds-ansi-white: #475569;
+  --ds-ansi-bright-black: #64748b;
   --ds-ansi-bright-red: #ef4444;
   --ds-ansi-bright-green: #15803d;
   --ds-ansi-bright-yellow: #d97706;
   --ds-ansi-bright-blue: #1d4ed8;
   --ds-ansi-bright-magenta: #7e22ce;
   --ds-ansi-bright-cyan: #0e7490;
-  --ds-ansi-bright-white: #18181b;
+  --ds-ansi-bright-white: #0f172a;
 
-  --ds-shadow-sm: 0 2px 6px rgba(15, 23, 42, 0.06);
-  --ds-shadow-md: 0 10px 26px rgba(15, 23, 42, 0.11);
-  --ds-shadow-lg: 0 22px 48px rgba(15, 23, 42, 0.18);
+  --ds-shadow-sm: 0 2px 6px rgba(15, 23, 42, 0.05);
+  --ds-shadow-md: 0 10px 26px rgba(15, 23, 42, 0.09);
+  --ds-shadow-lg: 0 22px 48px rgba(15, 23, 42, 0.16);
 }

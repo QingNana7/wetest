@@ -52,8 +52,8 @@
     "vite": "^6.3.5"
   },
   "build": {
-    "appId": "dev.piqa.harness",
-    "productName": "PiScope",
+    "appId": "dev.wetest.harness",
+    "productName": "WeTest",
     "directories": {
       "buildResources": "build",
       "output": "release"

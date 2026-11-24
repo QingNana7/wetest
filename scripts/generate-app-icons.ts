@@ -25,25 +25,25 @@ const MAC_ICONSET_ENTRIES: ReadonlyArray<{ filename: string; pixels: number }> =
 ];
 
 /**
- * PiScope Apple macOS HIG & Windows desktop icon geometry ("π 准星折钩" 1024x1024 master):
+ * WeTest Apple macOS HIG & Windows desktop icon geometry ("W 折钩标" 1024x1024 master):
  * - 1024x1024 transparent canvas;
- * - Centered 824x824 squircle tile at (100, 100), rx=185 with dark graphite gradient
- *   (#252529 -> #151518) and subtle crisp rim stroke;
- * - Centered PiScope "π" stem + #60A5FA folded check hook + top-right scope dot.
+ * - Centered 824x824 squircle tile at (100, 100), rx=185 with tech blue gradient
+ *   (#2575FF -> #1250DB) and crisp subtle rim stroke;
+ * - Centered "W" folded into an upward "#BAE6FD" verification checkmark + signal dot.
  */
 export function buildAppIconSvgMarkup(): string {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" fill="none">
   <defs>
-    <linearGradient id="piscope-shell" x1="200" y1="100" x2="824" y2="924" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#252529" />
-      <stop offset="100%" stop-color="#151518" />
+    <linearGradient id="wetest-shell" x1="200" y1="100" x2="824" y2="924" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2575FF" />
+      <stop offset="100%" stop-color="#1250DB" />
     </linearGradient>
   </defs>
-  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#piscope-shell)" stroke="#FFFFFF" stroke-opacity="0.12" stroke-width="12" />
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#wetest-shell)" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="12" />
   <g transform="translate(100, 100) scale(12.875)">
-    <path d="M17 45L22 21H43" stroke="#FFFFFF" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" />
-    <path d="M30.5 22L28 36.5L34.5 43L48 27" stroke="#60A5FA" stroke-width="5.6" stroke-linecap="round" stroke-linejoin="round" />
-    <circle cx="47.5" cy="18.5" r="3.2" fill="#FFFFFF" />
+    <path d="M14.5 22L21.5 43L29.5 27.5L37.5 43L49.5 20" stroke="#FFFFFF" stroke-width="5.6" stroke-linecap="round" stroke-linejoin="round" />
+    <path d="M37.5 43L49.5 20" stroke="#BAE6FD" stroke-width="5.6" stroke-linecap="round" stroke-linejoin="round" />
+    <circle cx="50" cy="43" r="3.4" fill="#BAE6FD" />
   </g>
 </svg>`;
 }

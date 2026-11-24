@@ -39,6 +39,7 @@ import {
   hydrateGuiProcessPath,
   resolveAppIconPngPath,
   resolveBundledSkillsDir,
+  resolveRepoRoot,
 } from "./subprocess-env.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -842,9 +843,25 @@ if (customTestUserData) {
 
 app.whenReady().then(async () => {
   hydrateGuiProcessPath();
+  const brandStorageDir: string = BRAND_CONFIG.storageDirName;
   configStore = new ConfigStore(
-    app.isPackaged ? path.join(app.getPath("userData"), "qa-workspace") : undefined
+    app.isPackaged
+      ? path.join(app.getPath("userData"), "qa-workspace")
+      : brandStorageDir !== "pi-qa-harness"
+        ? path.join(resolveRepoRoot(), `qa-workspace-${brandStorageDir}`)
+        : undefined
   );
+  if (
+    brandStorageDir !== "pi-qa-harness" &&
+    !customTestUserData &&
+    !app.commandLine.hasSwitch("user-data-dir")
+  ) {
+    configStore.seedModelCredentialsFromSiblingIfEmpty(
+      app.isPackaged
+        ? path.join(app.getPath("appData"), "pi-qa-harness", "qa-workspace")
+        : path.join(resolveRepoRoot(), "qa-workspace")
+    );
+  }
   const initialProj = configStore.getActiveProject();
   const initialDirs = configStore.ensureProjectWorkspaceDirs(initialProj?.slug ?? "_unbound");
 

@@ -1378,6 +1378,93 @@ try {
     fs.rmSync(tmpAttachSrc, { recursive: true, force: true });
   }
 
+  // 12. Verify sibling workspace model credential seeding (`seedModelCredentialsFromSiblingIfEmpty`)
+  //     forces `BRAND_CONFIG.defaultTheme`, syncs `harness-settings.json` API keys into `auth.json`,
+  //     and keeps `projects.json` 100% isolated.
+  {
+    const tmpSeedRoot = fs.mkdtempSync(path.join(os.tmpdir(), "pi-qa-sibling-seed-"));
+    try {
+      const srcWsDir = path.join(tmpSeedRoot, "src-piscope-ws");
+      const dstWsDir = path.join(tmpSeedRoot, "dst-wetest-ws");
+      const mockSutDir = path.join(tmpSeedRoot, "mock-sut");
+      fs.mkdirSync(mockSutDir, { recursive: true });
+
+      const srcStore = new ConfigStore(srcWsDir);
+      srcStore.upsertCustomProvider({
+        providerId: "seed-custom-gw",
+        displayName: "Seeded Custom Gateway",
+        baseUrl: "https://api.seed-example.local/v1",
+        apiKey: "sk-seed-only-in-settings-999",
+        modelId: "seed-pro-model",
+        api: "openai-completions",
+        models: [
+          {
+            id: "seed-pro-model",
+            name: "Seed Pro Model",
+            contextWindow: 128000,
+            maxTokens: 16384,
+            reasoning: true,
+          },
+        ],
+      });
+      srcStore.saveTheme("dark");
+      srcStore.upsertProject({
+        name: "Source Only Bound Project",
+        rootDir: mockSutDir,
+        frontendUrl: "http://127.0.0.1:5173",
+        apiBaseUrl: "http://127.0.0.1:8080",
+      });
+
+      // Remove `seed-custom-gw` from source `auth.json` while keeping its `apiKey` inside
+      // `harness-settings.json` so we also verify `persistProviderApiKey` back-fill into dst `auth.json`.
+      const srcAuthFile = srcStore.getAuthFilePath();
+      fs.writeFileSync(
+        srcAuthFile,
+        JSON.stringify({ "legacy-auth-vendor": { type: "api_key", key: "sk-from-src-auth-111" } }, null, 2),
+        "utf-8"
+      );
+
+      const dstStore = new ConfigStore(dstWsDir);
+      dstStore.seedModelCredentialsFromSiblingIfEmpty(srcWsDir);
+
+      const seededSettings = dstStore.loadSettings();
+      assert.equal(
+        seededSettings.theme,
+        BRAND_CONFIG.defaultTheme,
+        "Seeded workspace must enforce BRAND_CONFIG.defaultTheme rather than inheriting dark theme"
+      );
+      assert.equal(seededSettings.selectedProvider, "seed-custom-gw");
+      assert.equal(seededSettings.selectedModelId, "seed-pro-model");
+      const seededProvider = seededSettings.customProviders.find(
+        (cp) => cp.providerId === "seed-custom-gw"
+      );
+      assert.ok(seededProvider, "Custom provider must be inherited into empty target workspace");
+      assert.equal(seededProvider.apiKey, "sk-seed-only-in-settings-999");
+
+      const dstAuthParsed = JSON.parse(
+        fs.readFileSync(dstStore.getAuthFilePath(), "utf-8")
+      ) as Record<string, { key?: string } | undefined>;
+      assert.equal(
+        dstAuthParsed["seed-custom-gw"]?.key,
+        "sk-seed-only-in-settings-999",
+        "persistProviderApiKey must sync customProviders apiKey into target agent-home/auth.json"
+      );
+      assert.equal(
+        dstAuthParsed["legacy-auth-vendor"]?.key,
+        "sk-from-src-auth-111",
+        "Non-empty entries from source agent-home/auth.json must also merge into target auth.json"
+      );
+
+      assert.equal(
+        dstStore.loadProjectsRegistry().projects.length,
+        0,
+        "Projects registry must NEVER be copied across sibling workspaces"
+      );
+    } finally {
+      fs.rmSync(tmpSeedRoot, { recursive: true, force: true });
+    }
+  }
+
   console.log(
     `✅ verify-session-host: MetaCache + Delete + TreeRevisions(<1/2>) + ToolAbortRecovery + CrossStepMerge + AttachmentsIsolation + QueuedPromptsOps + QaExtension&DocProjection + DualCasesReports&Base64HtmlExport + Skills=[${skillNames.join(", ")}] + Models=${catalog.models.length} PASSED.`
   );

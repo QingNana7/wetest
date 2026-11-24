@@ -3,6 +3,7 @@ out/
 dist/
 release/
 qa-workspace/
+qa-workspace-*/
 .DS_Store
 *.log
 .env
