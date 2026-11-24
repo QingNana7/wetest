@@ -316,6 +316,15 @@ export const WorkPanelRight: React.FC<WorkPanelRightProps> = ({
     }
   }, [activeTabItem?.type, open]);
 
+  const prevOpenRef = useRef(open);
+  useEffect(() => {
+    const wasOpen = prevOpenRef.current;
+    prevOpenRef.current = open;
+    if (!wasOpen && open && activeTabItem?.type === "launcher") {
+      setLauncherFocusNonce((n) => n + 1);
+    }
+  }, [activeTabItem?.type, open]);
+
   // Clear inline busy guard if it belonged to another project or a closed tab
   useEffect(() => {
     if (!busyClosePrompt) return;
@@ -370,6 +379,31 @@ export const WorkPanelRight: React.FC<WorkPanelRightProps> = ({
       syncParentTabAndDoc(targetTab);
     },
     [currentTabs, projectKey, syncParentTabAndDoc, updateProjectTabs]
+  );
+
+  const handleReorderTabs = useCallback(
+    (fromIndex: number, toIndex: number) => {
+      if (fromIndex === toIndex) return;
+      updateProjectTabs(projectKey, (cur) => {
+        if (
+          fromIndex < 0 ||
+          fromIndex >= cur.tabs.length ||
+          toIndex < 0 ||
+          toIndex >= cur.tabs.length
+        ) {
+          return cur;
+        }
+        const nextTabs = [...cur.tabs];
+        const [moved] = nextTabs.splice(fromIndex, 1);
+        if (!moved) return cur;
+        nextTabs.splice(toIndex, 0, moved);
+        return {
+          ...cur,
+          tabs: nextTabs,
+        };
+      });
+    },
+    [projectKey, updateProjectTabs]
   );
 
   const handleOpenLauncher = useCallback(() => {
@@ -608,18 +642,36 @@ export const WorkPanelRight: React.FC<WorkPanelRightProps> = ({
 
   const removeTabFromProject = useCallback(
     (targetPid: string, tabId: string) => {
+      const snapshot =
+        panelStateByProjectRef.current[targetPid] ??
+        createDefaultLauncherTabState(targetPid);
+      const snapshotIdx = snapshot.tabs.findIndex((t) => t.id === tabId);
+      if (snapshotIdx < 0) return;
+
+      const snapshotRemaining = snapshot.tabs.filter((t) => t.id !== tabId);
+      const fallbackLauncher: WorkPanelTabItem = {
+        id: `launcher-${Date.now()}`,
+        type: "launcher",
+        title: "新标签页",
+      };
+
       let nextActiveTab: WorkPanelTabItem | undefined;
+      if (snapshotRemaining.length === 0) {
+        nextActiveTab = fallbackLauncher;
+      } else if (snapshot.activeTabId === tabId) {
+        nextActiveTab =
+          snapshotRemaining[snapshotIdx] ??
+          snapshotRemaining[snapshotIdx - 1] ??
+          snapshotRemaining[0];
+      } else {
+        nextActiveTab = snapshotRemaining.find((t) => t.id === snapshot.activeTabId);
+      }
+
       updateProjectTabs(targetPid, (cur) => {
         const idx = cur.tabs.findIndex((t) => t.id === tabId);
         if (idx < 0) return cur;
         const remaining = cur.tabs.filter((t) => t.id !== tabId);
         if (remaining.length === 0) {
-          const fallbackLauncher: WorkPanelTabItem = {
-            id: `launcher-${Date.now()}`,
-            type: "launcher",
-            title: "新标签页",
-          };
-          nextActiveTab = fallbackLauncher;
           return {
             tabs: [fallbackLauncher],
             activeTabId: fallbackLauncher.id,
@@ -628,19 +680,24 @@ export const WorkPanelRight: React.FC<WorkPanelRightProps> = ({
 
         if (cur.activeTabId === tabId) {
           const chosen = remaining[idx] ?? remaining[idx - 1] ?? remaining[0];
-          nextActiveTab = chosen;
           return {
             tabs: remaining,
             activeTabId: chosen.id,
           };
         }
 
-        nextActiveTab = remaining.find((t) => t.id === cur.activeTabId);
         return {
           tabs: remaining,
           activeTabId: cur.activeTabId,
         };
       });
+
+      if (snapshotRemaining.length === 0) {
+        if (targetPid === projectKeyRef.current) {
+          onClose();
+        }
+        return;
+      }
 
       if (nextActiveTab) {
         if (nextActiveTab.type === "launcher") {
@@ -649,7 +706,7 @@ export const WorkPanelRight: React.FC<WorkPanelRightProps> = ({
         syncParentTabAndDoc(nextActiveTab);
       }
     },
-    [syncParentTabAndDoc, updateProjectTabs]
+    [onClose, syncParentTabAndDoc, updateProjectTabs]
   );
 
   const handleRequestCloseTab = useCallback(
@@ -997,6 +1054,7 @@ export const WorkPanelRight: React.FC<WorkPanelRightProps> = ({
           activeTabId={activeTabItem?.id ?? ""}
           terminalStatesById={terminalStatesByProject[projectKey] ?? {}}
           onSelectTab={handleSelectTab}
+          onReorderTabs={handleReorderTabs}
           onRequestCloseTab={(tid) => void handleRequestCloseTab(tid)}
           onOpenLauncher={handleOpenLauncher}
           onRenameTerminal={handleRenameTerminal}
@@ -1134,6 +1192,7 @@ export const WorkPanelRight: React.FC<WorkPanelRightProps> = ({
             {activeTabItem?.type === "launcher" && (
               <div className="work-panel-tab-pane" style={{ display: "flex" }}>
                 <WorkPanelLauncherView
+                  key={activeTabItem.id}
                   activeProject={activeProject}
                   isActive={open && activeTabItem.type === "launcher"}
                   focusNonce={launcherFocusNonce}

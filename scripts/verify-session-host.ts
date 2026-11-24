@@ -5,7 +5,10 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { BRAND_CONFIG } from "../src/shared/brand-config.js";
-import { computeMarkdownListContinuation } from "../src/shared/markdown-list-continuation.js";
+import {
+  computeMarkdownListContinuation,
+  computeMarkdownListKeyAction,
+} from "../src/shared/markdown-list-continuation.js";
 import { ConfigStore } from "../src/main/config-store.js";
 import { PiSessionHost } from "../src/main/pi-session-host.js";
 import { buildQaAppendPrompt } from "../src/main/qa-agent-extension.js";
@@ -31,7 +34,7 @@ try {
   assert.equal(buildNodeSubprocessEnv().ELECTRON_RUN_AS_NODE, "1");
   assert.equal(buildTerminalSubprocessEnv().FORCE_COLOR, "1");
 
-  // 1b. Markdown list continuation pure helper boundary assertions (Shift+Enter)
+  // 1b. Markdown list key action & continuation pure helper boundary assertions
   {
     // Ordered list: `1. -> 2.`
     const ord1 = computeMarkdownListContinuation("1. 核查登录接口", 9, 9);
@@ -73,7 +76,7 @@ try {
       nextCaret: 18,
     });
 
-    // Empty list item pressed again -> strips list prefix back to plain line (preserving indentation)
+    // Empty list item pressed again -> strips list prefix & `<= 2` leading spaces cleanly to `lineStart`
     const emptyOrderedAfterCont = computeMarkdownListContinuation(
       ord1.nextValue,
       ord1.nextCaret,
@@ -88,8 +91,15 @@ try {
     const emptyIndentedDash = computeMarkdownListContinuation("  - ", 4, 4);
     assert.deepEqual(emptyIndentedDash, {
       handled: true,
-      nextValue: "  ",
-      nextCaret: 2,
+      nextValue: "",
+      nextCaret: 0,
+    });
+
+    const emptyDeepNestedDash = computeMarkdownListContinuation("    - ", 6, 6);
+    assert.deepEqual(emptyDeepNestedDash, {
+      handled: true,
+      nextValue: "  - ",
+      nextCaret: 4,
     });
 
     const emptyTaskItem = computeMarkdownListContinuation("- [ ] ", 6, 6);
@@ -98,6 +108,144 @@ try {
       nextValue: "",
       nextCaret: 0,
     });
+
+    // `"  1. item"` pressed Shift+Enter twice -> continues to `"  2. "` then exits cleanly to `lineStart` with zero orphan spaces
+    const indentedOrdStep1 = computeMarkdownListKeyAction("  1. item", 9, 9, {
+      key: "Enter",
+      shiftKey: true,
+    });
+    assert.deepEqual(indentedOrdStep1, {
+      handled: true,
+      nextValue: "  1. item\n  2. ",
+      nextCaret: 15,
+    });
+    const indentedOrdStep2 = computeMarkdownListKeyAction(
+      indentedOrdStep1.nextValue,
+      indentedOrdStep1.nextCaret,
+      indentedOrdStep1.nextCaret,
+      { key: "Enter", shiftKey: true }
+    );
+    assert.deepEqual(indentedOrdStep2, {
+      handled: true,
+      nextValue: "  1. item\n",
+      nextCaret: 10,
+    });
+
+    // Bare marker + `Space` -> instant 2-space visual indent (`"  1. "`, `"  - "`, `"  1) "`, `"  * "`, `"  + "`)
+    assert.deepEqual(
+      computeMarkdownListKeyAction("1.", 2, 2, { key: " " }),
+      { handled: true, nextValue: "  1. ", nextCaret: 5 }
+    );
+    assert.deepEqual(
+      computeMarkdownListKeyAction("12)", 3, 3, { key: " " }),
+      { handled: true, nextValue: "  12) ", nextCaret: 6 }
+    );
+    assert.deepEqual(
+      computeMarkdownListKeyAction("-", 1, 1, { key: " " }),
+      { handled: true, nextValue: "  - ", nextCaret: 4 }
+    );
+    assert.deepEqual(
+      computeMarkdownListKeyAction("*", 1, 1, { key: " " }),
+      { handled: true, nextValue: "  * ", nextCaret: 4 }
+    );
+    assert.deepEqual(
+      computeMarkdownListKeyAction("+", 1, 1, { key: " " }),
+      { handled: true, nextValue: "  + ", nextCaret: 4 }
+    );
+    // Already indented or mid-line marker does not re-trigger bare Space indent
+    assert.deepEqual(
+      computeMarkdownListKeyAction("  1.", 4, 4, { key: " " }),
+      { handled: false, nextValue: "  1.", nextCaret: 4 }
+    );
+
+    // Empty `"  1. "` / `"1. "` / `"  - [ ] "` + `Backspace` -> one-key clear back to `lineStart`
+    assert.deepEqual(
+      computeMarkdownListKeyAction("  1. ", 5, 5, { key: "Backspace" }),
+      { handled: true, nextValue: "", nextCaret: 0 }
+    );
+    assert.deepEqual(
+      computeMarkdownListKeyAction("前导段落\n  1. ", 10, 10, { key: "Backspace" }),
+      { handled: true, nextValue: "前导段落\n", nextCaret: 5 }
+    );
+    assert.deepEqual(
+      computeMarkdownListKeyAction("1. ", 3, 3, { key: "Backspace" }),
+      { handled: true, nextValue: "", nextCaret: 0 }
+    );
+    assert.deepEqual(
+      computeMarkdownListKeyAction("  - [ ] ", 8, 8, { key: "Backspace" }),
+      { handled: true, nextValue: "", nextCaret: 0 }
+    );
+
+    // Multi-level list `Backspace` step-by-step outdent (`>= 4` removes 2 spaces, `<= 2` clears full prefix)
+    const bsStep1 = computeMarkdownListKeyAction("      - ", 8, 8, {
+      key: "Backspace",
+    });
+    assert.deepEqual(bsStep1, {
+      handled: true,
+      nextValue: "    - ",
+      nextCaret: 6,
+    });
+    const bsStep2 = computeMarkdownListKeyAction(
+      bsStep1.nextValue,
+      bsStep1.nextCaret,
+      bsStep1.nextCaret,
+      { key: "Backspace" }
+    );
+    assert.deepEqual(bsStep2, {
+      handled: true,
+      nextValue: "  - ",
+      nextCaret: 4,
+    });
+    const bsStep3 = computeMarkdownListKeyAction(
+      bsStep2.nextValue,
+      bsStep2.nextCaret,
+      bsStep2.nextCaret,
+      { key: "Backspace" }
+    );
+    assert.deepEqual(bsStep3, {
+      handled: true,
+      nextValue: "",
+      nextCaret: 0,
+    });
+
+    // `Tab` / `Shift+Tab` indent & outdent on list lines (including `lineStart` clamp)
+    const tabIndent = computeMarkdownListKeyAction("  1. 校验订单状态", 11, 11, {
+      key: "Tab",
+    });
+    assert.deepEqual(tabIndent, {
+      handled: true,
+      nextValue: "    1. 校验订单状态",
+      nextCaret: 13,
+    });
+    const shiftTabOutdent1 = computeMarkdownListKeyAction(
+      tabIndent.nextValue,
+      tabIndent.nextCaret,
+      tabIndent.nextCaret,
+      { key: "Tab", shiftKey: true }
+    );
+    assert.deepEqual(shiftTabOutdent1, {
+      handled: true,
+      nextValue: "  1. 校验订单状态",
+      nextCaret: 11,
+    });
+    // Caret inside leading spaces does not cross `lineStart` on `Shift+Tab`
+    const shiftTabClamp = computeMarkdownListKeyAction("标题\n  - 子项", 4, 4, {
+      key: "Tab",
+      shiftKey: true,
+    });
+    assert.deepEqual(shiftTabClamp, {
+      handled: true,
+      nextValue: "标题\n- 子项",
+      nextCaret: 3,
+    });
+    // Tab outdent on `\t` list line
+    assert.deepEqual(
+      computeMarkdownListKeyAction("\t- [x] 已核验", 10, 10, {
+        key: "Tab",
+        shiftKey: true,
+      }),
+      { handled: true, nextValue: "- [x] 已核验", nextCaret: 9 }
+    );
 
     // Mid-line cursor split inside ordered list item
     const midSplit = computeMarkdownListContinuation("1. 前半段后半段", 6, 6);
@@ -114,6 +262,10 @@ try {
       nextValue: "普通对话文本行",
       nextCaret: 7,
     });
+    assert.deepEqual(
+      computeMarkdownListKeyAction("普通对话文本行", 7, 7, { key: "Tab" }),
+      { handled: false, nextValue: "普通对话文本行", nextCaret: 7 }
+    );
 
     // Non-collapsed selection -> `handled === false`
     const nonCollapsed = computeMarkdownListContinuation("1. 选中部分文本", 3, 7);

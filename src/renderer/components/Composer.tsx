@@ -26,7 +26,7 @@ import type {
   SkillItem,
   ToastNotice,
 } from "../../shared/ipc-types.js";
-import { computeMarkdownListContinuation } from "../../shared/markdown-list-continuation.js";
+import { computeMarkdownListKeyAction } from "../../shared/markdown-list-continuation.js";
 import { ComposerModelPicker } from "./ComposerModelPicker.js";
 import { ComposerQueuePanel } from "./ComposerQueuePanel.js";
 import { ContextUsageBadge } from "./ContextUsageBadge.js";
@@ -759,28 +759,6 @@ export const Composer: React.FC<ComposerProps> = ({
               onKeyDown={(e) => {
                 if (e.nativeEvent.isComposing || e.keyCode === 229) return;
 
-                // Shift + Enter: smart Markdown ordered / unordered / task list continuation
-                if (
-                  e.key === "Enter" &&
-                  e.shiftKey &&
-                  !e.altKey &&
-                  !e.ctrlKey &&
-                  !e.metaKey
-                ) {
-                  const el = e.currentTarget;
-                  const cont = computeMarkdownListContinuation(
-                    input,
-                    el.selectionStart ?? input.length,
-                    el.selectionEnd ?? input.length
-                  );
-                  if (cont.handled) {
-                    e.preventDefault();
-                    pendingCaretRef.current = cont.nextCaret;
-                    onChangeInput(cont.nextValue);
-                  }
-                  return;
-                }
-
                 // Alt/Option + Enter: immediate `steer` when composer has content,
                 // or promote & steer the first waiting item when composer is empty!
                 if (e.key === "Enter" && e.altKey && !e.shiftKey) {
@@ -818,6 +796,30 @@ export const Composer: React.FC<ComposerProps> = ({
                       visibleMenuCandidates[slashIndex] ?? visibleMenuCandidates[0];
                     if (chosen) {
                       applyCandidate(chosen.cmd);
+                    }
+                    return;
+                  }
+                } else {
+                  const el = e.currentTarget;
+                  const listAction = computeMarkdownListKeyAction(
+                    input,
+                    el.selectionStart ?? input.length,
+                    el.selectionEnd ?? input.length,
+                    {
+                      key: e.key,
+                      shiftKey: e.shiftKey,
+                      altKey: e.altKey,
+                      ctrlKey: e.ctrlKey,
+                      metaKey: e.metaKey,
+                    }
+                  );
+                  if (listAction.handled) {
+                    e.preventDefault();
+                    if (listAction.nextValue !== input) {
+                      pendingCaretRef.current = listAction.nextCaret;
+                      onChangeInput(listAction.nextValue);
+                    } else {
+                      el.setSelectionRange(listAction.nextCaret, listAction.nextCaret);
                     }
                     return;
                   }

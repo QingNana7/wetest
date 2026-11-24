@@ -89,6 +89,11 @@
   display: none;
 }
 
+.work-panel-tabs-scroll.is-dragging,
+.work-panel-tabs-scroll.is-dragging .work-panel-tab {
+  cursor: grabbing;
+}
+
 .work-panel-tab {
   height: 28px;
   padding: 0 7px 0 9px;
@@ -121,6 +126,19 @@
   color: var(--ds-text-primary);
   font-weight: 500;
   box-shadow: var(--ds-shadow-sm);
+}
+
+.work-panel-tab.dragging {
+  background: var(--ds-bg-elevated);
+  color: var(--ds-text-primary);
+  font-weight: 500;
+  opacity: 0.92;
+  cursor: grabbing;
+  position: relative;
+  z-index: 2;
+  box-shadow:
+    0 0 0 1px var(--ds-accent-border),
+    var(--ds-shadow-sm);
 }
 
 .work-panel-tab:focus-visible {
