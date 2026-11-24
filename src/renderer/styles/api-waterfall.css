@@ -296,6 +296,7 @@
 .waterfall-req-table-pane {
   height: var(--waterfall-top-pane-h, 156px);
   min-height: 108px;
+  position: relative;
   overflow-y: auto;
   flex-shrink: 0;
   background: var(--ds-bg-primary);

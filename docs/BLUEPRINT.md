@@ -75,7 +75,7 @@
 #### 2. Milestone 2 & Milestone 3 核心模块与三条防跑偏硬契约
 1. **契约 ①：右栏浏览器实时追踪最新活跃 Page Target + 外部 `connectOverCDP` 引导确保 `*.spec.ts` 100% 零私有胶水 + 被测目录快照校验**
    - `src/main/services/browser-cdp-hub.ts` 启动受控浏览器（优先系统 Edge/Chrome）并监听 CDP Target / BrowserContext 生命周期事件，**自动跟踪最新创建或激活的 `Page` Target 动态切换 `Page.startScreencast` 帧流与双向键鼠焦点**；
-   - **重要协议校准**：`@playwright/test` 原生配置项 `use.connectOptions` 走 Playwright 专有 WebSocket 服务端协议，**不兼容原始 Chrome CDP 协议**；因此 Milestone 3 运行器必须在 `suites/` 之外的外部运行期目录（`.runner-runtime/`）通过 `chromium.connectOverCDP` 外部引导透明复用当前绑定项目的右栏受控浏览器（每条用例新建干净的上下文 / `Page`，执行结束仅关闭测试页与临时上下文、绝不关闭宿主受控浏览器）；
+   - **重要协议校准**：`@playwright/test` 原生配置项 `use.connectOptions` 走 Playwright 专有 WebSocket 服务端协议，**不兼容原始 Chrome CDP 协议**；因此 Milestone 3 运行器必须在 `suites/` 之外的外部运行期目录（`.runner-runtime/`）通过 `chromium.connectOverCDP` 外部引导透明复用当前绑定项目的右栏受控浏览器（连接建立后立即从客户端侧 `browser._contexts` / `chromium._contexts` / `_contextsForSelectors` 摘除宿主存量默认上下文，防止失败截图 `_allPages()` 混入常驻 `about:blank` 空白陪跑图；每条用例新建干净的上下文 / `Page`，执行结束仅关闭测试页与临时上下文、绝不关闭宿主受控浏览器）；
    - 借此机制，无论 Milestone 2 AI 通过 `@playwright/mcp`（`--cdp-endpoint`）探路新开标签页，还是 Milestone 3 运行标准 `*.spec.ts` 新建测试页，右侧 `<canvas>` 均能**自动无缝切过去实时同屏直播**，且固化落盘至 `suites/*.spec.ts` 的代码 **保持 100% 零私有胶水的标准 `@playwright/test` 代码**（拷入任何标准工程均可直接独立运行）；
    - Milestone 3 测试运行器在每次执行测试前后，自动对绑定被测项目目录计算轻量文件指纹快照对比，若发现任何外部服务副作用改动被测目录立即向用户显著告警。
 2. **契约 ②：内置锁齐同版本的 `@playwright/test` 与纯 TS `Vitest` 引擎，零侵入支持 Go / Python / Java 等任意后端项目**

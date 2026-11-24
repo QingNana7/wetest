@@ -537,7 +537,15 @@ async function main(): Promise<void> {
     assert.match(failApiText, /expected 50 to be 20/i);
     assert.match(failApiText, /FAIL_PRODUCT/);
 
-    // Also run E2E failing case `["TC-UI-002"]` to verify failure screenshot archiving!
+    // Also run E2E failing case `["TC-UI-002"]` while host browser explicitly holds a resident `about:blank` tab,
+    // verifying `screenshots.length === 1` (strictly 1 real page screenshot, zero `about:blank` ghost screenshot)
+    const blankSetupConn = await chromium.connectOverCDP(postRunBrowserState.cdpEndpoint!);
+    const residentPages = blankSetupConn.contexts().flatMap((c) => c.pages());
+    assert.ok(residentPages.length >= 1, "Host browser must hold at least 1 resident page");
+    await residentPages[0].goto("about:blank");
+    assert.equal(residentPages[0].url(), "about:blank");
+    await blankSetupConn.close();
+
     const failUiRun = await runTestsTool.execute(
       "call-run-fail-ui",
       {
@@ -549,11 +557,42 @@ async function main(): Promise<void> {
     );
     assert.equal(failUiRun.isError, false);
     assert.deepEqual(failUiRun.details.badges, [{ label: "FAIL 1", tone: "fail" }]);
+
+    const failUiReceiptPath = path.join(
+      dirs.evidenceDir,
+      "runs",
+      `${failUiRun.details.runId}-run.json`
+    );
+    const failUiReceipt = JSON.parse(fs.readFileSync(failUiReceiptPath, "utf8")) as {
+      cases: Array<{ status: string; screenshots?: string[] }>;
+    };
+    assert.equal(failUiReceipt.cases.length, 1);
+    assert.equal(failUiReceipt.cases[0].status, "failed");
+    assert.equal(
+      failUiReceipt.cases[0].screenshots?.length,
+      1,
+      "Failed E2E case over connectOverCDP must archive strictly 1 real test-page screenshot (never host about:blank)"
+    );
+
     const screenshotsDir = path.join(dirs.evidenceDir, "runs", "screenshots");
     const archivedPngs = fs.existsSync(screenshotsDir)
       ? fs.readdirSync(screenshotsDir).filter((f) => f.endsWith(".png"))
       : [];
-    assert.ok(archivedPngs.length >= 1, "Failed E2E test must archive failure screenshot PNG");
+    assert.equal(
+      archivedPngs.length,
+      1,
+      "Screenshots archive must contain strictly 1 PNG without blank host-tab duplicate"
+    );
+    const archivedPngStat = fs.statSync(path.join(screenshotsDir, archivedPngs[0]));
+    assert.ok(
+      archivedPngStat.size > 5_000,
+      `Expected real rendered page screenshot (>5KB), got ${archivedPngStat.size} bytes`
+    );
+    assert.equal(
+      browserHub.getState(project.id).running,
+      true,
+      "Detaching host context from client tracking sets must never close host BrowserCdpHub"
+    );
 
     // 4c. Verify `targetSnapshotDiff.mutated === true` alert when SUT root is mutated during test run
     const mutatingTestPath = path.join(dirs.suitesDir, "mutation-probe.test.ts");

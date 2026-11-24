@@ -319,6 +319,7 @@ export const WorkPanelApiWaterfallView: React.FC<WorkPanelApiWaterfallViewProps>
   const [draggingSplit, setDraggingSplit] = useState(false);
 
   const netSplitRef = useRef<HTMLDivElement | null>(null);
+  const reqTablePaneRef = useRef<HTMLDivElement | null>(null);
   const reqRowRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const userPinnedReqIdRef = useRef<string | null>(null);
   const userPinnedRunPathRef = useRef<string | null>(null);
@@ -505,12 +506,24 @@ export const WorkPanelApiWaterfallView: React.FC<WorkPanelApiWaterfallViewProps>
     );
   }, [activeRequest, subTab]);
 
-  // Auto-scroll latest/active HTTP row into view when unpinned
+  // Auto-scroll latest/active HTTP row into view inside `.waterfall-req-table-pane` only
   useEffect(() => {
     if (!isActive || trackMode !== "http" || !activeRequest) return;
     if (userPinnedReqIdRef.current) return;
+    const paneEl = reqTablePaneRef.current;
     const rowEl = reqRowRefs.current[activeRequest.id];
-    rowEl?.scrollIntoView({ block: "nearest" });
+    if (!paneEl || !rowEl || paneEl.clientHeight <= 0) return;
+
+    const rowTop = rowEl.offsetTop;
+    const rowBottom = rowTop + rowEl.offsetHeight;
+    const viewTop = paneEl.scrollTop;
+    const viewBottom = viewTop + paneEl.clientHeight;
+
+    if (rowTop < viewTop) {
+      paneEl.scrollTop = rowTop;
+    } else if (rowBottom > viewBottom) {
+      paneEl.scrollTop = rowBottom - paneEl.clientHeight;
+    }
   }, [activeRequest?.id, isActive, trackMode]);
 
   // Load selected HTTP receipt detail on demand
@@ -940,7 +953,12 @@ export const WorkPanelApiWaterfallView: React.FC<WorkPanelApiWaterfallViewProps>
             }
           >
             {/* Top / Left Compact Request Stream */}
-            <div className="waterfall-req-table-pane" role="listbox" aria-label="HTTP 调用链列表">
+            <div
+              ref={reqTablePaneRef}
+              className="waterfall-req-table-pane"
+              role="listbox"
+              aria-label="HTTP 调用链列表"
+            >
               {visibleRequests.map((req) => {
                 const isSelected = activeRequest?.id === req.id;
                 const barWidthPct = Math.max(
