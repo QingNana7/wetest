@@ -4,6 +4,7 @@ export interface SlashCandidateItem {
   cmd: string;
   desc: string;
   badge: string;
+  badgeTone?: "neutral" | "brand" | "pass";
 }
 
 interface SlashMenuProps {
@@ -50,7 +51,15 @@ export const SlashMenu: React.FC<SlashMenuProps> = ({
         >
           <div className="slash-menu-option-head">
             <span className="slash-menu-option-cmd">{item.cmd}</span>
-            <span className="badge-pill">{item.badge}</span>
+            <span
+              className={
+                item.badgeTone && item.badgeTone !== "neutral"
+                  ? `badge-pill ${item.badgeTone}`
+                  : "badge-pill"
+              }
+            >
+              {item.badge}
+            </span>
           </div>
           <div className="slash-menu-option-desc">{item.desc}</div>
         </button>

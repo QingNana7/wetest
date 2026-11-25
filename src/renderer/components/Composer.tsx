@@ -210,12 +210,19 @@ export const Composer: React.FC<ComposerProps> = ({
       ...skills.map((s) => ({
         cmd: `/${s.name}`,
         desc: s.description,
-        badge: s.source === "local" ? "内置 QA Skill" : s.source,
+        badge: s.sourceLabel ?? (s.source === "local" ? "内置 QA" : s.source),
+        badgeTone:
+          s.sourceKind === "builtin"
+            ? ("pass" as const)
+            : s.sourceKind === "local-dir"
+              ? ("brand" as const)
+              : ("neutral" as const),
       })),
       {
         cmd: "/compact",
         desc: "压缩当前会话历史与网页快照，释放上下文窗口",
         badge: "系统命令",
+        badgeTone: "neutral",
       },
     ],
     [skills]

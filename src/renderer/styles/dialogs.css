@@ -867,6 +867,54 @@
   border-color: var(--ds-accent-border);
 }
 
+.discovered-skill-row {
+  padding: 7px 9px;
+  border-radius: var(--radius-xs);
+  border: 1px solid transparent;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.discovered-skill-row:hover {
+  background: var(--ds-bg-hover);
+}
+
+.discovered-skill-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.discovered-skill-title-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.discovered-skill-name {
+  font-family: var(--font-mono);
+  font-weight: 600;
+  font-size: 12px;
+  color: var(--ds-text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.discovered-skill-origin {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ds-text-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 48%;
+  flex-shrink: 1;
+}
+
 .form-field {
   display: flex;
   flex-direction: column;
