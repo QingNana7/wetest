@@ -10,6 +10,7 @@ import {
   computeMarkdownListKeyAction,
 } from "../src/shared/markdown-list-continuation.js";
 import { ConfigStore } from "../src/main/config-store.js";
+import { evaluateToolCallGuard } from "../src/main/guards/path-secret-guard.js";
 import { PiSessionHost } from "../src/main/pi-session-host.js";
 import { buildQaAppendPrompt } from "../src/main/qa-agent-extension.js";
 import { SessionMetaCache } from "../src/main/session-meta-cache.js";
@@ -354,13 +355,19 @@ try {
   assert.ok(skillByName.get("e2e-testing")?.description.includes("TC-UI-xxx"));
   assert.ok(skillByName.get("api-testing")?.description.includes("TC-API-xxx"));
   assert.ok(skillByName.get("test-report")?.description.includes("中文《测试报告》"));
+  for (const builtinSkill of skills) {
+    assert.equal(builtinSkill.sourceKind, "builtin");
+    assert.equal(builtinSkill.sourceLabel, "内置 QA");
+    assert.equal(builtinSkill.sourceHint, `内置 skills/${builtinSkill.name}`);
+  }
 
   // Delete session & verify fallback active session remains valid
   const afterDel = await host.deleteSession("_unbound", view2.sessionFile);
   assert.equal(fs.existsSync(view2.sessionFile), false);
   assert.ok(afterDel.activeView.sessionId);
 
-  // Verify community pi-package skill + prompt template discovery (`noPromptTemplates: false`)
+  // Verify community pi-package + external local dir discovery AND strict isolation against
+  // host `~/.agents/skills`, colliding host skill names, stray `agent-home/skills`, and SUT `.agents` / `.pi` skills
   fs.mkdirSync(path.join(tmpExtPkg, "skills", "community-qa"), { recursive: true });
   fs.mkdirSync(path.join(tmpExtPkg, "prompts"), { recursive: true });
   fs.writeFileSync(
@@ -380,17 +387,202 @@ try {
     path.join(tmpExtPkg, "prompts", "audit-checklist.md"),
     "---\ndescription: Community Prompt Template\n---\nCheck API contract\n"
   );
-  const st = store.loadSettings();
-  st.communityPackages = [tmpExtPkg];
-  store.saveSettings(st);
 
-  const reloadedItems = await host.reloadSkillEcosystem();
-  const reloadedNames = reloadedItems.map((s) => s.name);
-  assert.ok(reloadedNames.includes("community-qa"), "Should discover community pi-package SKILL.md");
-  assert.ok(
-    reloadedNames.includes("audit-checklist"),
-    "Should discover community pi-package prompt template"
-  );
+  const tmpFakeHome = fs.mkdtempSync(path.join(os.tmpdir(), "pi-qa-fake-win-home-"));
+  const tmpLocalSkillDir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-qa-explicit-local-skills-"));
+  const tmpLeakSutDir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-qa-sut-with-dev-skills-"));
+  const origHome = process.env.HOME;
+  const origUserProfile = process.env.USERPROFILE;
+
+  try {
+    // 1) Simulate Windows `C:\Users\<user>\.agents\skills` global dev skills + a name-colliding `api-testing`
+    const leakedGrillDir = path.join(tmpFakeHome, ".agents", "skills", "grill-me");
+    const leakedDomainDir = path.join(tmpFakeHome, ".agents", "skills", "domain-modeling");
+    const collidingHostApiDir = path.join(tmpFakeHome, ".agents", "skills", "api-testing");
+    fs.mkdirSync(leakedGrillDir, { recursive: true });
+    fs.mkdirSync(leakedDomainDir, { recursive: true });
+    fs.mkdirSync(collidingHostApiDir, { recursive: true });
+    const leakedGrillFile = path.join(leakedGrillDir, "SKILL.md");
+    fs.writeFileSync(
+      leakedGrillFile,
+      "---\nname: grill-me\ndescription: Host global non-QA skill\n---\n# Grill\n"
+    );
+    fs.writeFileSync(
+      path.join(leakedDomainDir, "SKILL.md"),
+      "---\nname: domain-modeling\ndescription: Host global domain skill\n---\n# Domain\n"
+    );
+    fs.writeFileSync(
+      path.join(collidingHostApiDir, "SKILL.md"),
+      "---\nname: api-testing\ndescription: HOST_SHADOW_POLLUTION\n---\n# Host Shadow\n"
+    );
+
+    // 2) Simulate unconfigured stray skill dropped directly under `agent-home/skills`
+    const strayAgentSkillDir = path.join(store.agentHomeDir, "skills", "stray-agent-skill");
+    fs.mkdirSync(strayAgentSkillDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(strayAgentSkillDir, "SKILL.md"),
+      "---\nname: stray-agent-skill\ndescription: Unconfigured stray skill\n---\n"
+    );
+
+    // 3) Simulate bound target SUT repository containing dev-only `.agents/skills` and `.pi/skills` + `.pi/prompts`
+    fs.mkdirSync(path.join(tmpLeakSutDir, ".agents", "skills", "sut-dev-helper"), {
+      recursive: true,
+    });
+    fs.mkdirSync(path.join(tmpLeakSutDir, ".pi", "skills", "sut-pi-helper"), {
+      recursive: true,
+    });
+    fs.mkdirSync(path.join(tmpLeakSutDir, ".pi", "prompts"), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmpLeakSutDir, ".agents", "skills", "sut-dev-helper", "SKILL.md"),
+      "---\nname: sut-dev-helper\ndescription: SUT repo dev skill\n---\n"
+    );
+    fs.writeFileSync(
+      path.join(tmpLeakSutDir, ".pi", "skills", "sut-pi-helper", "SKILL.md"),
+      "---\nname: sut-pi-helper\ndescription: SUT repo .pi skill\n---\n"
+    );
+    fs.writeFileSync(
+      path.join(tmpLeakSutDir, ".pi", "prompts", "sut-dev-prompt.md"),
+      "---\ndescription: SUT repo .pi prompt\n---\nDev prompt\n"
+    );
+
+    // 4) Explicitly configured external local QA skill directory (`communitySkillPaths`)
+    const explicitLocalSubDir = path.join(tmpLocalSkillDir, "custom-accessibility-qa");
+    fs.mkdirSync(explicitLocalSubDir, { recursive: true });
+    const explicitLocalSkillFile = path.join(explicitLocalSubDir, "SKILL.md");
+    fs.writeFileSync(
+      explicitLocalSkillFile,
+      "---\nname: custom-accessibility-qa\ndescription: Explicit Local QA Skill\n---\n# A11y QA\n"
+    );
+
+    process.env.HOME = tmpFakeHome;
+    process.env.USERPROFILE = tmpFakeHome;
+
+    const { project: leakTestProj } = store.upsertProject({
+      name: "Leak Isolation SUT",
+      rootDir: tmpLeakSutDir,
+      frontendUrl: "http://127.0.0.1:4173",
+      apiBaseUrl: "http://127.0.0.1:4174",
+    });
+
+    const st = store.loadSettings();
+    st.communitySkillPaths = [tmpLocalSkillDir];
+    st.communityPackages = [tmpExtPkg];
+    store.saveSettings(st);
+
+    const reloadedItems = await host.reloadSkillEcosystem();
+    const reloadedMap = new Map(reloadedItems.map((s) => [s.name, s]));
+    const reloadedNames = reloadedItems.map((s) => s.name);
+
+    // Explicitly authorized sources MUST be discovered with accurate sourceKind & sourceLabel
+    assert.ok(
+      reloadedNames.includes("community-qa"),
+      "Should discover community pi-package SKILL.md"
+    );
+    assert.equal(reloadedMap.get("community-qa")?.sourceKind, "package");
+    assert.equal(reloadedMap.get("community-qa")?.sourceLabel, "pi-package");
+
+    assert.ok(
+      reloadedNames.includes("audit-checklist"),
+      "Should discover community pi-package prompt template"
+    );
+    assert.equal(reloadedMap.get("audit-checklist")?.sourceKind, "package");
+    assert.equal(reloadedMap.get("audit-checklist")?.sourceLabel, "pi-package · 模板");
+    assert.equal(reloadedMap.get("audit-checklist")?.isPromptTemplate, true);
+
+    assert.ok(
+      reloadedNames.includes("custom-accessibility-qa"),
+      "Should discover explicitly configured external local directory SKILL.md"
+    );
+    assert.equal(reloadedMap.get("custom-accessibility-qa")?.sourceKind, "local-dir");
+    assert.equal(reloadedMap.get("custom-accessibility-qa")?.sourceLabel, "本地目录");
+
+    // Bundled `api-testing` MUST win and NEVER be shadowed or evicted by `~/.agents/skills/api-testing`
+    const resolvedApiTesting = reloadedMap.get("api-testing");
+    assert.ok(resolvedApiTesting, "Bundled api-testing must remain present");
+    assert.equal(resolvedApiTesting.sourceKind, "builtin");
+    assert.equal(resolvedApiTesting.sourceLabel, "内置 QA");
+    assert.ok(
+      !resolvedApiTesting.description.includes("HOST_SHADOW_POLLUTION"),
+      "Host ~/.agents/skills/api-testing must never shadow bundled api-testing"
+    );
+
+    // Implicit host/project/stray skills MUST be 100% blocked
+    for (const forbiddenName of [
+      "grill-me",
+      "domain-modeling",
+      "stray-agent-skill",
+      "sut-dev-helper",
+      "sut-pi-helper",
+      "sut-dev-prompt",
+    ]) {
+      assert.equal(
+        reloadedNames.includes(forbiddenName),
+        false,
+        `Unconfigured skill/prompt "${forbiddenName}" must be strictly isolated and excluded`
+      );
+    }
+
+    // Verify `guardCtx.skillDirs` read boundary does NOT grant access to `~/.agents/skills`
+    const activeIsolatedRec = await (host as any).getActiveRecord();
+    const syncedSkillDirs: string[] = [
+      ...new Set<string>([
+        ...activeIsolatedRec.resourceLoader
+          .getSkills()
+          .skills.map((s: { filePath: string }) => path.dirname(s.filePath)),
+        ...activeIsolatedRec.resourceLoader
+          .getPrompts()
+          .prompts.map((pt: { filePath: string }) => path.dirname(pt.filePath)),
+      ]),
+    ];
+    const guardProbeCtx = {
+      sessionCwd: tmpLeakSutDir,
+      targetRootDir: tmpLeakSutDir,
+      projectWorkspaceDir: store.ensureProjectWorkspaceDirs(leakTestProj.slug).projectWorkspaceDir,
+      skillDirs: syncedSkillDirs,
+    };
+    const blockedHostRead = evaluateToolCallGuard(
+      "read",
+      { path: leakedGrillFile },
+      guardProbeCtx
+    );
+    assert.equal(
+      blockedHostRead.allowed,
+      false,
+      "Path guard must reject reading host ~/.agents/skills when not explicitly configured"
+    );
+    const allowedExplicitLocalRead = evaluateToolCallGuard(
+      "read",
+      { path: explicitLocalSkillFile },
+      guardProbeCtx
+    );
+    assert.equal(
+      allowedExplicitLocalRead.allowed,
+      true,
+      "Path guard must allow reading explicitly configured communitySkillPaths SKILL.md"
+    );
+    const allowedPkgRead = evaluateToolCallGuard("read", { path: extSkillFile }, guardProbeCtx);
+    assert.equal(
+      allowedPkgRead.allowed,
+      true,
+      "Path guard must allow reading explicitly configured communityPackages SKILL.md"
+    );
+
+    // Clean up temporary leak-test project & local skill dir while keeping `communityPackages = [tmpExtPkg]`
+    await host.disposeProjectSessions(leakTestProj.id);
+    store.deleteProject(leakTestProj.id);
+    const cleanedSettings = store.loadSettings();
+    cleanedSettings.communitySkillPaths = [];
+    store.saveSettings(cleanedSettings);
+    await host.reloadSkillEcosystem();
+  } finally {
+    if (origHome === undefined) delete process.env.HOME;
+    else process.env.HOME = origHome;
+    if (origUserProfile === undefined) delete process.env.USERPROFILE;
+    else process.env.USERPROFILE = origUserProfile;
+    fs.rmSync(tmpFakeHome, { recursive: true, force: true });
+    fs.rmSync(tmpLocalSkillDir, { recursive: true, force: true });
+    fs.rmSync(tmpLeakSutDir, { recursive: true, force: true });
+  }
 
   const initialCatalog = await host.getModelCatalogState();
   // Converged catalog invariant: `providers` and `models` strictly equal configured `customProviders`

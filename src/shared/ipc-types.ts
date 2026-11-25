@@ -259,10 +259,16 @@ export interface ModelCatalogState {
   preferredBrowserChannel: "auto" | "msedge" | "chrome" | "chromium";
 }
 
+export type SkillSourceKind = "builtin" | "local-dir" | "package";
+
 export interface SkillItem {
   name: string;
   description: string;
   source: string;
+  sourceKind?: SkillSourceKind;
+  sourceLabel?: string;
+  sourceHint?: string;
+  isPromptTemplate?: boolean;
   filePath: string;
 }
 

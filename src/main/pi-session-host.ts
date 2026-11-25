@@ -7,7 +7,6 @@ import {
   createAgentSession,
   DefaultResourceLoader,
   SessionManager,
-  SettingsManager,
 } from "@earendil-works/pi-coding-agent";
 import type {
   ActiveSessionView,
@@ -64,6 +63,12 @@ import {
   resolvePromptAttachments,
 } from "./services/composer-attachments.js";
 import { createPlaywrightMcpExtensionFactories } from "./services/playwright-mcp-bridge.js";
+import {
+  buildDiscoveredSkillItems,
+  createControlledResourceOverrides,
+  createIsolatedSettingsManager,
+  type ControlledSkillBoundaryInput,
+} from "./services/skill-isolation.js";
 import { resolveBundledSkillsDir } from "./subprocess-env.js";
 import { redactHttpProbeArgsForPreview } from "./tools/http-probe.js";
 import {
@@ -185,6 +190,17 @@ export class PiSessionHost {
     return [bundled, ...extra];
   }
 
+  private getControlledSkillBoundary(sessionCwd: string): ControlledSkillBoundaryInput {
+    const latest = this.configStore.loadSettings();
+    return {
+      bundledSkillsDir: resolveBundledSkillsDir(this.isPackaged),
+      communitySkillPaths: latest.communitySkillPaths,
+      communityPackages: latest.communityPackages,
+      agentHomeDir: this.configStore.agentHomeDir,
+      sessionCwd,
+    };
+  }
+
   private async buildResourceLoader(
     sessionCwd: string,
     project: ProjectProfile | null,
@@ -223,11 +239,10 @@ export class PiSessionHost {
       onToast: (notice) => this.callbacks.onToast(notice),
     });
 
-    const settingsMgr = SettingsManager.inMemory({
-      compaction: { enabled: true },
-      retry: { enabled: true, maxRetries: 2 },
-      packages: settings.communityPackages,
-    });
+    const settingsMgr = createIsolatedSettingsManager(settings.communityPackages);
+    const { skillsOverride, promptsOverride } = createControlledResourceOverrides(() =>
+      this.getControlledSkillBoundary(sessionCwd)
+    );
 
     let initialCdpEndpoint: string | undefined;
     if (this.browserHub) {
@@ -262,6 +277,8 @@ export class PiSessionHost {
       noThemes: true,
       noContextFiles: true,
       additionalSkillPaths: skillDirs,
+      skillsOverride,
+      promptsOverride,
       extensionFactories: [guardrailExtension, ...mcpFactories],
       appendSystemPromptOverride: (base) => [
         ...base,
@@ -499,11 +516,7 @@ export class PiSessionHost {
       }
     );
 
-    const settingsMgr = SettingsManager.inMemory({
-      compaction: { enabled: true },
-      retry: { enabled: true, maxRetries: 2 },
-      packages: settings.communityPackages,
-    });
+    const settingsMgr = createIsolatedSettingsManager(settings.communityPackages);
 
     const { session } = await createAgentSession({
       cwd: ctx.sessionCwd,
@@ -1746,32 +1759,11 @@ export class PiSessionHost {
     await rec.resourceLoader.reload();
     rec.syncGuardSkillDirs();
 
-    const seenNames = new Set<string>();
-    const items: SkillItem[] = [];
-
-    for (const s of rec.resourceLoader.getSkills().skills) {
-      if (seenNames.has(s.name)) continue;
-      seenNames.add(s.name);
-      items.push({
-        name: s.name,
-        description: s.description,
-        source: s.sourceInfo?.source ?? "local",
-        filePath: s.filePath,
-      });
-    }
-
-    for (const pt of rec.resourceLoader.getPrompts().prompts) {
-      if (seenNames.has(pt.name)) continue;
-      seenNames.add(pt.name);
-      items.push({
-        name: pt.name,
-        description: pt.description,
-        source: pt.sourceInfo?.source ?? "prompt-template",
-        filePath: pt.filePath,
-      });
-    }
-
-    return items;
+    return buildDiscoveredSkillItems(
+      rec.resourceLoader.getSkills().skills,
+      rec.resourceLoader.getPrompts().prompts,
+      this.getControlledSkillBoundary(rec.session.sessionManager.getCwd())
+    );
   }
 
   async getModelCatalogState(): Promise<ModelCatalogState> {

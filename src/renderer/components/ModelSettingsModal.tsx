@@ -1587,22 +1587,40 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
                 )}
 
                 <div className="form-field">
-                  <label className="form-label">当前已发现的按需 Skills ({skills.length})</label>
+                  <div className="form-label-row">
+                    <label className="form-label">当前已发现的按需 Skills ({skills.length})</label>
+                    <span className="form-hint">
+                      严格隔离：仅加载内置 QA 技能与上方显式添加的目录 / 包
+                    </span>
+                  </div>
                   <div className="model-check-list" style={{ maxHeight: 240 }}>
-                    {skills.map((s) => (
-                      <div key={s.filePath} style={{ padding: "6px 8px" }}>
-                        <div
-                          style={{
-                            fontFamily: "var(--font-mono)",
-                            fontWeight: 600,
-                            fontSize: 12,
-                          }}
-                        >
-                          /{s.name}
+                    {skills.map((s) => {
+                      const badgeLabel =
+                        s.sourceLabel ??
+                        (s.source === "local" ? "内置 QA" : s.source);
+                      const badgeToneClass =
+                        s.sourceKind === "builtin"
+                          ? "badge-pill pass"
+                          : s.sourceKind === "local-dir"
+                            ? "badge-pill brand"
+                            : "badge-pill";
+                      return (
+                        <div key={s.filePath} className="discovered-skill-row">
+                          <div className="discovered-skill-head">
+                            <span className="discovered-skill-title-group">
+                              <span className="discovered-skill-name">/{s.name}</span>
+                              <span className={badgeToneClass}>{badgeLabel}</span>
+                            </span>
+                            {s.sourceHint ? (
+                              <span className="discovered-skill-origin" title={s.filePath}>
+                                {s.sourceHint}
+                              </span>
+                            ) : null}
+                          </div>
+                          <div className="form-hint">{s.description}</div>
                         </div>
-                        <div className="form-hint">{s.description}</div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               </>
