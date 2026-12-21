@@ -1,0 +1,174 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 740" width="1600" height="740" role="img" aria-label="WeTest 四步对话测试闭环与安全隔离架构图">
+  <defs>
+    <marker id="arrow-light" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#2563eb"/>
+    </marker>
+    <marker id="arrow-muted-light" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b"/>
+    </marker>
+  </defs>
+
+  <rect x="1" y="1" width="1598" height="738" rx="22" fill="#f8fbff" stroke="#d8e4f5" stroke-width="2"/>
+
+  <!-- Section 1 Title -->
+  <text x="46" y="48" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="22" font-weight="700" fill="#0f172a">写实四步对话测试闭环</text>
+  <text x="1554" y="48" text-anchor="end" font-family="'JetBrains Mono', SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13.5" fill="#64748b">AGENT SESSION WORKFLOW &amp; SECURITY BOUNDARY</text>
+  <line x1="46" y1="66" x2="1554" y2="66" stroke="#d8e4f5" stroke-width="1.2"/>
+
+  <!-- 4 Steps -->
+  
+  <g>
+    <rect x="46" y="92" width="344" height="132" rx="14" fill="#ffffff" stroke="#bfdbfe" stroke-width="1.6"/>
+    
+  <rect x="64" y="108" width="86" height="24" rx="12" fill="#eff6ff" stroke="#bfdbfe" stroke-width="1.2"/>
+  <text x="107" y="124" text-anchor="middle" font-family="'JetBrains Mono', SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="11.5" font-weight="500" fill="#1d4ed8">STEP 01</text>
+    <text x="162" y="126" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="20" font-weight="700" fill="#0f172a">先弄清楚</text>
+    <text x="64" y="168" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="15.5" fill="#475569">只读需求文档与源码</text>
+    <text x="64" y="196" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="15.5" fill="#475569">缺前提先一次性问清</text>
+  </g>
+  <line x1="396" y1="158" x2="426" y2="158" stroke="#2563eb" stroke-width="2.5" marker-end="url(#arrow-light)"/>
+
+  <g>
+    <rect x="434" y="92" width="344" height="132" rx="14" fill="#ffffff" stroke="#bfdbfe" stroke-width="1.6"/>
+    
+  <rect x="452" y="108" width="86" height="24" rx="12" fill="#eff6ff" stroke="#bfdbfe" stroke-width="1.2"/>
+  <text x="495" y="124" text-anchor="middle" font-family="'JetBrains Mono', SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="11.5" font-weight="500" fill="#1d4ed8">STEP 02</text>
+    <text x="550" y="126" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="20" font-weight="700" fill="#0f172a">用例确认落盘</text>
+    <text x="452" y="168" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="15.5" fill="#475569">生成 TC-UI / TC-API 清单</text>
+    <text x="452" y="196" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="15.5" fill="#475569">确认存入 cases/ 跨会话复用</text>
+  </g>
+  <line x1="784" y1="158" x2="814" y2="158" stroke="#2563eb" stroke-width="2.5" marker-end="url(#arrow-light)"/>
+
+  <g>
+    <rect x="822" y="92" width="344" height="132" rx="14" fill="#ffffff" stroke="#bfdbfe" stroke-width="1.6"/>
+    
+  <rect x="840" y="108" width="86" height="24" rx="12" fill="#eff6ff" stroke="#bfdbfe" stroke-width="1.2"/>
+  <text x="883" y="124" text-anchor="middle" font-family="'JetBrains Mono', SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="11.5" font-weight="500" fill="#1d4ed8">STEP 03</text>
+    <text x="938" y="126" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="20" font-weight="700" fill="#0f172a">实机探路沉淀脚本</text>
+    <text x="840" y="168" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="15.5" fill="#475569">MCP 浏览器 + http_probe 跑通</text>
+    <text x="840" y="196" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="15.5" fill="#475569">同步生成标准脚本至 suites/</text>
+  </g>
+  <line x1="1172" y1="158" x2="1202" y2="158" stroke="#2563eb" stroke-width="2.5" marker-end="url(#arrow-light)"/>
+
+  <g>
+    <rect x="1210" y="92" width="344" height="132" rx="14" fill="#ffffff" stroke="#bfdbfe" stroke-width="1.6"/>
+    
+  <rect x="1228" y="108" width="86" height="24" rx="12" fill="#eff6ff" stroke="#bfdbfe" stroke-width="1.2"/>
+  <text x="1271" y="124" text-anchor="middle" font-family="'JetBrains Mono', SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="11.5" font-weight="500" fill="#1d4ed8">STEP 04</text>
+    <text x="1326" y="126" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="20" font-weight="700" fill="#0f172a">回归挑跑与归因</text>
+    <text x="1228" y="168" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="15.5" fill="#475569">run_tests 按 caseIds 精准复跑</text>
+    <text x="1228" y="196" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="15.5" fill="#475569">四类归因 + 行号证据写 reports/</text>
+  </g>
+  
+
+  <!-- Feedback Loop Arrow from Step 4 back to Step 3 -->
+  <path d="M 1384 224 V 256 H 996 V 230" fill="none" stroke="#64748b" stroke-width="1.8" stroke-dasharray="6 5" marker-end="url(#arrow-muted-light)"/>
+  <rect x="1098" y="242" width="184" height="26" rx="13" fill="#ffffff" stroke="#d8e4f5" stroke-width="1.2"/>
+  <text x="1190" y="259" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="12.5" font-weight="600" fill="#475569">按编号复跑 / 改版更新</text>
+
+  <!-- Divider -->
+  <line x1="46" y1="286" x2="1554" y2="286" stroke="#d8e4f5" stroke-width="1.2"/>
+
+  <!-- Column 1: Read-Only Repo & Security Guards -->
+  <g transform="translate(46, 310)">
+    <text x="0" y="20" font-family="'JetBrains Mono', SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" font-weight="600" letter-spacing="1" fill="#b91c1c">READ-ONLY BOUNDARY &amp; GUARDS</text>
+
+    <!-- Target Project Repo -->
+    <rect x="0" y="34" width="416" height="156" rx="15" fill="#ffffff" stroke="#d8e4f5" stroke-width="1.6"/>
+    <text x="22" y="68" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="20" font-weight="700" fill="#0f172a">被测项目代码仓</text>
+    
+  <rect x="270" y="46" width="126" height="28" rx="14" fill="#fef2f2" stroke="#fecaca" stroke-width="1.2"/>
+  <text x="333" y="65" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="13" font-weight="500" fill="#b91c1c">100% 物理只读</text>
+    <text x="22" y="104" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="15.5" fill="#475569">纯前端 · 纯后端（Go/Python/Java/Rust）· 全栈</text>
+    <text x="22" y="132" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="15.5" fill="#475569">无需 package.json 或外部安装测试框架</text>
+    <text x="22" y="164" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="14" font-weight="600" fill="#1664ff">✓ 每次 run_tests 前后自动指纹快照校验防篡改</text>
+
+    <!-- Security Guard Box -->
+    <rect x="0" y="208" width="416" height="190" rx="15" fill="#ffffff" stroke="#fecaca" stroke-width="1.6"/>
+    <text x="22" y="242" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="20" font-weight="700" fill="#0f172a">安全护栏与防伪门禁</text>
+    <text x="22" y="276" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="15" fill="#475569">• 彻底禁用 Agent 侧 bash / powershell / run_code</text>
+    <text x="22" y="304" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="15" fill="#475569">• 物理拉黑 .env / 私钥 / storageState.json 明文</text>
+    <text x="22" y="332" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="15" fill="#475569">• Skill 受控三源白名单，隔离宿主机全局技能</text>
+    <text x="22" y="360" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="15" fill="#475569">• AST 语法/防假断言 + 无有效证据禁写 PASS</text>
+  </g>
+
+  <!-- Connector Col 1 -> Col 2 -->
+  <line x1="468" y1="422" x2="512" y2="422" stroke="#2563eb" stroke-width="2.5" marker-end="url(#arrow-light)"/>
+  <line x1="468" y1="610" x2="512" y2="610" stroke="#2563eb" stroke-width="2.5" marker-end="url(#arrow-light)"/>
+
+  <!-- Column 2: Electron Main Host & Execution Engines -->
+  <g transform="translate(520, 310)">
+    <text x="0" y="20" font-family="'JetBrains Mono', SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" font-weight="600" letter-spacing="1" fill="#1664ff">WETEST HOST ENGINE (100% PURE TS)</text>
+    <rect x="0" y="34" width="540" height="364" rx="16" fill="#eff6ff" stroke="#bfdbfe" stroke-width="2"/>
+    <text x="24" y="70" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="21" font-weight="700" fill="#0f172a">Electron 主进程测试宿主</text>
+    
+  <rect x="348" y="48" width="168" height="28" rx="14" fill="#ffffff" stroke="#bfdbfe" stroke-width="1.2"/>
+  <text x="432" y="66" text-anchor="middle" font-family="'JetBrains Mono', SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.5" font-weight="500" fill="#1d4ed8">Zero Rust / node-gyp</text>
+
+    <!-- 2x2 Engine Cards -->
+    <rect x="24" y="94" width="238" height="128" rx="12" fill="#ffffff" stroke="#d8e4f5" stroke-width="1.4"/>
+    <text x="40" y="126" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="17" font-weight="700" fill="#0f172a">Pi AgentSession</text>
+    <text x="40" y="156" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="14" fill="#475569">持久化会话树 · 分支 / Fork</text>
+    <text x="40" y="180" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="14" fill="#475569">内置 4 大 QA Skill 发现</text>
+    <text x="40" y="204" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="14" fill="#475569">30 项模型预设 / 本地免密</text>
+
+    <rect x="278" y="94" width="238" height="128" rx="12" fill="#ffffff" stroke="#d8e4f5" stroke-width="1.4"/>
+    <text x="294" y="126" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="17" font-weight="700" fill="#0f172a">受控浏览器分池</text>
+    <text x="294" y="156" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="14" fill="#475569">复用本机 Chrome / Edge</text>
+    <text x="294" y="180" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="14" fill="#475569">@playwright/mcp 同屏探路</text>
+    <text x="294" y="204" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="14" fill="#475569">零 DOM 污染 AI 光标动画</text>
+
+    <rect x="24" y="240" width="238" height="134" rx="12" fill="#ffffff" stroke="#d8e4f5" stroke-width="1.4"/>
+    <text x="40" y="272" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="17" font-weight="700" fill="#0f172a">免跨域 http_probe</text>
+    <text x="40" y="302" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="14" fill="#475569">JSON / Multipart 上传探测</text>
+    <text x="40" y="326" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="14" fill="#475569">1~5 路并发竞态收据归档</text>
+    <text x="40" y="350" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="14" fill="#475569">同源自动注入登录 Cookie</text>
+
+    <rect x="278" y="240" width="238" height="134" rx="12" fill="#ffffff" stroke="#d8e4f5" stroke-width="1.4"/>
+    <text x="294" y="272" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="17" font-weight="700" fill="#0f172a">内置双轨运行器</text>
+    <text x="294" y="302" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="14" fill="#475569">锁齐版 Playwright + Vitest</text>
+    <text x="294" y="326" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="14" fill="#475569">外部 CDP 桥接直播零胶水</text>
+    <text x="294" y="350" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="14" fill="#475569">支持 caseIds 精准挑跑</text>
+  </g>
+
+  <!-- Connector Col 2 -> Col 3 -->
+  <line x1="1066" y1="422" x2="1110" y2="422" stroke="#2563eb" stroke-width="2.5" marker-end="url(#arrow-light)"/>
+  <line x1="1066" y1="572" x2="1110" y2="572" stroke="#2563eb" stroke-width="2.5" marker-end="url(#arrow-light)"/>
+
+  <!-- Column 3: Project Isolated Workspace & Human Terminal -->
+  <g transform="translate(1118, 310)">
+    <text x="0" y="20" font-family="'JetBrains Mono', SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" font-weight="600" letter-spacing="1" fill="#047857">ISOLATED WORKSPACE (projects/&lt;slug&gt;/)</text>
+
+    <!-- Writable Assets -->
+    <rect x="0" y="34" width="436" height="142" rx="15" fill="#ffffff" stroke="#a7f3d0" stroke-width="1.6"/>
+    <text x="22" y="66" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="18.5" font-weight="700" fill="#0f172a">可沉淀资产</text>
+    
+  <rect x="242" y="45" width="174" height="26" rx="13" fill="#ecfdf5" stroke="#a7f3d0" stroke-width="1.2"/>
+  <text x="329" y="62" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="12" font-weight="500" fill="#047857">Agent 可写 · 受门禁保护</text>
+    <text x="22" y="102" font-family="'JetBrains Mono', SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="14.5" font-weight="600" fill="#1664ff">cases/</text>
+    <text x="108" y="102" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="14.5" fill="#475569">确认后的中文测试用例清单</text>
+    <text x="22" y="128" font-family="'JetBrains Mono', SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="14.5" font-weight="600" fill="#1664ff">suites/</text>
+    <text x="108" y="128" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="14.5" fill="#475569">标准 *.spec.ts / *.test.ts 套件</text>
+    <text x="22" y="154" font-family="'JetBrains Mono', SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="14.5" font-weight="600" fill="#1664ff">reports/</text>
+    <text x="108" y="154" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="14.5" fill="#475569">图文测试报告（导出 .md / .html）</text>
+
+    <!-- Host Read-Only Evidence -->
+    <rect x="0" y="192" width="436" height="118" rx="15" fill="#ffffff" stroke="#fde68a" stroke-width="1.6"/>
+    <text x="22" y="224" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="18.5" font-weight="700" fill="#0f172a">宿主证据与会话</text>
+    
+  <rect x="260" y="203" width="156" height="26" rx="13" fill="#fffbeb" stroke="#fde68a" stroke-width="1.2"/>
+  <text x="338" y="220" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="12" font-weight="500" fill="#b45309">Agent 严格只读</text>
+    <text x="22" y="258" font-family="'JetBrains Mono', SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="14.5" font-weight="600" fill="#b45309">evidence/</text>
+    <text x="122" y="258" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="14.5" fill="#475569">脱敏报文、截图、回执（auth/ 禁读）</text>
+    <text x="22" y="286" font-family="'JetBrains Mono', SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="14.5" font-weight="600" fill="#64748b">sessions/ · attachments/</text>
+    <text x="242" y="286" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="14.5" fill="#475569">会话树与用户附件</text>
+
+    <!-- Human Only Terminal -->
+    <rect x="0" y="326" width="436" height="72" rx="14" fill="#f3f7fd" stroke="#bfd3f2" stroke-width="1.4"/>
+    <text x="22" y="358" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="16.5" font-weight="700" fill="#0f172a">多实例彩色终端（最多 8 个）</text>
+    
+  <rect x="282" y="338" width="134" height="24" rx="12" fill="#ffffff" stroke="#d8e4f5" stroke-width="1.2"/>
+  <text x="349" y="354" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="11.5" font-weight="500" fill="#64748b">对模型物理隐藏</text>
+    <text x="22" y="382" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="13.5" fill="#475569">仅供人工启停被测服务，支持划词报错直接引用追问</text>
+  </g>
+</svg>

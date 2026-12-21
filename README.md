@@ -1,135 +1,199 @@
-# PiScope (`pi-qa-harness`)
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./docs/images/readme/hero-dark.svg" />
+    <img src="./docs/images/readme/hero-light.svg" alt="WeTest：对话式全栈 AI QA 工作台，实机探路、证据驱动、标准脚本沉淀" width="100%" />
+  </picture>
+</p>
 
-基于 **纯 TypeScript + Electron + React 19** 构建、底层直连 `@earendil-works/pi-coding-agent` SDK 的**独立对话式全栈 QA 桌面客户端**。
+<p align="center">
+  <img alt="Version 0.5.1" src="https://img.shields.io/badge/release-v0.5.1-1664FF?style=flat-square&labelColor=0f172a" />
+  <img alt="Platform Windows & macOS" src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS-0EA5E9?style=flat-square&labelColor=0f172a" />
+  <img alt="Electron React 19 TypeScript" src="https://img.shields.io/badge/stack-Electron%20%C2%B7%20React%2019%20%C2%B7%20TS-2563EB?style=flat-square&labelColor=0f172a" />
+  <img alt="Zero Native Addons" src="https://img.shields.io/badge/native-Zero%20Rust%20%2F%20node--gyp-10B981?style=flat-square&labelColor=0f172a" />
+  <img alt="BYOK / Local LLM" src="https://img.shields.io/badge/models-BYOK%20%2F%20Local%20LLM-6366F1?style=flat-square&labelColor=0f172a" />
+</p>
 
-全仓 **100% 零 Rust、零 `node-gyp` C++ `.node` 原生编译模块**，开箱支持自有 API Key 或本地免密模型离线使用，专为依据项目需求/契约文档执行 **Web UI 可视化测试 + 后端 HTTP 接口集成测试**、沉淀可复用中文《测试用例》与零私有胶水标准测试套件、并输出带源码行号归因与只读证据链的《测试报告》而设计。
+<p align="center">
+  <a href="#项目介绍">项目介绍</a> ·
+  <a href="#快速开始">快速开始</a> ·
+  <a href="#功能展示">功能展示</a> ·
+  <a href="#架构与闭环">架构与闭环</a> ·
+  <a href="#功能概览">功能概览</a> ·
+  <a href="#开发与验证">开发与验证</a>
+</p>
 
----
+## 项目介绍
 
-## 一、 核心特性
+**WeTest** 是一款基于 **纯 TypeScript + Electron + React 19** 构建、直连 `@earendil-works/pi-coding-agent` SDK 的对话式全栈 AI QA 桌面工作台。它通过只读源码理解、共享受控浏览器与免跨域 HTTP 探测，在一个本地窗口完成从需求审查、用例落盘、实机探路到标准自动化脚本与证据链缺陷报告的完整闭环。
 
-- **精致三栏桌面测试工作台**
-  - **左栏（紧凑项目会话树与安全管理）**：采用 `PROJECTS [+]` 可折叠项目目录树只读绑定本地被测项目（支持跨项目一键新建会话、`⋯` 项目菜单编辑路径/URL 及零触碰磁盘源码的安全解绑移除），配备会话悬停两步点击防误删（`确认?`）、分割线双击恢复默认宽度 / `< 160px` 自动收起，以及双端零闪烁持久化的深浅主题与版本号底栏。
-  - **中栏（真多轮对话主控与高效输入舱）**：
-    - **顶栏与欢迎页**：统一 `46px` 顶栏高度节奏，展示 `[📁 项目名 / 会话标题]` 面包屑并支持点击会话标题无框原位重命名（兼容中文输入法）；空白会话提供居中纯留白欢迎页（`48px` 品牌图形标 + 自定义圆角项目切换器 `HomeProjectSwitcher` + `UI / API URL · ✎` 快捷入口）；
-    - **会话树分支、`Fork` 与划词 `Quote`**：用户消息支持 `< 1 / 2 >` 兄弟分支切换与原位编辑重发；已完成助手回答提供左对齐纯图标悬停栏（一键复制全文、截至当前节点无副作用 `Fork` 分叉独立新会话、重新生成）与全场景中断撤回恢复；Markdown `<pre>` 代码块配备右上角一键复制，中/右双栏非 `<pre>` 正文与报告支持划词 `Quote` 引用（保留行内 `<code>`）挂入输入舱；
-    - **自适应圆角输入舱**：无内部分割线 `20px` 圆角输入舱支持 `1~7` 行平滑自动伸缩、`Shift+Enter` 智能列表自动续行（有序/无序/任务列表及空项退回普通行）、剪贴板截图粘贴与文件拖拽上传、运行中待发送队列调序与 `Option/Alt+Enter` 即刻插话转向（`steer`）、`/ Skills` 技能开关、右下角 `30×30` 纯图标单槽位圆钮，以及 `@container` 窄栏渐进紧凑布局。
-  - **右栏（项目物理隔离抽屉与全自定义下拉）**：
-    - `🌐 浏览器`：按项目独立分池的受控浏览器画布，支持双向键鼠与中文输入法交互、`👁️ 演示`（`420ms` 视觉驻留 + 零 DOM 污染 AI 操作指针动画）与 `⚡ 极速` 切换、`自适应 / 1280×800` 视口切换、`@container` 窄抽屉图标紧凑化，以及明确区分状态的 `存登录态` / 绿色 `✓ 已存态` 按钮；
-    - `⌨️ 终端`：纯 Node `child_process` 按项目隔离彩色交互终端（默认注入登录 Shell 与 `FORCE_COLOR=1`，配备圆角主题 Shell 选择下拉），仅供用户人工启停被测服务，对测试模型物理隐藏；
-    - `📄 报告与用例`：通过圆角主题文档下拉预览项目隔离的中文《测试报告》（`reports/`）与《测试用例》（`cases/`），高清渲染本地证据截图并支持一键导出 `.md` 或离线单文件 Base64 图文 `.html`。
-  - **跨平台桌面守护与安装体验**：支持运行中测试会话或活跃终端子进程关闭窗口防误杀确认、macOS 点击左上角红叉隐藏保活（点击 Dock 秒级恢复），以及 Windows NSIS 向导自选安装盘符路径与快捷方式创建。
-- **前后端一等公民与异构项目零侵入**
-  - 纯前端（Web UI）、纯后端（Go / Python / Java / Rust / Node 等任意 HTTP API 服务）与全栈项目均原生支持。
-  - 内置锁齐版本的 `@playwright/test` 与 `vitest` 运行器，**绝不要求外部被测项目存在 `package.json` 或安装任何 Node 测试包**。
-- **Pi 原生技能生态与免账号本地运行**
-  - 原生启用 `DefaultResourceLoader`（内置 `contract-review`、`e2e-testing`、`api-testing`、`test-report` 四大 QA 技能，同时支持加载外部目录与社区 `pi-package` 技能/提示词模板）。
-  - 内置 30 项国内外主流 API Key 服务与本地免密端点（Ollama / LM Studio / vLLM 等）配置预设，支持 `/models` 自动发现与连接测速，零第三方平台账号强制绑定。
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./docs/images/readme/capabilities-dark.svg" />
+  <img src="./docs/images/readme/capabilities-light.svg" alt="WeTest 四大核心能力：多轮对话与用例、受控浏览器实测、接口与测试透视、标准脚本与报告" width="100%" />
+</picture>
 
----
+除此之外：
 
-## 二、 写实四步对话测试闭环
+- **异构项目零侵入**：内置锁齐版本的 `@playwright/test` 与 `Vitest`，对纯前端、Go / Python / Java / Rust 等纯后端及全栈仓库均开箱即用，**无需被测项目安装任何 Node 测试包**。
+- **纯本地、免账号**：内置 30 项主流模型服务预设（含自定义兼容端点、28 项国内外 API 服务及 Ollama 本地免密，兼容 LM Studio / vLLM 等），支持 `/models` 自动发现与连接测速。
+- **物理安全与证据防伪**：彻底禁用 Agent 侧通用 Shell，只读绑定源码并拉黑 `.env` / 私钥 / 登录态明文；无有效运行证据时物理拦截伪造 `PASS` 报告。
+- **零原生编译依赖**：全仓 100% 纯 TypeScript，无 Rust 或 `node-gyp` 编译链，自动探测复用本机 Chrome / Edge。
 
-PiScope 拒绝“脱离对话的死板批处理脚本”和“未见真实服务就盲猜选择器充数”，严格围绕人与单一持久化 `AgentSession` 的多轮对话执行四步测试闭环：
+## 快速开始
 
-1. **① 先弄清楚（核查存量与缺失前提）**
-   - 自动注入单行 `[工作区实时快照]` 感知当前项目的存量用例、套件、报告、有效运行证据与登录态；
-   - 只读查阅项目需求文档与源码结构；若缺少访问地址、测试账号或文档未定义的判定标准，先一次性向用户问清，严禁编造规则或测试数据。
-2. **② 用例确认落盘（`cases/` 跨会话复用）**
-   - 按完整业务闭环与同动作多样本合并原则，输出带统一编号 `TC-UI-xxx` / `TC-API-xxx` 的中文《测试用例清单》；
-   - 经用户确认后落盘至 `cases/`，需求范围未变时跨会话直接复用。
-3. **③ 首次真实摸索、同步沉淀标准脚本（`suites/`）**
-   - 无匹配脚本时，先通过右栏共享受控浏览器的官方 `@playwright/mcp` 工具或主进程免跨域 `http_probe`（支持 JSON、Multipart 上传与 `1..5` 路并发竞态探测）真实跑通核实；
-   - 遇到服务未启动（`ECONNREFUSED` / `ERR_CONNECTION_REFUSED`）时立即停止刷屏并拦截盲写脚本，引导用户在右栏 `⌨️ 终端` 启动服务；
-   - 跑通核实后同步生成保留同 `TC-xxx` 编号的 **100% 标准 `@playwright/test`（`*.spec.ts`）或 `Vitest`（`*.test.ts`）脚本**存入 `suites/`（经 AST 门禁拦截语法错误与静态字面量恒真假断言）。
-4. **④ 按编号挑跑与四类失败归因（`reports/`）**
-   - 后续回归通过 `run_tests` 直接复用脚本（支持传入 `caseIds` 按编号精准挑跑，E2E 轨通过外部 `connectOverCDP` 自动连入右栏浏览器实时直播）；
-   - 失败时严格按 `测试断言 <-> 文档契约 <-> 源码实现` 三方比对做四类归因：
-     - `FAIL_PRODUCT`：产品真缺陷（严禁私自改松断言抹绿，须附只读源码文件路径、精确行号区间与 `evidence/` 真实证据写入报告）；
-     - `FAIL_AUTOMATION`：页面或需求正常改版导致定位器/预期过时，允许通过 `edit` 更新脚本复跑；
-     - `ENV_BLOCKED`：服务未启动、缺账号或环境受阻（`qa-workflow-gate` 在无有效运行证据时物理拦截伪造正向 `PASS` 报告，仅放行 `PASS: 0` 的如实阻塞报告）；
-     - `REQUIREMENT_GAP`：需求文档空白或前后矛盾，交由用户裁决。
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <sub>开箱即用</sub><br/>
+      <b>下载桌面安装包（推荐）</b><br/>
+      前往本仓库 <b>Releases</b> 或 <b>Actions → <code>Cross-Platform Release Build</code></b> 下载构建产物：<br/>
+      • <b>Windows (x64)</b>：<code>wetest-windows-x64</code>（NSIS 安装器 / Portable 免安装版）<br/>
+      • <b>macOS</b>：<code>wetest-macos</code>（<code>.dmg</code> / <code>.zip</code>）
+    </td>
+    <td width="50%" valign="top">
+      <sub>开发者模式</sub><br/>
+      <b>从源码本地启动</b><br/>
+      仅需 <b>Node.js 22.x LTS</b> 与本机已安装的 <b>Chrome / Edge</b>（零 Rust / C++ 编译链），执行下方命令即可热重载运行与打包。
+    </td>
+  </tr>
+</table>
 
----
-
-## 三、 项目隔离工作区与物理安全边界
-
-工作区根目录位置：
-- **开发态（`npm run dev`）**：仓库根目录下 `./qa-workspace/`
-- **打包安装态（`.app` / `.exe`）**：系统用户数据目录下 `<userData>/qa-workspace/`（由 `BRAND_CONFIG.storageDirName` 固定保持存量兼容：macOS 为 `~/Library/Application Support/pi-qa-harness/qa-workspace`，Windows 为 `%APPDATA%\pi-qa-harness\qa-workspace`）
-
-每个绑定项目在 `qa-workspace/projects/<slug>/` 下拥有独立五类隔离目录：
-
-| 目录 / 范围 | 模型读取权限 | 模型写入权限（`write` / `edit`） | 职责说明 |
-| :--- | :---: | :---: | :--- |
-| **被测项目根目录** | 只读（已拉黑敏感文件） | **物理禁止** | 业务源码与需求文档；每次 `run_tests` 前后自动做文件指纹快照比对防外部副作用篡改 |
-| `sessions/` | 宿主管理 | **物理禁止** | 会话树 `.jsonl` 历史记录（缓存严格以 `path.resolve(sessionFile)` 为主键） |
-| `cases/` | 允许 | **允许** | 确认后的中文 Markdown《测试用例清单》 |
-| `suites/` | 允许 | **允许（受 AST 与防盲写门禁保护）** | 零私有胶水标准 `*.spec.ts` / `*.test.ts` 测试套件与辅助 Page Object |
-| `reports/` | 允许 | **允许（受有效证据防伪门禁保护）** | 图文并茂的中文 Markdown《测试报告》 |
-| `evidence/` | 只读（`auth/` 物理禁读） | **物理禁止** | 宿主底层自动采集的 HTTP 脱敏收据、套件运行回执、MCP 现场截图与浏览器异常日志 |
-| `attachments/` | 只读 | **物理禁止** | 用户在输入框粘贴或上传的参考截图与测试样本文件 |
-
-**多重防泄密与登录态自动复用机制**：
-1. **禁用通用 Shell 工具**：Agent 侧彻底禁用 `bash`、`powershell` 与 `browser_run_code*` 任意代码执行工具。
-2. **敏感文件物理拉黑与检索脱敏**：`path-secret-guard.ts` 拦截一切 `..` 路径越界与符号链接逃逸，物理禁止读取 `.env`（含 `.env.*`，仅白名单放行 `.env.example` / `.env.sample` / `.env.template`）、`*.pem`、`*.key`、`*.p12`、`*secret*`、`*credential*` 以及 `evidence/auth/storageState.json`，并自动脱敏 `grep` / `find` / `ls` 输出中的敏感路径行。
-3. **登录态零泄密跨轨复用**：用户在右栏浏览器完成扫码/验证码登录后点击 `存登录态`（保存后切换为 `✓ 已存态`），凭证存储于对模型不可读的 `evidence/auth/storageState.json`；后续重启受控浏览器、执行 Playwright `*.spec.ts` 以及同源 `http_probe` 请求时由宿主底层自动注入 Cookie（工具回显与落盘收据全程隐去明文凭证）。
-
----
-
-## 四、 快速上手与跨平台构建
-
-### 1. 环境要求
-- **Node.js**：建议 `22.x` LTS（无需安装 Rust、Python 或 C++ 编译工具链）
-- **浏览器**：本机已安装 Google Chrome 或 Microsoft Edge 即可直接自动探测复用（无需额外下载浏览器内核）
-
-### 2. 本地开发启动
 ```bash
+git clone https://github.com/QingNana7/wetest.git
+cd wetest
 npm install
 npm run dev
 ```
-启动后点击左下角 `⚙ 设置`（或输入舱右下角模型选择器 ->「管理模型供应商与添加新模型…」），选择任意预设模型服务填入 API Key（或连接本地 Ollama），再于左栏 `PROJECTS [+]`（或空白会话中央切换器）绑定待测代码仓即可开始对话测试。
 
-### 3. 自动化质量门禁
+> [!TIP]
+> **首次使用 3 步上手**：① 点击左下角 `设置`（或模型选择器）填入 API Key 或连接本地 Ollama；② 点击左栏 `PROJECTS [+]` 只读绑定待测仓库并按需填好前后端地址；③ 直接对话描述测试目标，或输入 `/` 唤醒内置 QA 技能。
+
+## 功能展示
+
+### 三栏工作台与受控浏览器实测
+
+**先实机探路，再生成脚本。** 左栏只读管理多项目会话树，中栏支持会话分支与工具执行过程折叠，右栏受控浏览器实时同屏呈现零 DOM 污染 AI 光标轨迹，并支持人工扫码登录后一键 `✓ 已存态` 跨轨复用。
+
+<a href="./docs/images/readme/spotlight-browser-light.png">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./docs/images/readme/spotlight-browser-dark.png" />
+  <img src="./docs/images/readme/spotlight-browser-light.png" alt="WeTest 三栏工作台与受控浏览器实机探路" width="100%" />
+</picture>
+</a>
+
+### 接口与测试透视（Waterfall）
+
+**一次看清调用链与并发竞态。** 主进程免跨域 `http_probe` 自动归档脱敏收据并注入同源登录态，右栏透视面板支持串行调用链、1~5 路并发竞态分槽耗时与状态对比，以及套件结果失败置顶与失败截图灯箱预览。
+
+<a href="./docs/images/readme/spotlight-waterfall-light.png">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./docs/images/readme/spotlight-waterfall-dark.png" />
+  <img src="./docs/images/readme/spotlight-waterfall-light.png" alt="WeTest 接口与测试透视面板：5 路并发竞态分槽详情" width="100%" />
+</picture>
+</a>
+
+### 证据链测试报告与用例沉淀
+
+**每条缺陷都有源码行号与真实截图。** 支持多篇中文《测试报告》（`reports/`）与《测试用例》（`cases/`）并排对照阅读，高清渲染本地 `evidence/` 证据截图，一键导出 `.md` 或可离线打开的单文件 Base64 图文 `.html`。
+
+<a href="./docs/images/readme/spotlight-report-light.png">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./docs/images/readme/spotlight-report-dark.png" />
+  <img src="./docs/images/readme/spotlight-report-light.png" alt="WeTest 图文测试报告预览与单文件导出" width="100%" />
+</picture>
+</a>
+
+### 动态多标签与多实例隔离终端
+
+**人工启停服务，对模型物理隐藏。** 右栏采用可拖拽排序的动态多标签与 `+` 新标签启动页；单项目可并行开启最多 8 个彩色交互终端，支持双击改名、活跃进程防误杀确认，以及划选终端报错直接 `Quote` 引用追问。
+
+<a href="./docs/images/readme/spotlight-terminal-light.png">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./docs/images/readme/spotlight-terminal-dark.png" />
+  <img src="./docs/images/readme/spotlight-terminal-light.png" alt="WeTest 多实例彩色隔离终端与动态标签栏" width="100%" />
+</picture>
+</a>
+
+## 架构与闭环
+
+<a href="./docs/images/readme/architecture-light.svg">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./docs/images/readme/architecture-dark.svg" />
+  <img src="./docs/images/readme/architecture-light.svg" alt="WeTest 四步对话测试闭环与物理安全隔离架构" width="100%" />
+</picture>
+</a>
+
+WeTest 严格围绕单一持久化 `AgentSession` 执行「**先弄清楚 → 用例落盘 → 实机探路沉淀标准脚本 → 按编号挑跑与四类归因**」闭环。所有测试资产按绑定项目隔离存储于工作区（开发态为 `./qa-workspace-wetest/`，打包态为系统用户目录下的 `wetest/qa-workspace`），绝不写入或污染被测项目源码目录。
+
+<details>
+<summary><b>展开查看：四类失败归因纪律与隔离工作区权限明细</b></summary>
+
+<br/>
+
+**失败归因纪律（`测试断言 <-> 文档契约 <-> 源码实现` 三方比对）**
+
+| 归因类型 | 含义 | 处理规则 |
+| :--- | :--- | :--- |
+| `FAIL_PRODUCT` | 产品真实缺陷 | **严禁改松断言抹绿**，须附只读源码行号与 `evidence/` 真实证据写入报告 |
+| `FAIL_AUTOMATION` | 页面或需求正常改版导致定位器/预期过时 | 允许通过 `edit` 更新 `suites/` 脚本后复跑 |
+| `ENV_BLOCKED` | 服务未启动、缺账号或外部环境受阻 | 引导右栏终端启停或手动登录存态；无有效证据时仅放行 `PASS: 0` 阻塞报告 |
+| `REQUIREMENT_GAP` | 需求文档空白或前后矛盾 | 明确列出歧义点交由用户裁决 |
+
+**项目隔离目录边界（`projects/<slug>/`）**
+
+| 目录 / 范围 | 模型读 | 模型写 | 说明 |
+| :--- | :---: | :---: | :--- |
+| **被测项目代码仓** | 只读（拉黑敏感文件） | 物理禁止 | `run_tests` 前后自动做文件指纹快照比对防外部篡改 |
+| `cases/` | 允许 | 允许 | 确认后跨会话复用的中文《测试用例清单》 |
+| `suites/` | 允许 | 允许（AST + 防盲写门禁） | 零私有胶水标准 `*.spec.ts` / `*.test.ts` 测试套件 |
+| `reports/` | 允许 | 允许（有效证据防伪门禁） | 图文并茂的中文《测试报告》 |
+| `evidence/` | 只读（`auth/` 禁读） | 物理禁止 | 宿主自动采集的 HTTP 脱敏收据、套件回执、截图与异常日志 |
+| `sessions/` · `attachments/` | 宿主管理 / 只读 | 物理禁止 | 会话树 `.jsonl` 历史与用户粘贴/拖拽的附件样本 |
+
+</details>
+
+## 功能概览
+
+| 模块 | 核心能力 |
+| :--- | :--- |
+| **多轮对话与会话树** | `< 1 / 2 >` 兄弟分支切换、原位编辑重发、任意节点无副作用 `Fork`、运行中待发队列调序与 `Option/Alt + Enter` 即刻插话转向（`steer`）；支持中栏正文 / 右栏报告 / 激活终端 / 接口透视四区划词 `Quote` 引用 |
+| **受控浏览器与 MCP** | 按项目独立分池复用本机 Chrome / Edge，直连 `@playwright/mcp` 同屏探路；`演示` / `极速` 步进切换、`自适应 / 1280×800` 视口切换、人工登录后一键保存 `storageState.json` 跨轨自动复用 |
+| **接口探测与双轨运行** | 主进程免跨域 `http_probe`（JSON / Multipart / 1~5 路并发竞态）；内置同版本 `@playwright/test` 与 `Vitest` 支持按 `caseIds` 精准挑跑，E2E 外部 CDP 桥接实时直播、落盘脚本 100% 零私有胶水 |
+| **安全护栏与 Skill 隔离** | 禁用 Agent 侧 `bash` / `powershell` / `browser_run_code*`；物理拉黑 `.env` / 私钥 / `storageState.json` 明文；Skill 严格三源白名单（内置 `contract-review`、`e2e-testing`、`api-testing`、`test-report` + 显式本地目录 + 社区 `pi-package`），展示来源徽章 |
+| **动态工作台与快捷键** | 右栏自由拖拽标签排序、新标签启动页 URL 回车直达、最多 8 个并行彩色终端、清爽蓝白浅色 / 深空科技蓝双主题；快捷键：`Cmd/Ctrl + B` 切左栏、`Cmd/Ctrl + J` 切右栏、`Alt + ←/→` 标签调序、`Shift + Enter` / `Tab` 列表缩进闭环 |
+
+## 开发与验证
+
+核心技术栈：**Electron 36 · React 19 · TypeScript 5.8 · Vite 6 · `@earendil-works/pi-coding-agent` · `@playwright/mcp` · `@playwright/test` · `Vitest`**。
+
+<details>
+<summary><b>展开查看：本地打包构建与自动化质量门禁命令</b></summary>
+
+<br/>
+
 ```bash
-# 静态类型检查 + 渲染层零裸色值扫描 + 核心护栏/宿主/HTTP/AST 单元测试
+# 静态类型检查 + 样式令牌扫描 + 5 项核心单元测试（护栏 / 宿主 / HTTP 探测 / AST 门禁 / 接口透视）
 npm run typecheck && npm run lint:tokens && npm run test:unit
 
-# Milestone 1 ~ 3 全链路集成验证
+# 全链路集成验证（护栏 + 浏览器池 + 双轨运行器 + 报告导出）
 npm run verify:m3
 
-# 全量真包终验门禁（含独立 PiScope.app 打包 + 真包二进制及三大子进程闭环实测）
+# 全量真包终验门禁（独立打包 WeTest 应用 + 真包二进制与三大子进程闭环实测）
 npm run verify:m4
 ```
 
-### 4. 跨平台桌面安装包构建
 ```bash
-# 仅生成未压缩独立应用目录（release/mac-* 或 release/win-unpacked）
+# 生成未压缩应用目录（release/win-unpacked 或 release/mac-*）
 npm run pack:dir
 
-# 构建 macOS 安装包（产出 release/PiScope-*.dmg 与 release/PiScope-*-mac.zip，含 Apple Silicon Ad-Hoc 签名）
-npm run dist:mac
-
-# 构建 Windows x64 安装包（产出支持自选安装目录的 NSIS 安装程序 .exe 与免安装 Portable .exe）
+# 构建 Windows x64 安装包（NSIS .exe + 免安装 Portable .exe）
 npm run dist:win
+
+# 构建 macOS 安装包（release/WeTest-*.dmg 与 release/WeTest-*-mac.zip）
+npm run dist:mac
 ```
 
-仓库已内置 GitHub Actions 跨平台发布工作流 [`.github/workflows/release.yml`](.github/workflows/release.yml)：
-- **手动按需云端构建**：在 GitHub 仓库 Actions 页面选择 `Cross-Platform Release Build` 点击 `Run workflow`，即可在任意分支并行跑通门禁并下载 `piscope-windows-x64`（`.exe`）与 `piscope-macos`（`.dmg/.zip`）构建制品；
-- **标签自动发布**：推送 `v*` 标签（如 `v0.5.0-m5`）时自动完成双平台构建并将安装包挂载至 GitHub Releases。
+跨平台发布工作流位于 [`.github/workflows/release.yml`](.github/workflows/release.yml)，支持 Actions 手动触发与推送 `v*` 标签自动发布双平台安装包。
 
----
+</details>
 
-## 五、 一键主题与品牌换肤指南
-
-本仓库严格执行**品牌字面量与视觉令牌单点收敛**规范——品牌配置集中于 [`src/shared/brand-config.ts`](src/shared/brand-config.ts)，除 [`src/renderer/styles/tokens.css`](src/renderer/styles/tokens.css) 外全仓渲染层 `.css/.ts/.tsx` 零硬编码色值（由 `npm run lint:tokens` 强门禁保障）。如需在独立分支定制专属品牌或主题形象，仅需 3 步：
-
-1. **修改唯一品牌配置源**：编辑 [`src/shared/brand-config.ts`](src/shared/brand-config.ts) 中的 `productName`、首帧背景色 `launchBgDark` / `launchBgLight` 等字段（保持 `storageDirName` 或按需隔离用户目录，并同步 [`package.json`](package.json) 中的 `build.productName`），窗口标题、空态徽标、AI 助手署名与导出报告页脚将全链路自动同步；
-2. **调整配色体系**：修改 [`src/renderer/styles/tokens.css`](src/renderer/styles/tokens.css) 中的深浅色底层色阶（`--gray-*`、`--accent-*`）与语义令牌（`--ds-*`），运行 `npm run lint:tokens` 校验合规；
-3. **替换矢量标志并重生成桌面图标套件**：替换 [`src/renderer/assets/logo-dark.svg`](src/renderer/assets/logo-dark.svg) 与 [`src/renderer/assets/logo-light.svg`](src/renderer/assets/logo-light.svg)（由 [`BrandLogo.tsx`](src/renderer/components/BrandLogo.tsx) 随深浅色主题自动切换），按需调整 [`scripts/generate-app-icons.ts`](scripts/generate-app-icons.ts) 中的矢量母版后执行：
-   ```bash
-   npm run generate:icons
-   ```
-   即可一键同步更新 `build/icon.png`（1024×1024）、`build/icon.ico`（Windows 6 尺寸）与 `build/icon.icns`（macOS 10 尺寸 Retina）。
-
-详细架构设计与各模块契约请参阅 [`docs/BLUEPRINT.md`](docs/BLUEPRINT.md) 与 [`AGENTS.md`](AGENTS.md)。
+深入架构设计与模块实现契约请参阅 [`docs/BLUEPRINT.md`](docs/BLUEPRINT.md) 与 [`AGENTS.md`](AGENTS.md)。
